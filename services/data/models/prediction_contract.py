@@ -22,6 +22,7 @@ import math
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from services.data.models.reason_display import build_reason_display
 from services.data.models.score_explanations import explain_contributions
 
 PREDICTION_TYPE = "CHURN"
@@ -34,7 +35,7 @@ VALID_DAYS = 30
 MIN_REASON_CODES = 3
 MIN_DISTINCT_CONCEPTS = 3
 IDENTITY_TIME_POLICY = "CURRENT_SNAPSHOT_RETROSPECTIVE"
-PRODUCER_VERSION = "prediction-contract-dev-v3"
+PRODUCER_VERSION = "prediction-contract-dev-v4"
 SCHEMA_PARTIAL = "SCHEMA_PARTIAL"
 INVALID_SCORE = "INVALID_SCORE"
 STATUSES = (SCHEMA_PARTIAL, INVALID_SCORE)
@@ -153,6 +154,13 @@ def build_record(prediction: dict, reasons: dict, *, generated_at: str) -> dict:
         score_explanation = explain_contributions(
             prediction["contributions"], target="churn90"
         )
+    # Staged A5/A7 display needs the full attribution shape from churn_reasons;
+    # legacy rows without it get no display rather than a guessed one.
+    reason_display = (
+        build_reason_display(reasons)
+        if isinstance(reasons.get("excluded_below_threshold"), list)
+        else None
+    )
     status_reasons = [
         "MISSING_PREDICTION_ID",
         "UNAPPROVED_TAXONOMY",
@@ -186,6 +194,10 @@ def build_record(prediction: dict, reasons: dict, *, generated_at: str) -> dict:
         "approved_taxonomy": False,
         "display_text": None,
         "score_explanation": score_explanation,
+        "reason_display": reason_display,
+        "reasons_below_minimum": (
+            reason_display["reasons_below_minimum"] if reason_display else None
+        ),
         "model_version": prediction["model_version"],
         "feature_set_version": prediction["feature_version"],
         "label_version": prediction["label_version"],
