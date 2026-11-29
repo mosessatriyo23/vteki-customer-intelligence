@@ -193,6 +193,34 @@ def test_approval_refuses_self_review_author_review_rejection_and_unknown_author
         assert db.get(ModelPredictionRun, run_id).usage_approved is None
 
 
+def test_integral_float_author_is_accepted_but_fractions_and_bools_are_not(
+    usage_client,
+):
+    client, factory, run_id, ids, headers = usage_client
+    with factory.begin() as db:
+        run = db.get(ModelPredictionRun, run_id)
+        run.review_status = "reviewed"
+        run.reviewed_at = datetime.now(timezone.utc)
+        run.reviewed_by = ids["reviewer"]
+    url = f"/model-predictions/runs/{run_id}/usage"
+
+    def post(author):
+        return client.post(
+            url,
+            json={"approved": True, "model_author": author, "note": "ok"},
+            headers=headers["decider"],
+        )
+
+    # JSON Schema "integer" permits 2392.0; rejecting it contradicts our OpenAPI.
+    accepted = post(float(ids["submitter"]))
+    assert accepted.status_code == 200, accepted.text
+    assert accepted.json()["model_author"] == ids["submitter"]
+    assert post(0.5).status_code == 422
+    assert post(True).status_code == 422
+    assert post("3").status_code == 422
+    assert post(float(ids["submitter"]) + 1e-9).status_code == 422
+
+
 def test_usage_requires_auth_admin_and_valid_request(usage_client):
     client, _, run_id, ids, headers = usage_client
     url = f"/model-predictions/runs/{run_id}/usage"
@@ -236,7 +264,10 @@ def test_usage_schema_documents_conditional_author_and_note(usage_client):
     approval = definitions["PredictionUsageApproval"]
     assert "model_author" in approval["required"]
     assert approval["properties"]["approved"]["const"] is True
-    assert approval["properties"]["model_author"]["exclusiveMinimum"] == 0
+    author = approval["properties"]["model_author"]
+    assert author["type"] == "integer"
+    assert author["minimum"] == 1
+    assert author["maximum"] == 2_147_483_647
     assert approval["properties"]["note"]["maxLength"] == 2000
     assert "pattern" in approval["properties"]["note"]
     assert "422" in operation["responses"]

@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from pydantic import BaseModel, Discriminator, Field, StrictInt, Tag
+from pydantic import BaseModel, BeforeValidator, Discriminator, Field, Tag
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
@@ -57,10 +57,29 @@ class PredictionReviewRequest(BaseModel):
 UsageNote = Annotated[str, Field(max_length=2000, pattern=r"^[^\x00]*\S[^\x00]*$")]
 
 
+def _exact_integer(value: Any) -> Any:
+    """Accept JSON Schema "integer" values, including 7.0, but never 7.5/true/"7"."""
+    if isinstance(value, bool):
+        raise ValueError("model_author must be an integer, not a boolean")
+    if isinstance(value, float):
+        if not value.is_integer():
+            raise ValueError("model_author must be a whole number")
+        return int(value)
+    if not isinstance(value, int):
+        raise ValueError("model_author must be an integer")
+    return value
+
+
+#: Author ids come from an admin decision, so the bound matches a DB identifier.
+UsageAuthorId = Annotated[
+    int, Field(ge=1, le=2_147_483_647), BeforeValidator(_exact_integer)
+]
+
+
 class PredictionUsageApproval(BaseModel):
     approved: Literal[True]
     # Trusted author is assigned here by an admin, never read from the manifest.
-    model_author: StrictInt = Field(gt=0)
+    model_author: UsageAuthorId
     note: UsageNote
 
 
