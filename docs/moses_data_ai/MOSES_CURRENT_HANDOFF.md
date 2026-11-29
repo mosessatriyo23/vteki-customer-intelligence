@@ -1,5 +1,11 @@
 # Moses — titik masuk handoff data/AI terbaru
 
+## Sinkronisasi 29 November 2026 — alasan bertahap dan identitas
+
+- Permintaan Christ (`reason_taxonomy.md` A5/A7) sudah diterapkan di `services/data/models/reason_display.py`, dibawa kontrak `prediction-contract-dev-v4` (`reason_display`, `reasons_below_minimum`). Ukur ulang pada 50.640 prediksi development: konsep kuat saja ≥ 3 pada 41.402 (81,8%); setelah pengisian bertahap semua 50.640 punya ≥ 3 alasan, 0 di bawah minimum. Faktor konteks belum ikut karena feed belum tersambung. Detail: `REASON_DISPLAY_STAGED_FILL_DEV_2026-11-29.md`. Ini bukan klaim kepatuhan FRD; taxonomy dan ambang 0,05 masih menunggu mentor.
+- D4 sudah dikerjakan James Marvin: NBA dan worker kampanye hanya memakai pemetaan Golden ID yang disetujui; fallback `customer_code` untuk skor dihapus.
+- RFM di luar MVP; butir aksi lintas segmen A3.2 menunggu keputusan Christ/mentor dan tidak diubah Moses.
+
 ## Keputusan percepatan Moses (PM) — 26 November 2026
 
 Moses, mewakili tim, menyatakan **YA** atas usulan tertulis berikut agar penyelesaian didahulukan; tim boleh mengoreksi kemudian:

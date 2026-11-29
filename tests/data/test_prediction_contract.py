@@ -251,8 +251,52 @@ def test_contract_carries_score_sentences_without_changing_approval_or_score():
     assert record["approved"] is False
     assert record["serving_ready"] is False
     assert record["display_text"] is None
-    assert record["producer_version"] == "prediction-contract-dev-v3"
+    assert record["producer_version"] == "prediction-contract-dev-v4"
     assert "MISSING_BUSINESS_TEXT" in record["contract_status_reasons"]
+
+
+def test_record_carries_staged_reason_display_without_touching_legacy_codes():
+    reasons = _reasons("c1", ["PURCHASE_RECENCY"], "INSUFFICIENT_EXPLANATION")
+    reasons["reasons"] = [
+        {
+            "code": "PURCHASE_RECENCY",
+            "direction": "INCREASES_RISK",
+            "feature": "recency_days",
+            "log_odds_contribution": 0.9,
+            "feature_value": 10,
+            "missing": False,
+        }
+    ]
+    reasons["excluded_below_threshold"] = [
+        {"feature": "tenure_days", "reason": "x", "log_odds_contribution": 0.01},
+        {
+            "feature": "purchase_count_90d",
+            "reason": "x",
+            "log_odds_contribution": -0.02,
+        },
+    ]
+    reasons["excluded_imputed"] = []
+
+    record = pc.build_record(_prediction("c1", 0.5), reasons, generated_at=GENERATED_AT)
+
+    display = record["reason_display"]
+    assert [item["code"] for item in display["reasons"]] == [
+        "RECENCY",
+        "FREQUENCY",
+        "TENURE",
+    ]
+    assert record["reasons_below_minimum"] is False
+    assert [item["code"] for item in record["reason_codes"]] == ["PURCHASE_RECENCY"]
+    assert record["reason_count_ok"] is False
+    assert record["approved_taxonomy"] is False
+    assert record["serving_ready"] is False
+
+
+def test_record_without_attribution_shape_has_no_display_instead_of_a_guess():
+    record = _build()
+
+    assert record["reason_display"] is None
+    assert record["reasons_below_minimum"] is None
 
 
 def test_explanation_rejects_non_90_day_horizon_instead_of_mislabeling():
