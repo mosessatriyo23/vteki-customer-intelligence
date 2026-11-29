@@ -20,8 +20,8 @@ Moses menutup #70 dan meminta pernyataan per poin agar penutupan issue tidak dis
 | P4 ACTIVE / membership | USULAN | Butuh James (penanda kelengkapan feed) dan revisi §3.2.G.1 |
 | P5 retensi 365 hari | USULAN | Teknik pooling milik Moses; semantik di bawah |
 | P6 pembulatan IDR | **FINAL (direvisi 28 Nov): tier dari nilai tepat; half-up `Decimal` hanya untuk simpan/tampil** | `target_definitions.md` §2.4; selaras kode `business_clv.py` (tanpa perubahan kode); Moses menambah boundary test |
-| P7 reason codes | **FINAL (direvisi 28 Nov): ditambah 2 faktor konteks; bila tetap < 3 tetap tampil tanpa alasan palsu**, ⚠️ menunggu mentor | `reason_taxonomy.md` §3, §7; implementasi `context_factors.py`; menyimpang dari FRD "minimal 3" |
-| P8 RFM | **FINAL: di luar MVP** | `target_definitions.md` §3.3 |
+| P7 reason codes | **FINAL (direvisi 29 Nov): dasar dipertahankan bila ≥ 3; bila < 3 ditambah bertahap dengan penanda; faktor konteks ikut dihitung**, ⚠️ menunggu tanggapan akhir mentor | `reason_taxonomy.md` §3, §7; `context_factors.py`; Moses mengukur ulang cakupan |
+| P8 RFM | **FINAL: di luar MVP, mengikuti permintaan Moses** | `target_definitions.md` §3.3 (syarat bila kelak dipakai) |
 
 Teks yang disarankan untuk issue #70: "Status per poin: P2 final (Opsi A), P6 final (tier dari nilai tepat sesuai kode; half-up Decimal hanya untuk simpan/tampil), P7 final dari sisi Christ (ditambah faktor konteks MEMBERSHIP_EXPIRING dan UNRESOLVED_COMPLAINT; bila tetap < 3 tampil apa adanya tanpa alasan palsu; **menunggu penerimaan mentor** karena menyimpang dari FRD), P8 final (RFM di luar MVP). P1/P3/P4/P5 masih usulan. Tidak ada poin yang disetujui mentor. Dokumen: `docs/christ_business/integration/JAWABAN_P1_P8_ISSUE70_CHRIST.md`, `docs/christ_business/approved/reason_taxonomy.md`, `target_definitions.md` v1.5 (draf)."
 
@@ -125,15 +125,23 @@ Moses dapat menulis boundary tests dari tabel ini setelah Christ menyatakan "fin
 
 Untuk Moses: boundary test cukup memastikan kode yang ada tetap menghasilkan kolom "Tier" di atas dan fungsi tampil mengikuti kolom "Tampil". EV tetap `round(ev, 2)` seperti sekarang (bukan bagian keputusan ini).
 
-### P7 — reason codes dan versi — **FINAL dari sisi Christ** ⚠️ (penyimpangan "minimal 3" menunggu mentor)
-- **Satu konsep = satu alasan:** tiga jendela waktu dari konsep yang sama (frekuensi 365/90/60 hari) dihitung **satu** alasan (`FREQUENCY_DROP`). "Tiga alasan bisnis berbeda" berarti tiga konsep berbeda dari taxonomy v1.4 §1.3: `RECENCY_LONG`, `SPEND_DECLINE`, `FREQUENCY_DROP`, `MEMBERSHIP_EXPIRING`, `UNRESOLVED_COMPLAINT`, `NO_CROSS_CATEGORY`.
-- **Alasan tambahan (28 Nov):** dua faktor konteks bisnis, `MEMBERSHIP_EXPIRING` (sisa membership ≤ 15 hari, jendela sama dengan `RENEWAL_REMINDER`) dan `UNRESOLVED_COMPLAINT` (tiket keluhan belum selesai), dihitung dari data yang sudah menjadi masukan engine, **bukan kontribusi model** dan selalu ditandai sumbernya. `NO_CROSS_CATEGORY` tetap tidak aktif (tidak ada data kepemilikan kategori). Diimplementasikan di `services/decision/nba/context_factors.py` (26 test). Hari ini daftar ini kosong sampai feed kelayakan dan komplain tersambung.
-- **Bila dukungan faithful < 3 (setelah ditambah faktor konteks):** tampilkan yang ada, **jangan tambah alasan palsu**, dan tandai bahwa alasan di bawah minimum FRD. NBA **tidak menolak skor** karena ini (D5): reason code tidak dipakai logika. ⚠️ Ini menyimpang dari FRD "wajib minimal 3"; butuh penerimaan mentor tertulis.
-- **Taxonomy dan teks (final dari sisi Christ):** `docs/christ_business/approved/reason_taxonomy.md`: empat alasan model (`RECENCY`, `FREQUENCY`, `SPEND`, `TENURE`) + dua faktor konteks bisnis (`MEMBERSHIP_EXPIRING`, `UNRESOLVED_COMPLAINT`); hanya `NO_CROSS_CATEGORY` tidak aktif karena tidak ada data; penggabungan konsep model dengan menjumlahkan kontribusi log-odds; teks netral per arah. Penggabungan konsep model belum diimplementasi di producer (pekerjaan Moses); faktor konteks sudah di engine Christ.
-- **Versi terpisah (usulan penamaan):** `reason_taxonomy_version`, `label_version`, `lifecycle_rule_version`, `revenue_definition_version` (dan `target_definitions` v1.x sebagai dokumen payung). Setiap perubahan semantik menaikkan versi terkait; tidak ada penimpaan diam-diam. Hubungan dengan kontrak dan approval: kontrak mengutip versi-versi itu; persetujuan (D2) melekat pada kombinasi versi model + versi definisi.
+### P7 — reason codes dan versi — **FINAL dari sisi Christ (direvisi 29 Nov)** ⚠️ menunggu tanggapan akhir mentor
 
-### P8 — RFM — **FINAL: di luar MVP**
-Requirement hanya menyebut RFM kuintil sebagai penjelasan segmen (mis. "dikecualikan dari audiens berbasis RFM kuintil"); **tidak ada definisi populasi, jendela, field monetary, atau pemetaan nama**. Engine NBA dan campaign **tidak memakai RFM**. Jawaban: **di luar cakupan MVP** (`target_definitions.md` §3.3). Moses diminta tidak mengarang nama (Champions dll.) dan tidak menyamakan RFM dengan lifecycle. Bila RFM mau dipakai, Christ dan mentor perlu menetapkan: populasi aktif, jendela, field monetary otoritatif (`actual_revenue`?), recency pembelian vs aktivitas, dan pemetaan kuintil → nama untuk `segment_version_config`.
+**Arahan mentor (29 Nov):** pertahankan jika sudah ≥ 3 alasan; jika belum, tambahkan sampai 3. **Diterapkan** sebagai pengisian bertahap tanpa alasan yang dikarang (`reason_taxonomy.md` §7):
+1. **Daftar dasar dipertahankan:** alasan model kuat (|kontribusi| ≥ 0,05, **kedua arah**) + faktor konteks yang berlaku (`MEMBERSHIP_EXPIRING`, `UNRESOLVED_COMPLAINT`, `BUSINESS_RULE`, bukan kontribusi model). Bila ≥ 3: selesai, tanpa tambahan.
+2. **Bila < 3, ditambah bertahap sampai 3:** (a) konsep model yang lebih lemah, ditandai "Pengaruhnya kecil terhadap skor."; (b) rincian jendela waktu dari konsep yang sudah tampil (frekuensi 60/90/365 hari, pendapatan 90/365 hari), ditandai rincian dan dipakai terakhir karena beberapa jendela satu konsep bukan alasan berbeda.
+3. **Bila fitur observasi tidak cukup:** tampilkan yang ada tanpa alasan palsu, `reasons_below_minimum`; skor tetap dipakai.
+4. `NO_CROSS_CATEGORY` tetap tidak aktif (belum ada yang mengisi `purchased_categories`).
+
+**Data development Moses:** 99,0% prediksi punya 3 alasan di tingkat fitur; 82,6% (41.830/50.640) punya ≥ 3 konsep. **Bukan klaim kepatuhan**: Moses perlu mengukur ulang dengan aturan ini.
+
+- **Versi terpisah (usulan penamaan):** `reason_taxonomy_version`, `label_version`, `lifecycle_rule_version`, `revenue_definition_version` (dan `target_definitions` v1.x sebagai dokumen payung). Setiap perubahan semantik menaikkan versi terkait; tidak ada penimpaan diam-diam.
+- **Taxonomy dan teks:** `docs/christ_business/approved/reason_taxonomy.md`. Implementasi penggabungan konsep dan pengisian bertahap di producer: pekerjaan Moses; faktor konteks sudah di engine Christ.
+
+### P8 — RFM — **FINAL: di luar MVP, mengikuti permintaan Moses**
+
+Moses memutuskan "P8 RFM di luar MVP" (update 26-27 Nov), dan mentor meminta Christ mengikuti permintaan Moses. Engine NBA dan campaign tidak memakai RFM. Moses tidak akan membangun kuintil sebelum definisinya ada, dan tidak boleh mengarang nama segmen RFM. **Bila kelak dipakai**, Moses meminta ditetapkan lebih dulu: populasi aktif, recency/frequency/monetary dari pembelian positive-net (FRD §9.1) dengan recency pembelian dipisah dari recency aktivitas, field monetary otoritatif, dan pemetaan kuintil ke nama segmen (`target_definitions.md` §3.3). Semuanya PENDING dan tidak diisi.
+
 
 ---
 
