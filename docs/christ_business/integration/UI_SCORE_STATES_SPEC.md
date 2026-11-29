@@ -197,7 +197,8 @@ Respons evaluate dan `rationale` kini memuat `context_factors`: daftar `{code, t
 | Teks | Tampilkan `text` apa adanya; jangan menulis ulang |
 | Kosong | Bila `context_factors` kosong, **jangan menampilkan apa pun** (jangan "tidak ada faktor"; kosong berarti tidak ada atau sumber belum tersambung) |
 | Keadaan skor | Faktor konteks tidak bergantung pada skor: tetap tampil pada keadaan 1, 2, dan 3 karena itu fakta tentang pelanggan |
-| Jumlah | Bila gabungan alasan model + faktor konteks < 3, tampilkan apa adanya (tanpa alasan palsu) dan teks "Hanya {n} alasan yang dapat dijelaskan dari data yang tersedia." |
+| Alasan model (revisi 29 Nov) | Tampilkan alasan model **kedua arah**: yang menaikkan risiko di atas, yang menurunkan di bawah dengan label jelas. Bila alasan kuat + faktor konteks sudah ≥ 3, tampilkan apa adanya. Bila < 3, API/producer menambah tambahan yang ditandai (`Pengaruhnya kecil terhadap skor.` atau rincian jendela); **tampilkan kalimat penandanya, jangan disembunyikan** |
+| Jumlah | Bila gabungan alasan model + faktor konteks < 3 (mis. konsep observasi kurang dari tiga), tampilkan apa adanya (tanpa alasan palsu) dan teks "Hanya {n} alasan yang dapat dijelaskan dari data yang tersedia." |
 | Hari ini | Daftar masih kosong karena feed kelayakan dan komplain belum tersambung (`unavailable_sources`); itu benar, bukan bug |
 
 Kode yang mungkin muncul: `MEMBERSHIP_EXPIRING` ("Masa keanggotaan akan berakhir dalam 15 hari atau kurang.") dan `UNRESOLVED_COMPLAINT` ("Ada keluhan pelanggan yang belum selesai ditangani."). `NO_CROSS_CATEGORY` tidak pernah muncul.

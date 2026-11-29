@@ -1,6 +1,18 @@
 # Permintaan Review Gate A — `target_definitions.md` v1.4
 > **Pembaruan 2026-11-28:** dokumen yang direview kini `target_definitions.md` **v1.5 (draf)** (riwayat revisi di akhir dokumen) dan `reason_taxonomy.md`. Selain D1–D4 di bawah, mohon jawaban tertulis untuk **butir baru**: (a) **horizon churn 90 hari** (Christ menegaskan 90; Requirement menulis 180 dan 90); (b) **alasan churn**: ditambah dua faktor konteks bisnis (`MEMBERSHIP_EXPIRING`, `UNRESOLVED_COMPLAINT`) yang dihitung dari data nyata dan ditandai bukan hasil model; bila tetap kurang dari 3 alasan, yang ada tetap tampil tanpa alasan palsu (menyimpang dari "wajib minimal 3 Reason Codes"; juga mohon pendapat apakah faktor konteks boleh dihitung ke angka 3) (`target_definitions.md` §1.3, `reason_taxonomy.md` §3 dan §7); (c) **pembulatan CLV**: tier dari nilai tepat (sama dengan kode), half-up ke rupiah hanya untuk simpan/tampil (§2.4); (d) aksi lintas segmen untuk CHURNED/REACTIVATED/NEVER_TRANSACTED tidak dikalahkan NO_ACTION (§3.2.A); (e) RFM di luar MVP (§3.3). Belum ada persetujuan; approver/tanggal tetap `PENDING`.
 
+> **Jawaban (29 Nov 2026):**
+>
+> | Butir | Jawaban | Tindak lanjut |
+> |---|---|---|
+> | (a) Horizon churn 90 hari | **Setuju** | Selesai |
+> | (b) Alasan churn | **Pertahankan jika sudah ≥ 3; jika belum, tambahkan sampai 3** | Diterapkan (`reason_taxonomy.md` §7): dasar dipertahankan; bila < 3 ditambah bertahap (konsep lemah ditandai "pengaruh kecil", lalu rincian jendela waktu), semuanya kontribusi nyata; menunggu tanggapan akhir mentor |
+> | (c) Pembulatan CLV | **Setuju** | Selesai |
+> | (d) Aksi lintas segmen | **Jika menyimpang, peringatkan pembuatnya; jika Christ, perbaiki** | Diperiksa terhadap Requirement Bab 4: perilaku lintas segmen **sesuai** Bab 4 (tidak ada pembatasan segmen untuk tiga aksi itu), jadi tidak ada yang diperbaiki. Penyimpangan lain dari Bab 4 yang ditulis Christ ditemukan dan menunggu keputusan (lihat `reference/catatan5.md` §3) |
+> | (e) RFM | **Ikuti permintaan Moses** | Mengikuti keputusan Moses: RFM di luar MVP; syarat bila kelak dipakai dicatat (`target_definitions.md` §3.3) |
+>
+> Ini persetujuan **sebagian**. Approver/tanggal dokumen secara keseluruhan tetap `PENDING`.
+
 **Dari:** Christ · **Tanggal:** 2026-11-19 · **Status:** MENUNGGU REVIEW. Belum ada persetujuan. Kolom approver/tanggal di `target_definitions.md` tetap `PENDING`.
 
 ## 1. Untuk Dosen Pembimbing / Mentor V-TEKI (persetujuan formal)
