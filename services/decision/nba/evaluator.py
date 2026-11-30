@@ -120,9 +120,18 @@ def check_business_eligibility(
     action_id: str,
     ai_scores: "AIScores",
     eligibility: "EligibilityProfile",
+    has_active_complaint: bool = False,
 ) -> Optional[str]:
     """
     Memeriksa kelayakan bisnis (Masukan 2) untuk satu aksi.
+
+    Aturan per aksi mengikuti Requirement Bab 4 (Katalog Aksi). Penyimpangan v1.4 yang
+    sebelumnya disengaja (RETENTION untuk VERY_HIGH, EDUCATION untuk OCCASIONAL, RENEWAL tanpa
+    ambang propensity, RM tanpa pemicu keluhan aktif) dikembalikan ke Bab 4 atas arahan
+    mentor (29 Nov 2026); lihat target_definitions.md v1.5 §3.2.
+
+    Args:
+        has_active_complaint: pelanggan punya tiket keluhan belum selesai (pemicu RM Bab 4).
 
     Returns:
         None jika eligible, atau string alasan jika tidak eligible.
@@ -132,21 +141,25 @@ def check_business_eligibility(
     churn_band = ai_scores.churn_risk_band
 
     rules: Dict[str, Callable[[], Optional[str]]] = {
+        # Bab 4: CLV Sangat Tinggi (PLATINUM, >= Rp 1 Juta) dengan Churn Risk HIGH/VERY_HIGH
+        # ATAU Keluhan Aktif. Tidak ada batasan lifecycle.
         "RELATIONSHIP_MANAGER_CONTACT": lambda: (
             None
-            if (clv_tier == "PLATINUM" and churn_band in ("HIGH", "VERY_HIGH"))
-            else "CLV bukan PLATINUM atau Churn Risk tidak HIGH/VERY_HIGH"
+            if (
+                clv_tier == "PLATINUM"
+                and (churn_band in ("HIGH", "VERY_HIGH") or has_active_complaint)
+            )
+            else "CLV bukan PLATINUM, atau Churn Risk tidak HIGH/VERY_HIGH dan tidak ada keluhan aktif"
         ),
-        # Policy v1.4: Churn Risk HIGH ATAU VERY_HIGH. Requirement Bab 4 hanya menulis HIGH;
-        # ini penyimpangan yang disengaja (menunggu konfirmasi dosen), lihat target_definitions §3.2.B.
+        # Bab 4: Churn Risk HIGH (VERY_HIGH tidak termasuk; ditangani RM_CONTACT bila PLATINUM).
         "RETENTION_OUTREACH": lambda: (
             None
             if (
-                churn_band in ("HIGH", "VERY_HIGH")
+                churn_band == "HIGH"
                 and clv_tier in ("GOLD", "PLATINUM")
                 and lifecycle in ("AT_RISK", "DORMANT")
             )
-            else "Tidak memenuhi syarat RETENTION_OUTREACH (churn HIGH/VERY_HIGH, CLV GOLD/PLATINUM, lifecycle AT_RISK/DORMANT)"
+            else "Tidak memenuhi syarat RETENTION_OUTREACH (churn HIGH, CLV GOLD/PLATINUM, lifecycle AT_RISK/DORMANT)"
         ),
         "CROSS_SELL": lambda: (
             None
@@ -165,13 +178,15 @@ def check_business_eligibility(
             )
             else "Lifecycle, tenure, atau Propensity Renew (>= 0.6) tidak memenuhi syarat UPSELL"
         ),
+        # Bab 4: sisa masa berlaku <= 15 hari DAN Propensity Renew Tinggi (>= 0.6).
         "RENEWAL_REMINDER": lambda: (
             None
             if (
                 eligibility.has_active_membership
                 and eligibility.membership_days_remaining <= 15
+                and ai_scores.propensity_renew >= PROPENSITY_HIGH_THRESHOLD
             )
-            else "Membership tidak akan kadaluarsa dalam 15 hari"
+            else "Membership tidak akan kadaluarsa dalam 15 hari atau Propensity Renew < 0.6"
         ),
         "LOYALTY_REWARD": lambda: (
             None
@@ -206,10 +221,11 @@ def check_business_eligibility(
             "COMPLAINT_RESOLUTION hanya untuk pelanggan dengan keluhan "
             "OPEN_SEVERE_COMPLAINT aktif (dipilih lewat jalur suppression)"
         ),
+        # Bab 4: Pelanggan Baru (New) dengan Churn Risk Low.
         "EDUCATION": lambda: (
             None
-            if (lifecycle in ("NEW", "OCCASIONAL") and churn_band == "LOW")
-            else "Lifecycle bukan NEW/OCCASIONAL atau Churn Risk bukan LOW untuk EDUCATION"
+            if (lifecycle == "NEW" and churn_band == "LOW")
+            else "Lifecycle bukan NEW atau Churn Risk bukan LOW untuk EDUCATION"
         ),
     }
 

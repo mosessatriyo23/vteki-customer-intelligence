@@ -72,6 +72,7 @@ from services.decision.policy.suppression import (
     CustomerConsent,
     SuppressionCheckResult,
     check_suppression,
+    has_unresolved_complaint,
     is_opted_out,
 )
 from services.decision.timeutil import to_naive_utc, utc_now
@@ -513,6 +514,9 @@ class NBAEngine:
             product_suitability=product_suitability,
             scores_expired=scores_expired,
             consent=consent,
+            has_active_complaint=has_unresolved_complaint(
+                customer_id, complaint_tickets
+            ),
         )
 
         # Filter kandidat yang lolos pemeriksaan (is_eligible=True)
@@ -698,6 +702,7 @@ class NBAEngine:
         product_suitability: ProductSuitability,
         scores_expired: bool,
         consent: Optional[CustomerConsent] = None,
+        has_active_complaint: bool = False,
     ) -> List[ActionCandidate]:
         """
         Mengevaluasi semua aksi dalam katalog sebagai kandidat potensial.
@@ -724,7 +729,10 @@ class NBAEngine:
 
             # Masukan 2: kelayakan bisnis (evaluator.py)
             eligibility_reason = check_business_eligibility(
-                action_id, ai_scores, eligibility
+                action_id,
+                ai_scores,
+                eligibility,
+                has_active_complaint=has_active_complaint,
             )
             if eligibility_reason is not None:
                 candidates.append(

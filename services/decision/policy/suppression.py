@@ -27,7 +27,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from enum import Enum
-from typing import Any, List, Mapping, Optional
+from typing import Any, List, Mapping, Optional, Sequence
 
 # ---------------------------------------------------------------------------
 # Enums & Konstanta
@@ -287,6 +287,37 @@ def check_suppression(
             f"Pelanggan {customer_id} tidak memiliki kondisi suppression aktif. "
             f"Lanjutkan evaluasi fatigue dan eligibility."
         ),
+    )
+
+
+UNRESOLVED_COMPLAINT_STATUSES = frozenset(
+    {
+        ComplaintStatus.OPEN_SEVERE,
+        ComplaintStatus.OPEN_MILD,
+        ComplaintStatus.IN_PROGRESS,
+    }
+)
+"""Status tiket yang dihitung "keluhan aktif / belum selesai" (satu sumber definisi).
+
+Dipakai oleh pemicu RELATIONSHIP_MANAGER_CONTACT (Requirement Bab 4: "atau Keluhan Aktif")
+dan oleh faktor konteks UNRESOLVED_COMPLAINT. `RESOLVED`/`CLOSED` tidak dihitung."""
+
+
+def has_unresolved_complaint(
+    customer_id: str,
+    complaint_tickets: Optional[Sequence[ComplaintTicket]],
+) -> bool:
+    """
+    True bila ada tiket PELANGGAN INI yang belum selesai (OPEN_SEVERE, OPEN_MILD, IN_PROGRESS).
+
+    `None` (sumber belum tersambung) -> False: tidak ada tebakan. Tiket pelanggan lain diabaikan.
+    """
+    if complaint_tickets is None:
+        return False
+    return any(
+        ticket.customer_id == customer_id
+        and ticket.status in UNRESOLVED_COMPLAINT_STATUSES
+        for ticket in complaint_tickets
     )
 
 

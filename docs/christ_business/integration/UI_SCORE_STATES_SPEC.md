@@ -44,7 +44,7 @@ Alasan yang tidak dikenal diperlakukan sebagai keadaan 2 (fail-closed), tidak pe
 
 ### Keadaan 3: Skor siap dipakai
 - **Lencana:** `Skor siap dipakai` (hijau)
-- **Tampilkan:** `model_version`, `expected_value` (format Rp titik, mis. `Rp 2.158.000`), kalimat `reason` apa adanya
+- **Tampilkan:** `model_version`, `expected_value` (format Rp titik, mis. `Rp 1.630.000`), kalimat `reason` apa adanya
 - **Syarat tambahan:** lencana hijau **tidak sama** dengan "keputusan siap". Bila `unavailable_sources` tidak kosong, tampilkan panel terpisah (§4).
 
 ## 3. Alasan dan teks (untuk `scoreAvailabilityLabel`)
@@ -107,7 +107,7 @@ Keadaan 3 (sumber data lengkap)    Keadaan 3 (sumber belum lengkap)
 | OUTREACH                  |      | [Skor siap dipakai]         (hijau) |
 | [Skor siap dipakai] hijau |      | Sumber belum tersambung: data izin  |
 | Perkiraan manfaat bersih  |      | kontak (consent).                   |
-| Rp 2.158.000 (hasil hitung|      | EV: Kosong                          |
+| Rp 1.630.000 (hasil hitung|      | EV: Kosong                          |
 | sistem, bukan jaminan)    |      +-------------------------------------+
 | Versi model: churn-dev-1.0|
 +---------------------------+

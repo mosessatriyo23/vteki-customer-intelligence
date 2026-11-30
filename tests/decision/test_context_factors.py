@@ -78,6 +78,7 @@ class TestMembershipExpiring:
             clv_tier="GOLD",
             churn_risk_band="MEDIUM",
             churn_score=0.4,
+            propensity_renew=0.7,  # RENEWAL_REMINDER butuh propensity tinggi (Bab 4)
         )
         for days in (
             MEMBERSHIP_EXPIRING_WINDOW_DAYS,

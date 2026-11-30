@@ -347,7 +347,7 @@ class TestComplaintResolutionNotNormalCandidate:
 
 
 class TestV14PolicyDecisions:
-    """target_definitions v1.4: ambang propensity, jendela SERVICE_REMINDER, EDUCATION OCCASIONAL."""
+    """target_definitions v1.5: ambang propensity, jendela SERVICE_REMINDER, EDUCATION hanya NEW (Requirement Bab 4)."""
 
     @pytest.mark.parametrize("p,ok", [(0.59, False), (0.6, True), (0.9, True)])
     def test_cross_sell_propensity_boundary(self, p, ok):
@@ -380,7 +380,7 @@ class TestV14PolicyDecisions:
     @pytest.mark.parametrize(
         "stage,band,ok",
         [
-            ("OCCASIONAL", "LOW", True),
+            ("OCCASIONAL", "LOW", False),  # Bab 4: EDUCATION hanya Pelanggan Baru (New)
             ("OCCASIONAL", "MEDIUM", False),
             ("NEW", "LOW", True),
             ("NEVER_TRANSACTED", "LOW", False),
