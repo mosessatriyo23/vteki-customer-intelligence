@@ -101,7 +101,7 @@ UAT dijalankan **setelah** gate izin pakai, loader skor, dan UI tersambung (urut
 
 ### UAT-10 · `NO_ACTION` karena kebijakan (skor tinggi tidak melangkahi aturan)
 - **Prasyarat:** pelanggan dengan skor siap dan risiko tinggi, dalam tiga kondisi: (a) global opt-out; (b) sudah menerima 2 pesan komersial dalam 14 hari; (c) komplain berat terbuka.
-- **Hasil yang diharapkan:** (a) `NO_ACTION`, alasan `OPT_OUT_SUPPRESSED` (juga mengalahkan `COMPLAINT_RESOLUTION`). (b) `NO_ACTION`, alasan menyebut batas 2 pesan / 14 hari (`FREQ_CAP_SUPPRESSED`); `COMPLAINT_RESOLUTION` dan `SERVICE_REMINDER` tidak dihitung. (c) `COMPLAINT_RESOLUTION`, tidak ada promosi (`EXCL_OPEN_SEVERE_COMPLAINT`), dan `context_factors` memuat `UNRESOLVED_COMPLAINT`. Untuk segmen CHURNED/REACTIVATED/NEVER_TRANSACTED: **P2 Opsi A (final, sisi Christ)**: RM_CONTACT/RENEWAL_REMINDER/COMPLAINT_RESOLUTION lintas segmen tetap berlaku.
+- **Hasil yang diharapkan:** (a) `NO_ACTION`, alasan `OPT_OUT_SUPPRESSED` (juga mengalahkan `COMPLAINT_RESOLUTION`). (b) `NO_ACTION`, alasan menyebut batas 2 pesan / 14 hari (`FREQ_CAP_SUPPRESSED`); `COMPLAINT_RESOLUTION` dan `SERVICE_REMINDER` tidak dihitung. (c) `COMPLAINT_RESOLUTION`, tidak ada promosi (`EXCL_OPEN_SEVERE_COMPLAINT`), dan `context_factors` memuat `UNRESOLVED_COMPLAINT`. Untuk segmen CHURNED/REACTIVATED/NEVER_TRANSACTED: **P2 Opsi A (final, sisi Christ)**: RM_CONTACT/RENEWAL_REMINDER/COMPLAINT_RESOLUTION lintas segmen tetap berlaku (RENEWAL_REMINDER butuh `propensity_renew` ≥ 0,6; RM_CONTACT juga memicu pada keluhan aktif, Bab 4).
 - **Hasil aktual:** BELUM DIJALANKAN
 
 ### UAT-11 · Worker gagal / retry impor skor

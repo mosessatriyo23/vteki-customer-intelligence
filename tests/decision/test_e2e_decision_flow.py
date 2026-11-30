@@ -215,8 +215,8 @@ def _decide_for(engine: NBAEngine, customer_id: str, kind: str) -> DecisionRecor
     """Semua profil memakai skor churn TINGGI agar jelas: skor tinggi bukan izin."""
     scores = AIScores(
         customer_id=customer_id,
-        churn_score=0.92,
-        churn_risk_band="VERY_HIGH",
+        churn_score=0.7,
+        churn_risk_band="HIGH",
         propensity_purchase=0.6,
         propensity_renew=0.5,
         clv_amount=3_000_000.0,
@@ -460,7 +460,7 @@ class TestDecisionStage:
             assert rec.channel_selected == "email"
 
     def test_high_score_is_not_permission(self, flow):
-        """Skor churn 0.92 untuk semua; hanya profil ELIGIBLE yang boleh dikirimi pesan."""
+        """Skor churn 0.7 (HIGH) untuk semua; hanya profil ELIGIBLE yang boleh dikirimi pesan."""
         blocked = (
             _ids_of(flow, KIND_OPT_OUT)
             + _ids_of(flow, KIND_FATIGUED)
@@ -469,7 +469,7 @@ class TestDecisionStage:
         assert blocked, "skenario harus punya pelanggan terblokir"
         for cid in blocked:
             assert flow.records[cid].scores_snapshot["churn_score"] == pytest.approx(
-                0.92
+                0.7
             )
             assert cid not in flow.drafts
             assert flow.sim.has_exposure(cid) is False

@@ -28,7 +28,11 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional, Sequence, Tuple
 
 from services.decision.nba.engine import EligibilityProfile
-from services.decision.policy.suppression import ComplaintStatus, ComplaintTicket
+from services.decision.policy.suppression import (
+    UNRESOLVED_COMPLAINT_STATUSES,
+    ComplaintTicket,
+    has_unresolved_complaint,
+)
 
 MEMBERSHIP_EXPIRING = "MEMBERSHIP_EXPIRING"
 UNRESOLVED_COMPLAINT = "UNRESOLVED_COMPLAINT"
@@ -38,13 +42,9 @@ SOURCE_BUSINESS_RULE = "BUSINESS_RULE"
 MEMBERSHIP_EXPIRING_WINDOW_DAYS = 15
 """Sama dengan jendela RENEWAL_REMINDER di evaluator.py; dijaga test agar tidak berbeda."""
 
-UNRESOLVED_COMPLAINT_STATUSES = frozenset(
-    {
-        ComplaintStatus.OPEN_SEVERE,
-        ComplaintStatus.OPEN_MILD,
-        ComplaintStatus.IN_PROGRESS,
-    }
-)
+__all__ = [
+    "UNRESOLVED_COMPLAINT_STATUSES"
+]  # definisi bersama; lihat policy/suppression.py
 
 _TEXTS = {
     MEMBERSHIP_EXPIRING: (
@@ -89,11 +89,7 @@ def compute_context_factors(
     ):
         factors.append(ContextFactor(MEMBERSHIP_EXPIRING, _TEXTS[MEMBERSHIP_EXPIRING]))
 
-    if complaint_tickets is not None and any(
-        ticket.customer_id == customer_ref
-        and ticket.status in UNRESOLVED_COMPLAINT_STATUSES
-        for ticket in complaint_tickets
-    ):
+    if has_unresolved_complaint(customer_ref, complaint_tickets):
         factors.append(
             ContextFactor(UNRESOLVED_COMPLAINT, _TEXTS[UNRESOLVED_COMPLAINT])
         )

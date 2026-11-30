@@ -69,8 +69,8 @@ def eligibility(**kw: Any) -> EligibilityProfile:
 def scores(**kw: Any) -> AIScores:
     base: dict = dict(
         customer_id=REF,
-        churn_score=0.9,
-        churn_risk_band="VERY_HIGH",
+        churn_score=0.7,
+        churn_risk_band="HIGH",
         propensity_purchase=0.7,
         propensity_renew=0.7,
         clv_amount=3_000_000.0,

@@ -72,8 +72,8 @@ def consent_doc(email: bool = True, push: bool = True, global_opt_out: bool = Fa
 def score_row(**overrides: Any) -> Dict[str, Any]:
     row: Dict[str, Any] = {
         "customer_id": REF,
-        "churn_score": 0.92,
-        "churn_risk_band": "VERY_HIGH",
+        "churn_score": 0.7,
+        "churn_risk_band": "HIGH",
         "propensity_purchase": 0.6,
         "propensity_renew": 0.5,
         "clv_amount": 3_000_000.0,
@@ -163,7 +163,7 @@ class TestScoreLookup:
     def test_reviewed_by_other_person_is_used(self):
         lookup = lookup_scores(score_row(), customer_id=REF)
         assert lookup.usable and lookup.model_version == "churn-dev-1.0"
-        assert lookup.ai_scores.churn_score == 0.92
+        assert lookup.ai_scores.churn_score == 0.7
 
     def test_missing_row_is_unavailable_not_defaulted(self):
         lookup = lookup_scores(None, customer_id=REF)

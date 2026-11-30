@@ -71,7 +71,7 @@ Moses dapat menulis boundary tests dari tabel ini setelah Christ menyatakan "fin
 ### P2 — lintas segmen vs NO_ACTION — **FINAL: Opsi A** (sisi Christ; mentor belum)
 **Perilaku engine saat ini ("Opsi A"):** untuk CHURNED, REACTIVATED, dan NEVER_TRANSACTED, tiga aksi lintas segmen **tidak** dikalahkan oleh NO_ACTION/cool-off. Dikunci di `tests/decision/test_cross_segment_matrix.py` (15 test).
 
-| Segmen | RELATIONSHIP_MANAGER_CONTACT (PLATINUM + risiko HIGH/VERY_HIGH) | RENEWAL_REMINDER (sisa membership ≤ 15 hari) | COMPLAINT_RESOLUTION (komplain berat terbuka) | Aksi promosi lain |
+| Segmen | RELATIONSHIP_MANAGER_CONTACT (PLATINUM + risiko HIGH/VERY_HIGH **atau keluhan aktif**) | RENEWAL_REMINDER (sisa membership ≤ 15 hari **dan `propensity_renew` ≥ 0,6**, Bab 4) | COMPLAINT_RESOLUTION (komplain berat terbuka) | Aksi promosi lain |
 |---|---|---|---|---|
 | CHURNED | Boleh | Boleh | Boleh (prioritas #1) | NO_ACTION |
 | REACTIVATED | Boleh | Boleh | Boleh (prioritas #1) | NO_ACTION |
@@ -148,7 +148,7 @@ Moses memutuskan "P8 RFM di luar MVP" (update 26-27 Nov), dan mentor meminta Chr
 ## Bagian 3 — Konfirmasi mentor yang masih terbuka
 
 1. **D1 horizon churn:** 90 vs 180 hari (usulan Christ 90; alasan di v1.4 §1.1). Butuh jawaban tertulis. Bila 180, Moses menerbitkan label/model versi baru.
-2. Penyimpangan dari Requirement Bab 4 yang sudah dicatat di v1.4 §3.2: RM_CONTACT tanpa batas lifecycle, RETENTION_OUTREACH untuk HIGH dan VERY_HIGH, WIN_BACK hanya DORMANT, RENEWAL_REMINDER tanpa ambang propensity.
+2. Penyimpangan dari Requirement Bab 4 (v1.4 §3.2): **diselesaikan pada 29 Nov atas arahan mentor "Sesuaikan saja dengan Bab 4"** untuk RETENTION_OUTREACH (HIGH saja), RM_CONTACT (+ keluhan aktif), RENEWAL_REMINDER (propensity ≥ 0,6), dan EDUCATION (hanya NEW). Tersisa: WIN_BACK hanya DORMANT (181+) vs "91–180" di Bab 4, menunggu konfirmasi mentor.
 3. Pemetaan satu-label tier CLV (v1.4 §2.4) dan band risiko 0,30 / 0,60 / 0,80.
 4. Arti "campaign jalan beneran" dan penandatangan UAT (D7).
 5. Penerimaan alasan di bawah 3 konsep (P7).

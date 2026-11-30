@@ -91,8 +91,8 @@ def _consent(ref: str, *, opt_out: bool = False) -> Dict[str, Any]:
 def _score_row(ref: str, *, reviewed: bool = True) -> Dict[str, Any]:
     return {
         "customer_id": ref,
-        "churn_score": 0.92,
-        "churn_risk_band": "VERY_HIGH",
+        "churn_score": 0.7,
+        "churn_risk_band": "HIGH",
         "propensity_purchase": 0.6,
         "propensity_renew": 0.5,
         "clv_amount": 3_000_000.0,
