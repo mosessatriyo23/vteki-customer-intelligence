@@ -2137,7 +2137,15 @@ def test_postgres_multi_batch_ingestion_isolated_and_idempotent(
                     outer.rollback()
 
 
-def _rewrite_csv_field(path: Path, field: str, old_value: str | None, new_value: str):
+def _rewrite_csv_field(
+    path: Path,
+    field: str,
+    old_value: str | None,
+    new_value: str,
+    *,
+    replace_all: bool = False,
+    require_change: bool = True,
+):
     with path.open(newline="", encoding="utf-8") as stream:
         reader = csv.DictReader(stream)
         fieldnames = reader.fieldnames
@@ -2148,8 +2156,10 @@ def _rewrite_csv_field(path: Path, field: str, old_value: str | None, new_value:
         if old_value is None or row[field] == old_value:
             row[field] = new_value
             changed = True
-            break
-    assert changed
+            if not replace_all:
+                break
+    if require_change:
+        assert changed
     with path.open("w", newline="", encoding="utf-8") as stream:
         writer = csv.DictWriter(stream, fieldnames=fieldnames)
         writer.writeheader()
@@ -2174,7 +2184,8 @@ def test_postgres_rejects_source_id_overlap_across_batches_atomically(
         root = Path(temp_dir)
         inbound_a = root / "batch_a"
         inbound_b = root / "batch_b"
-        for directory, seed in ((inbound_a, 20261120), (inbound_b, 20261121)):
+        base_seed = int(uuid4().hex[:8], 16) % 2_147_483_640
+        for directory, seed in ((inbound_a, base_seed), (inbound_b, base_seed + 1)):
             generate(
                 argparse.Namespace(
                     seed=seed,
@@ -2213,8 +2224,17 @@ def test_postgres_rejects_source_id_overlap_across_batches_atomically(
                 "source_transaction_id",
                 replaced_id,
                 overlapping_id,
+                replace_all=True,
             )
-        _refresh_manifest_checksums(inbound_b, changed_files)
+        _rewrite_csv_field(
+            inbound_b / "customer_visits.csv",
+            "source_transaction_id",
+            replaced_id,
+            overlapping_id,
+            replace_all=True,
+            require_change=False,
+        )
+        _refresh_manifest_checksums(inbound_b, changed_files | {"customer_visits.csv"})
 
         loader = PostgresIngestionLoader(sessionmaker(bind=pg_engine))
         loaded_a = loader.ingest(inbound_a)
@@ -2257,7 +2277,8 @@ def test_postgres_rejects_master_data_update_across_batches_atomically(
         root = Path(temp_dir)
         inbound_a = root / "batch_a"
         inbound_b = root / "batch_b"
-        for directory, seed in ((inbound_a, 20261122), (inbound_b, 20261123)):
+        base_seed = int(uuid4().hex[:8], 16) % 2_147_483_640
+        for directory, seed in ((inbound_a, base_seed), (inbound_b, base_seed + 1)):
             generate(
                 argparse.Namespace(
                     seed=seed,
@@ -2304,7 +2325,7 @@ def test_postgres_concurrent_duplicate_batch_is_idempotent(pg_engine: Engine):
         inbound = root / "batch"
         generate(
             argparse.Namespace(
-                seed=20261118,
+                seed=int(uuid4().hex[:8], 16) % 2_147_483_647,
                 customers=20,
                 as_of_date=date(2026, 11, 15),
                 output_dir=inbound,
@@ -2459,7 +2480,7 @@ def test_postgres_ingestion_failure_rolls_back_and_retry_recovers(
         inbound = root / "batch"
         generate(
             argparse.Namespace(
-                seed=20261119,
+                seed=int(uuid4().hex[:8], 16) % 2_147_483_647,
                 customers=20,
                 as_of_date=date(2026, 11, 15),
                 output_dir=inbound,
