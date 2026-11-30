@@ -1,0 +1,92 @@
+name: vteki-demo-jalan-b
+
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_USER: ${DEMO_POSTGRES_USER:-vteki_demo}
+      POSTGRES_PASSWORD: ${DEMO_POSTGRES_PASSWORD:?Set DEMO_POSTGRES_PASSWORD outside the repository}
+      POSTGRES_DB: ${DEMO_POSTGRES_DB:-vteki_demo}
+    ports:
+      - "127.0.0.1:${DEMO_DB_PORT:-15432}:5432"
+    volumes:
+      - demo_postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DEMO_POSTGRES_USER:-vteki_demo} -d ${DEMO_POSTGRES_DB:-vteki_demo}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile.api
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${DEMO_POSTGRES_USER:-vteki_demo}:${DEMO_POSTGRES_PASSWORD:?Set DEMO_POSTGRES_PASSWORD outside the repository}@db:5432/${DEMO_POSTGRES_DB:-vteki_demo}
+      MIGRATION_DATABASE_URL: postgresql+psycopg://${DEMO_POSTGRES_USER:-vteki_demo}:${DEMO_POSTGRES_PASSWORD:?Set DEMO_POSTGRES_PASSWORD outside the repository}@db:5432/${DEMO_POSTGRES_DB:-vteki_demo}
+      JWT_SECRET: ${DEMO_JWT_SECRET:?Set DEMO_JWT_SECRET outside the repository}
+      ACCESS_TOKEN_TTL_MINUTES: ${DEMO_ACCESS_TOKEN_TTL_MINUTES:-30}
+      BOOTSTRAP_ADMIN_EMAIL: ${DEMO_BOOTSTRAP_ADMIN_EMAIL:?Set DEMO_BOOTSTRAP_ADMIN_EMAIL outside the repository}
+      BOOTSTRAP_ADMIN_PASSWORD: ${DEMO_BOOTSTRAP_ADMIN_PASSWORD:?Set DEMO_BOOTSTRAP_ADMIN_PASSWORD outside the repository}
+    ports:
+      - "127.0.0.1:${DEMO_API_PORT:-18000}:8000"
+    command: ["sh", "-c", "alembic upgrade head && uvicorn api.main:app --host 0.0.0.0 --port 8000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://${DEMO_POSTGRES_USER:-vteki_demo}:${DEMO_POSTGRES_PASSWORD:?Set DEMO_POSTGRES_PASSWORD outside the repository}@db:5432/${DEMO_POSTGRES_DB:-vteki_demo}
+      JWT_SECRET: ${DEMO_JWT_SECRET:?Set DEMO_JWT_SECRET outside the repository}
+      PIPELINE_INTERVAL_MINUTES: ${DEMO_PIPELINE_INTERVAL_MINUTES:-15}
+      PREDICTION_IMPORT_ROOT: /var/lib/vteki/prediction-import
+    volumes:
+      - type: bind
+        source: ./inbound/prediction-import
+        target: /var/lib/vteki/prediction-import
+        read_only: true
+        bind:
+          create_host_path: false
+    command: ["python", "-m", "worker"]
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import sys; from pathlib import Path; from sqlalchemy import text; from api.database import engine; cmd=Path('/proc/1/cmdline').read_bytes(); conn=engine.connect(); ok=(b'worker' in cmd and conn.execute(text('SELECT 1')).scalar() == 1); conn.close(); sys.exit(0 if ok else 1)"
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+
+  web:
+    build:
+      context: ./web
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:${DEMO_WEB_PORT:-18080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 3
+      start_period: 5s
+
+volumes:
+  demo_postgres_data:

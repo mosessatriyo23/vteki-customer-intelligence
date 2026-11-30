@@ -208,6 +208,12 @@ export const api = {
   modelPredictionRecords: (token: string, runId: number, offset = 0) => request<{ total: number; offset: number; records: ApiModelPredictionRecord[] }>(`/model-predictions/runs/${runId}/records?limit=100&offset=${offset}`, token),
   importModelPredictionRun: (token: string, manifest: Record<string, unknown>, records: Array<Record<string, unknown>>) => request<ApiModelPredictionRun>('/model-predictions/runs/import', token, { method: 'POST', body: JSON.stringify({ manifest, records }) }),
   reviewModelPredictionRun: (token: string, runId: number, decision: 'reviewed' | 'rejected', reviewNote: string) => request<ApiModelPredictionRun>(`/model-predictions/runs/${runId}/review`, token, { method: 'POST', body: JSON.stringify({ decision, review_note: reviewNote }) }),
+  decideModelPredictionUsage: (token: string, runId: number, approved: boolean, note: string, modelAuthor?: number) => request<ApiModelPredictionRun>(`/model-predictions/runs/${runId}/usage`, token, {
+    method: 'POST',
+    body: JSON.stringify(approved
+      ? { approved: true, model_author: modelAuthor, note }
+      : { approved: false, note }),
+  }),
   createReview: (token: string, payload: { subject_reference: string; candidate_references: string[]; confidence: number; reason: string }) => request<{ id: number; status: string }>('/identity-reviews', token, { method: 'POST', body: JSON.stringify(payload) }),
   evaluateDecision: (token: string, customerId: number) => request<{ id: number; status: string; selected_action: string; reason: string; expected_value?: number | null; model_version?: string | null; engine_version?: string; no_action_reason: string | null; degraded_input: boolean; serving_ready: boolean; unavailable_sources?: string[] }>('/decisions/next-best-actions/evaluate', token, { method: 'POST', body: JSON.stringify({ customer_id: customerId }) }),
   overrideDecision: (token: string, id: number, selectedAction: string, reason: string) => request<Record<string, unknown>>(`/governance/nba-decisions/${id}/override`, token, { method: 'POST', body: JSON.stringify({ selected_action: selectedAction, override_reason: reason }) }),

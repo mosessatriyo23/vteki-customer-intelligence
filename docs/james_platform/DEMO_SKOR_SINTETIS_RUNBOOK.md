@@ -1,7 +1,6 @@
 # Runbook platform — demo skor sintetis
 
-**Basis pemeriksaan:** `main` commit `4cceb79` (30 November 2026).  
-**Status:** persiapan repo selesai sebagian; deploy bersama, provisioning akun/data, impor, dan bukti demo belum dijalankan.
+**Status implementasi:** revisi UI permission dan skrip/evidence tersedia di checkout kerja; deployment, provisioning akun/data, demo bersama, UAT resmi, dan evidence runtime tetap **belum diverifikasi**. Periksa branch dan commit aktual sebelum menjalankan panduan ini.
 
 Data demo harus diberi label **SINTETIS, bukan hasil model**. Jangan memasukkan skor contoh sebagai keluaran model riil, menulis UAT lulus sebelum diuji, atau memberi izin pada run di luar demo sintetis.
 
@@ -11,12 +10,15 @@ Data demo harus diberi label **SINTETIS, bukan hasil model**. Jangan memasukkan 
 - `.env.example` sudah mendefinisikan `PREDICTION_IMPORT_HOST_DIR=./inbound/prediction-import` dan `PREDICTION_IMPORT_ROOT=/var/lib/vteki/prediction-import`.
 - Worker membaca bind mount secara read-only. Pengunggah artefak harus bisa menulis ke direktori host; worker tidak perlu hak tulis.
 - Skrip demo satu-jalan Moses sudah tersedia di `scripts/demo_synthetic_score_flow.py`; ia memanggil API dan menyimpan bukti JSON ke file keluaran. Semua respons harus diperiksa, karena skrip tetap mencatat status gagal apa adanya.
+- Skrip tersebut membangkitkan artefak sintetisnya sendiri. Ia tidak membutuhkan output model Moses riil dan tidak menguji import file melalui worker.
 - Job impor worker juga tersedia lewat `POST /model-predictions/runs/import-jobs`; ia hanya menyimpan skor sebagai `pending_review`. Izin pakai terpisah dan harus diberikan oleh admin setelah review independen.
 - Catatan cakupan: skrip demo satu-jalan saat ini mengirim artefak melalui `POST /model-predictions/runs/import` (endpoint API sinkron), bukan job worker berbasis file. Jadi keberhasilan skrip itu sendiri tidak membuktikan pembacaan file di `PREDICTION_IMPORT_ROOT` atau eksekusi worker `prediction_import`.
+- Panel **Review model Moses** menampilkan label sintetis, run/review/permission status, actor dan catatan yang dikembalikan API. Admin dapat grant/revoke setelah konfirmasi; analyst tidak mendapat kontrol tersebut. Response server, bukan optimistic UI, memperbarui status.
+- Skrip menggunakan satu `X-Correlation-ID`, memeriksa response header, menyimpan expected/actual result, skip/failure, serta memanggil endpoint reconstruction. ID sama tidak menjamin trace lengkap; cek daftar audit event yang benar-benar dikembalikan.
 
 ## Persiapan host bersama
 
-1. Clone/checkout `main` yang sudah disetujui CI. Pasang Docker Engine dan Docker Compose v2.
+1. Gunakan checkout rilis yang telah disetujui CI dan catat branch/SHA-nya; jangan berpindah branch atau sinkronkan repository ketika ada perubahan lokal yang harus dipertahankan. Pasang Docker Engine dan Docker Compose v2.
 2. Salin `.env.example` menjadi `.env`, lalu isi password database dan bootstrap admin yang kuat, unik, dan disimpan di secret manager. Jangan commit `.env`.
 3. Buat direktori host impor dan beri akses tulis hanya kepada operator/pengunggah artefak:
 
@@ -52,19 +54,18 @@ Gunakan password terpisah melalui mekanisme secret yang disetujui; jangan tulis 
 
 Buat `SINTETIS-A`, `SINTETIS-B`, dan `SINTETIS-C` hanya melalui proses identitas yang tercatat. Pastikan masing-masing customer terhubung ke Golden ID yang **tepat** dan berstatus `APPROVED`; jangan mengubah tabel langsung untuk melewati review/pemetaan. Simpan bukti ID customer, Golden ID, status, dan audit event tanpa mencatat kredensial.
 
-## Jalur demo setelah artefak Moses tersedia
+## Jalur demo sintetis melalui API
 
-1. Siapkan `demo_customers.json` dengan Golden ID dan customer ID A/B/C dari lingkungan bersama. Pastikan data tiap customer memang berstatus `APPROVED` dan merupakan data sintetis berlabel.
+1. Siapkan `demo_customers.json` dengan Golden ID dan customer ID A/B/C dari lingkungan bersama. Pastikan data tiap customer memang sintetis, berstatus `APPROVED`, dan mapping-nya exact. Skrip membuat skor sintetis sendiri.
 2. Jalankan `scripts/demo_synthetic_score_flow.py` mengikuti [`DEMO_JALAN_B_RUNBOOK.md`](../moses_data_ai/DEMO_JALAN_B_RUNBOOK.md), dengan akun author, reviewer, dan decider yang berbeda. Simpan output JSON di lokasi bukti yang tidak dikomit ke repo.
-3. Periksa tiap status HTTP dan respons; jangan menafsirkan keluaran gagal sebagai lulus. Catat `run_id`, status review/izin, dan correlation ID dari respons.
-4. James Marvin melakukan review independen dengan catatan `sintetis, evaluasi demo`; Christ memberi lalu mencabut izin hanya pada run sintetis tersebut.
-5. Evaluasi NBA untuk A/B/C dan setelah pencabutan izin. Simpan respons serta tampilan UI apa adanya; skor A harus berhenti dipakai setelah izin dicabut.
-6. Simpan screenshot/log setiap langkah, termasuk error. Isi hasil aktual UAT hanya setelah langkah benar-benar dijalankan.
+3. Periksa tiap status HTTP, expected/actual validation, `correlation_status`, dan hasil reconstruction. Jangan menafsirkan `COMPLETED_WITH_ISSUES`, `BLOCKED`, skipped, atau error sebagai lulus.
+4. Untuk menunjukkan UI, buka run yang sama pada **Review model Moses**. Reviewer independen mencatat review; admin memeriksa model author, menulis catatan, lalu grant. Setelah evaluasi, admin mencabut izin dan jalankan reevaluasi. UI hanya menyatakan revoke tersimpan; hasil reevaluasi menjadi bukti perilaku NBA berikutnya.
+5. Simpan JSON keluaran dan screenshot/log yang memang dihasilkan. Jangan menyimpan token/password. Isi hasil aktual UAT hanya setelah langkah benar-benar dijalankan.
+6. Telusuri `/governance/reconstruct/{correlation_id}`. Cocokkan run ID, aktor, event, status response, dan correlation ID; tulis event yang tidak muncul sebagai gap evidence.
 
 ## Status prasyarat pada checkout saat runbook dibuat
 
-- Tidak ada `.env` lokal, server bersama, URL deploy, atau kredensial admin yang tersedia untuk sesi ini.
-- Direktori impor lokal `inbound/prediction-import` telah dibuat dan uji tulis lokal berhasil; direktori itu di-ignore Git dan bukan bukti izin tulis pada server. Artefak Moses belum tersedia pada checkout.
-- Docker Compose dapat memvalidasi konfigurasi dengan `.env.example`, tetapi Docker Engine tidak berjalan pada mesin ini. `alembic` juga tidak terpasang pada Python lokal sesi ini.
-- Skrip satu-jalan Moses kini tersedia di `scripts/demo_synthetic_score_flow.py`, tetapi butuh tiga akun, tiga customer/Golden ID yang disetujui, URL API, dan password dari secret manager.
-- Karena prasyarat tersebut belum ada, akun, customer/Golden ID, migrasi PostgreSQL bersama, run impor, UAT, URL deploy, dan bukti demo belum dinyatakan selesai.
+- Keberadaan `.env` lokal bukan bukti konfigurasi valid atau deployment; jangan salin isinya ke log/evidence. Endpoint bersama, migration `current`, akun, customer/Golden ID, dan izin runtime harus diverifikasi secara terpisah.
+- Folder `inbound/prediction-import` yang kosong atau writable di lokal bukan bukti bahwa file tersedia atau worker dapat mengimpornya pada host bersama.
+- Belum ada bukti runtime di dokumen ini bahwa akun, customer/Golden ID, migration PostgreSQL bersama, run impor, UAT, deployment URL, atau hasil demo telah selesai.
+- Unit/integration tests yang memakai TestClient dan SQLite in-memory bukan bukti deployment PostgreSQL atau UAT UI. Simpan hasil CI dan browser test yang benar-benar dijalankan secara terpisah.

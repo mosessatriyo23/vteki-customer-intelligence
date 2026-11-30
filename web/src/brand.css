@@ -151,6 +151,14 @@ button { transition: background-color .16s ease, color .16s ease, border-color .
 .model-lineage-grid > div { display: grid; gap: 5px; min-width: 0; padding: 11px; border: 1px solid #eceee6; border-radius: 9px; background: #fbfbf7; }
 .model-lineage-grid small { color: #849084; font-size: 9px; }
 .model-lineage-grid b, .model-lineage-grid code { overflow: hidden; color: #405543; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+.synthetic-score-label { margin: 12px 0; padding: 10px 12px; border: 1px solid #d6a544; border-radius: 7px; color: #634b15; background: #fff8e5; font-size: 11px; font-weight: 700; }
+.model-usage-panel { display: grid; gap: 12px; margin: 14px 0; padding: 15px; border: 1px solid #dfe7dc; border-radius: 9px; background: #f9fbf7; }
+.model-usage-panel h2 { margin: 5px 0 0; font-size: 14px; }
+.model-usage-details { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.model-usage-details > div { min-width: 0; padding: 8px; border-radius: 6px; background: #fff; }
+.model-usage-details dt { color: #849084; font-size: 9px; }
+.model-usage-details dd { overflow-wrap: anywhere; margin: 4px 0 0; color: #405543; font-size: 10px; font-weight: 600; }
+.model-usage-limitation { margin: 0; color: #7c6732; font-size: 10px; line-height: 1.5; }
 .model-table-wrap { overflow-x: auto; border: 1px solid #e9ebe3; border-radius: 9px; }
 .model-score-table { width: 100%; min-width: 760px; border-collapse: collapse; text-align: left; }
 .model-score-table th { height: 37px; padding: 0 11px; background: #f7f7f1; color: #768275; font-size: 9px; }
@@ -212,6 +220,7 @@ button { transition: background-color .16s ease, color .16s ease, border-color .
   .model-review-layout { grid-template-columns: minmax(0, 1fr); }
   .model-import-panel, .model-run-panel, .model-record-panel { padding: 16px; }
   .model-review-notice { padding: 14px; }
+  .model-usage-details { grid-template-columns: 1fr; }
   .api-alert, .sync-note { margin-inline: 15px; }
   .login-shell { grid-template-columns: 1fr; }
   .login-aside { min-height: 230px; padding: 22px 25px; }

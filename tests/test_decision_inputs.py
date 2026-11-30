@@ -324,3 +324,140 @@ def test_equal_instant_and_imported_at_tie_break_prefers_higher_record_id(
     # (the one added last) must win the tie-break deterministically.
     assert row is not None
     assert row["churn_score"] == 0.9
+
+
+def test_d4_missing_golden_id_never_falls_back_to_customer_code(db: Session):
+    """D4 regression: Customer.customer_code must never be used as a score lookup key."""
+    unlinked = Customer(
+        customer_code="CUST-CODE-ONLY",
+        full_name="Unlinked Customer",
+        email="unlinked@example.com",
+        segment="Test",
+        is_demo=False,
+        golden_customer_id=None,
+    )
+    demo_customer = Customer(
+        customer_code="DEMO-001",
+        full_name="Demo Customer",
+        email="demo@example.com",
+        segment="Test",
+        is_demo=True,
+        golden_customer_id="golden-demo",
+    )
+    db.add(RegistryVersion(version_tag="registry-v1", algorithm="exact"))
+    db.add(
+        GoldenCustomer(
+            golden_customer_id="golden-no-mapping",
+            first_source_batch_id="batch-1",
+            anchor_source_id="CUST-NO-MAP",
+            status="APPROVED",
+        )
+    )
+    db.add(
+        GoldenCustomer(
+            golden_customer_id="golden-demo",
+            first_source_batch_id="batch-1",
+            anchor_source_id="DEMO-001",
+            status="APPROVED",
+        )
+    )
+    no_mapping = Customer(
+        customer_code="CUST-NO-MAP",
+        full_name="Missing Source Mapping",
+        email="nomap@example.com",
+        segment="Test",
+        is_demo=False,
+        golden_customer_id="golden-no-mapping",
+    )
+    db.add_all([unlinked, demo_customer, no_mapping])
+    db.flush()
+    db.add(
+        SourceIdentityMapping(
+            source_customer_id="DEMO-001",
+            golden_customer_id="golden-demo",
+            registry_version="registry-v1",
+            source_batch_id="batch-1",
+            assignment_type="EXACT",
+        )
+    )
+    # Even if a prediction record was stored under customer_code, it must not resolve.
+    add_prediction(db, "2026-11-01T00:00:00+00:00", customer_id="CUST-CODE-ONLY")
+
+    refs = load_approved_customer_golden_refs(db, [unlinked, demo_customer, no_mapping])
+
+    assert refs == {}
+
+
+def test_d4_api_evaluate_rejects_unmapped_customer_with_409():
+    """API /decisions/next-best-actions/evaluate fails closed when D4 mapping is absent."""
+    import os
+
+    os.environ["JWT_SECRET"] = "test-only-secret-that-is-long-enough-for-hmac"
+    os.environ["DATABASE_URL"] = "sqlite://"
+
+    from fastapi.testclient import TestClient
+    from sqlalchemy.orm import sessionmaker
+
+    from api.database import get_db
+    from api.main import app
+    from api.models import Role, User
+    from api.security import hash_password
+
+    engine = create_engine(
+        "sqlite://", connect_args={"check_same_thread": False}, poolclass=StaticPool
+    ).execution_options(schema_translate_map=SQLITE_SCHEMA_TRANSLATE_MAP)
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine, expire_on_commit=False)
+    with factory.begin() as session:
+        admin = Role(name="admin")
+        session.add(admin)
+        session.flush()
+        session.add(
+            User(
+                email="d4-admin@example.com",
+                password_hash=hash_password("correct-horse-battery"),
+                roles=[admin],
+            )
+        )
+        customer = Customer(
+            customer_code="D4-UNMAPPED",
+            full_name="Unmapped API Customer",
+            email="d4-unmapped@example.com",
+            segment="Test",
+            is_demo=False,
+            golden_customer_id=None,
+        )
+        session.add(customer)
+        session.flush()
+        customer_id = customer.id
+
+    def override_db():
+        with factory() as session:
+            yield session
+
+    app.dependency_overrides[get_db] = override_db
+    app.state.audit_session_factory = factory
+    try:
+        with TestClient(app) as client:
+            login = client.post(
+                "/auth/login",
+                json={
+                    "email": "d4-admin@example.com",
+                    "password": "correct-horse-battery",
+                },
+            )
+            assert login.status_code == 200
+            headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+            response = client.post(
+                "/decisions/next-best-actions/evaluate",
+                json={"customer_id": customer_id},
+                headers=headers,
+            )
+            assert response.status_code == 409
+            assert (
+                "exact, approved Golden Customer mapping" in response.json()["detail"]
+            )
+    finally:
+        app.dependency_overrides.clear()
+        del app.state.audit_session_factory
+        engine.dispose()

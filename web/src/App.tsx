@@ -231,8 +231,11 @@ function scoreAvailabilityLabel(code: string | null): string | null {
     MODEL_RUN_NOT_REVIEWED: 'Skor menunggu pemeriksaan reviewer.',
     MODEL_RUN_REVIEWED_BY_SUBMITTER: 'Reviewer harus berbeda dari pengirim model.',
     MODEL_USAGE_NOT_APPROVED: 'Skor belum disetujui untuk digunakan.',
+    SCORE_CONTRACT_NOT_SERVING: 'Format skor belum lengkap menurut kontrak; skor tidak digunakan.',
     SCORE_FIELDS_INCOMPLETE: 'Data skor belum lengkap; skor tidak digunakan.',
     SCORE_VALUES_INVALID: 'Nilai skor tidak valid; skor tidak digunakan.',
+    SCORE_EXPIRED: 'Skor prediksi sudah kedaluwarsa; skor tidak digunakan.',
+    SCORE_CUSTOMER_MISMATCH: 'Identitas skor tidak cocok dengan pelanggan; skor tidak digunakan.',
   }
   return labels[code] ?? 'Skor belum dapat digunakan.'
 }
@@ -629,7 +632,7 @@ function App() {
           {page === 'monitoring' && <MonitoringPage token={token ?? ''} data={monitoringData} canTrace={canTrace} />}
           {page === 'governance' && <GovernancePage token={token} user={user} />}
           {page === 'models' && (user.roles.some((role) => ['admin', 'analyst'].includes(role))
-            ? <ModelPredictionReviewPage token={token} userId={user.id} canLinkIdentity={user.roles.includes('admin')} />
+            ? <ModelPredictionReviewPage token={token} userId={user.id} canLinkIdentity={user.roles.includes('admin')} canDecideUsage={user.roles.includes('admin')} />
             : <section className="panel access-state"><ShieldCheck size={22} /><h2>Akses terbatas</h2><p>Review model tersedia untuk pengguna dengan peran admin atau analyst.</p></section>)}
         </main>
       </div>
@@ -670,6 +673,37 @@ function explainPredictionReason(reason: Record<string, unknown>): string {
   if (typeof contribution !== 'number' || !Number.isFinite(contribution)) return `${code}: ${direction}.`
   const formatted = `${contribution > 0 ? '+' : ''}${contribution.toFixed(3)}`
   return `${code} ${direction} (kontribusi log-odds ${formatted}).`
+}
+
+type ReasonDisplayPayload = {
+  reasons: Array<{
+    code?: string
+    text?: string
+    direction?: string | null
+    source?: string
+    fill_stage?: string
+  }>
+  reasons_below_minimum?: boolean
+  below_minimum_text?: string | null
+}
+
+function readReasonDisplay(sourceRecord: Record<string, unknown>): ReasonDisplayPayload | null {
+  const raw = sourceRecord.reason_display
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null
+  const candidate = raw as Record<string, unknown>
+  if (!Array.isArray(candidate.reasons)) return null
+  return {
+    reasons: candidate.reasons.filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object'),
+    reasons_below_minimum: Boolean(candidate.reasons_below_minimum),
+    below_minimum_text: typeof candidate.below_minimum_text === 'string' ? candidate.below_minimum_text : null,
+  }
+}
+
+function reasonStageLabel(stage?: string, source?: string): string | null {
+  if (source === 'BUSINESS_RULE' || stage === 'CONTEXT') return 'Konteks bisnis'
+  if (stage === 'WEAK') return 'Pengaruh kecil'
+  if (stage === 'DETAIL') return 'Rincian jendela'
+  return null
 }
 
 function NavItem({ active, icon, label, count, onClick }: { active: boolean; icon: React.ReactNode; label: string; count?: string; onClick: () => void }) {
@@ -1270,7 +1304,20 @@ function MonitoringPage({ token, data, canTrace }: { token: string; data: { drif
   </>
 }
 
-function ModelPredictionReviewPage({ token, userId, canLinkIdentity }: { token: string; userId: number; canLinkIdentity: boolean }) {
+const SYNTHETIC_MODEL_LABEL = 'SINTETIS, bukan hasil model'
+
+function modelUsagePermissionLabel(run: ApiModelPredictionRun): string {
+  if (run.review_status === 'pending_review') return 'Pending review'
+  if (run.review_status === 'rejected') return 'Ineligible: review rejected'
+  if (run.review_status !== 'reviewed' || run.reviewed_by === null || run.reviewed_at === null) {
+    return 'Ineligible: independent review incomplete'
+  }
+  if (run.usage_approved === true) return 'Usage permission granted'
+  if (run.usage_approved === false) return 'Usage permission revoked'
+  return 'Reviewed; permission not granted'
+}
+
+function ModelPredictionReviewPage({ token, userId, canLinkIdentity, canDecideUsage }: { token: string; userId: number; canLinkIdentity: boolean; canDecideUsage: boolean }) {
   const [runs, setRuns] = useState<ApiModelPredictionRun[]>([])
   const [selectedRun, setSelectedRun] = useState<ApiModelPredictionRun | null>(null)
   const [records, setRecords] = useState<ApiModelPredictionRecord[]>([])
@@ -1278,6 +1325,8 @@ function ModelPredictionReviewPage({ token, userId, canLinkIdentity }: { token: 
   const [manifestFile, setManifestFile] = useState<File | null>(null)
   const [recordsFile, setRecordsFile] = useState<File | null>(null)
   const [reviewNote, setReviewNote] = useState('')
+  const [usageNote, setUsageNote] = useState('')
+  const [modelAuthorId, setModelAuthorId] = useState('')
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
@@ -1285,6 +1334,14 @@ function ModelPredictionReviewPage({ token, userId, canLinkIdentity }: { token: 
   const [recordsLoading, setRecordsLoading] = useState(false)
   const [runsLoadFailed, setRunsLoadFailed] = useState(false)
   const [recordsLoadFailed, setRecordsLoadFailed] = useState(false)
+  const usageGrantEligible = Boolean(
+    selectedRun
+      && selectedRun.review_status === 'reviewed'
+      && selectedRun.reviewed_by !== null
+      && selectedRun.reviewed_at !== null
+      && selectedRun.reviewed_by !== selectedRun.submitted_by
+      && selectedRun.reviewed_by !== Number(modelAuthorId),
+  )
 
   async function refreshRuns() {
     setRunsLoading(true)
@@ -1303,6 +1360,8 @@ function ModelPredictionReviewPage({ token, userId, canLinkIdentity }: { token: 
 
   async function openRun(run: ApiModelPredictionRun) {
     setSelectedRun(run)
+    setModelAuthorId(String(run.model_author ?? run.submitted_by ?? ''))
+    setUsageNote('')
     setRecords([])
     setTotalRecords(run.record_count)
     setRecordsLoadFailed(false)
@@ -1371,6 +1430,45 @@ function ModelPredictionReviewPage({ token, userId, canLinkIdentity }: { token: 
     }
   }
 
+  async function decideUsage(approved: boolean) {
+    if (!selectedRun) return
+    const note = usageNote.trim()
+    const authorId = Number(modelAuthorId)
+    if (note.length < 1) {
+      setError('Catatan izin pakai wajib diisi.')
+      return
+    }
+    if (approved && (!usageGrantEligible || !Number.isInteger(authorId) || authorId < 1)) {
+      setError('Run belum memenuhi syarat review independen untuk izin pakai.')
+      return
+    }
+    const action = approved ? 'memberi izin pakai' : 'mencabut izin pakai'
+    if (!window.confirm(`Konfirmasi ${action} untuk run #${selectedRun.id}?`)) return
+
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const updated = await api.decideModelPredictionUsage(
+        token,
+        selectedRun.id,
+        approved,
+        note,
+        approved ? authorId : undefined,
+      )
+      setSelectedRun(updated)
+      setRuns((current) => current.map((run) => run.id === updated.id ? updated : run))
+      setUsageNote('')
+      setNotice(approved
+        ? `Server mencatat izin pakai untuk run #${updated.id}. Kesiapan NBA tetap perlu diperiksa per customer.`
+        : `Server mencatat pencabutan izin untuk run #${updated.id}. Evaluasi NBA berikutnya diperlukan untuk memastikan status skor.`)
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Keputusan izin pakai gagal disimpan.')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function linkPredictionIdentity(record: ApiModelPredictionRecord) {
     if (!record.mapping_candidate) return
     setBusy(true)
@@ -1406,16 +1504,49 @@ function ModelPredictionReviewPage({ token, userId, canLinkIdentity }: { token: 
           {!runsLoading && !runsLoadFailed && !runs.length && <div className="empty-state">Belum ada artefak Moses yang diimpor.</div>}
           {runs.map((run) => <button className={`model-run-row ${selectedRun?.id === run.id ? 'selected' : ''}`} key={run.id} onClick={() => void openRun(run)}>
             <span className="model-run-icon"><ChartNoAxesCombined size={17} /></span>
-            <span className="model-run-copy"><b>{run.model_version}</b><small>{run.prediction_type} · {run.record_count.toLocaleString('id-ID')} baris · {new Date(run.imported_at).toLocaleDateString('id-ID')}</small></span>
+            <span className="model-run-copy"><b>{run.model_version}</b><small>Run #{run.id} · {run.prediction_type} · {run.record_count.toLocaleString('id-ID')} baris · review {run.review_status} · {modelUsagePermissionLabel(run)}</small></span>
             <span className={`model-review-status ${run.review_status}`}>{run.review_status === 'pending_review' ? 'Menunggu review' : run.review_status === 'reviewed' ? 'Sudah ditinjau' : 'Ditolak'}</span>
           </button>)}
         </section>
       </div>
       <div className="model-review-column">
         {selectedRun ? <section className="panel model-record-panel">
-          <div className="panel-heading"><div><div className="panel-kicker">VERSI {selectedRun.model_version}</div><h2>Baris prediksi</h2></div><span className="model-review-status">DEVELOPMENT · NON-SERVING</span></div>
+          <div className="panel-heading"><div><div className="panel-kicker">RUN #{selectedRun.id} · VERSI {selectedRun.model_version}</div><h2>Baris prediksi</h2></div><span className="model-review-status">DEVELOPMENT · NON-SERVING</span></div>
+          {selectedRun.manifest.synthetic_label === SYNTHETIC_MODEL_LABEL && <p className="synthetic-score-label" role="note">{SYNTHETIC_MODEL_LABEL}</p>}
           <div className="model-lineage-grid"><div><small>Fitur</small><b>{selectedRun.feature_set_version}</b></div><div><small>Label</small><b>{selectedRun.label_version}</b></div><div><small>Produser</small><b>{selectedRun.producer_version}</b></div><div><small>Checksum manifest</small><code>{selectedRun.manifest_hash.slice(0, 16)}…</code></div></div>
-          {recordsLoading ? <div className="empty-state" role="status">Memuat baris prediksi…</div> : recordsLoadFailed ? <div className="empty-state" role="alert">Baris prediksi gagal dimuat. Pilih ulang artefak atau muat ulang halaman.</div> : records.length ? <div className="model-table-wrap"><table className="model-score-table"><thead><tr><th>Golden ID & pelanggan aplikasi</th><th>Cutoff</th><th>Skor mentah</th><th>Status kontrak/review</th><th>Alasan prediksi</th></tr></thead><tbody>{records.map((record) => <tr key={record.id}><td><code>{record.customer_id}</code><small>{record.application_customer ? `${record.application_customer.customer_code} · ${record.application_customer.full_name} · identity ${record.identity_status ?? 'tidak diketahui'}` : `Tidak dipetakan ke pelanggan NBA · identity ${record.identity_status ?? 'tidak ditemukan'}`}</small>{canLinkIdentity && record.mapping_candidate && <button className="button-sm button-approve model-link-button" disabled={busy} onClick={() => void linkPredictionIdentity(record)}>Tautkan ke {record.mapping_candidate.customer_code}</button>}</td><td>{record.cutoff_at}</td><td>{record.score === null ? 'Kosong' : record.score.toFixed(4)}{record.band && <small>Band usulan: {record.band}</small>}</td><td>{record.contract_status}<small>Run: {selectedRun.review_status === 'reviewed' ? 'Sudah ditinjau' : selectedRun.review_status === 'rejected' ? 'Ditolak' : 'Menunggu review'} · non-serving</small></td><td>{record.reason_codes.length ? <ul className="model-reason-list">{record.reason_codes.map((reason, index) => <li key={`${String(reason.code ?? 'reason')}-${index}`}>{explainPredictionReason(reason)}</li>)}</ul> : 'Belum tersedia'}</td></tr>)}</tbody></table></div> : <div className="empty-state">Tidak ada baris prediksi pada artefak ini.</div>}
+          <section className="model-usage-panel" aria-label="Usage permission">
+            <div className="panel-heading"><div><div className="panel-kicker">USAGE PERMISSION</div><h2>{modelUsagePermissionLabel(selectedRun)}</h2></div><span className="model-review-status">{selectedRun.usage_approved === true ? 'GRANTED' : selectedRun.usage_approved === false ? 'REVOKED' : 'NOT GRANTED'}</span></div>
+            <dl className="model-usage-details">
+              <div><dt>Review status</dt><dd>{selectedRun.review_status}</dd></div>
+              <div><dt>Run ID</dt><dd>#{selectedRun.id}</dd></div>
+              <div><dt>Reviewer</dt><dd>{selectedRun.reviewed_by === null ? 'Belum ada' : `#${selectedRun.reviewed_by}`}</dd></div>
+              <div><dt>Model author</dt><dd>{selectedRun.model_author === null ? 'Belum ditetapkan' : `#${selectedRun.model_author}`}</dd></div>
+              <div><dt>Permission actor</dt><dd>{selectedRun.usage_decided_by === null ? 'Belum ada' : `#${selectedRun.usage_decided_by}`}</dd></div>
+              <div><dt>Permission note</dt><dd>{selectedRun.usage_note ?? 'Belum ada'}</dd></div>
+              <div><dt>Serving readiness</dt><dd>{selectedRun.serving_ready === null ? 'Belum dievaluasi per customer' : selectedRun.serving_ready ? 'Ready' : 'Not ready'}</dd></div>
+            </dl>
+            {selectedRun.usage_approved === true && <p className="model-usage-limitation">Izin run aktif. Ini tidak membuktikan score siap dipakai NBA; status harus dievaluasi per customer.</p>}
+            {selectedRun.usage_approved === false && <p className="model-usage-limitation">Izin run dicabut oleh server. Evaluasi NBA berikutnya diperlukan untuk memastikan status score.</p>}
+            {canDecideUsage && selectedRun.usage_approved !== true && usageGrantEligible && <>
+              <label className="field-label">ID pengguna model author<input aria-label="ID pengguna model author" type="number" min="1" step="1" value={modelAuthorId} onChange={(event) => setModelAuthorId(event.target.value)} /></label>
+              <label className="field-label">Catatan izin pakai<textarea aria-label="Catatan izin pakai" rows={2} maxLength={2000} value={usageNote} onChange={(event) => setUsageNote(event.target.value)} placeholder="Catat alasan dan batas penggunaan demo sintetis." /></label>
+              <button className="button button-primary" disabled={busy || !usageNote.trim() || !Number.isInteger(Number(modelAuthorId)) || Number(modelAuthorId) < 1} onClick={() => void decideUsage(true)}>Beri izin pakai</button>
+            </>}
+            {canDecideUsage && selectedRun.usage_approved === true && <>
+              <label className="field-label">Catatan pencabutan<textarea aria-label="Catatan izin pakai" rows={2} maxLength={2000} value={usageNote} onChange={(event) => setUsageNote(event.target.value)} placeholder="Catat alasan pencabutan izin demo." /></label>
+              <button className="button button-secondary" disabled={busy || !usageNote.trim()} onClick={() => void decideUsage(false)}>Cabut izin pakai</button>
+            </>}
+            {canDecideUsage && selectedRun.usage_approved !== true && !usageGrantEligible && <p role="status">Ineligible: diperlukan review selesai oleh orang lain yang berbeda dari submitter dan model author.</p>}
+            {!canDecideUsage && <p role="status">Not authorized: actor ini tidak dapat memberi atau mencabut izin pakai. Server tetap menjadi sumber otorisasi.</p>}
+          </section>
+          {recordsLoading ? <div className="empty-state" role="status">Memuat baris prediksi…</div> : recordsLoadFailed ? <div className="empty-state" role="alert">Baris prediksi gagal dimuat. Pilih ulang artefak atau muat ulang halaman.</div> : records.length ? <div className="model-table-wrap"><table className="model-score-table"><thead><tr><th>Golden ID & pelanggan aplikasi</th><th>Cutoff</th><th>Skor mentah</th><th>Status kontrak/review</th><th>Alasan prediksi</th></tr></thead><tbody>{records.map((record) => {
+            const reasonDisplay = readReasonDisplay(record.source_record)
+            return <tr key={record.id}><td><code>{record.customer_id}</code><small>{record.application_customer ? `${record.application_customer.customer_code} · ${record.application_customer.full_name} · identity ${record.identity_status ?? 'tidak diketahui'}` : `Tidak dipetakan ke pelanggan NBA · identity ${record.identity_status ?? 'tidak ditemukan'}`}</small>{canLinkIdentity && record.mapping_candidate && <button className="button-sm button-approve model-link-button" disabled={busy} onClick={() => void linkPredictionIdentity(record)}>Tautkan ke {record.mapping_candidate.customer_code}</button>}</td><td>{record.cutoff_at}</td><td>{record.score === null ? 'Kosong' : record.score.toFixed(4)}{record.band && <small>Band usulan: {record.band}</small>}</td><td>{record.contract_status}<small>Run: {selectedRun.review_status === 'reviewed' ? 'Sudah ditinjau' : selectedRun.review_status === 'rejected' ? 'Ditolak' : 'Menunggu review'} · non-serving</small></td><td>{reasonDisplay ? <>{reasonDisplay.reasons.length ? <ul className="model-reason-list">{reasonDisplay.reasons.map((item, index) => {
+              const marker = reasonStageLabel(item.fill_stage, item.source)
+              const label = typeof item.text === 'string' && item.text.trim() ? item.text : String(item.code ?? 'Alasan')
+              return <li key={`${String(item.code ?? 'reason')}-${index}`}>{label}{marker && <small> [{marker}]</small>}</li>
+            })}</ul> : <span>Belum tersedia</span>}{reasonDisplay.reasons_below_minimum && reasonDisplay.below_minimum_text && <small>{reasonDisplay.below_minimum_text}</small>}</> : record.reason_codes.length ? <ul className="model-reason-list">{record.reason_codes.map((reason, index) => <li key={`${String(reason.code ?? 'reason')}-${index}`}>{explainPredictionReason(reason)}</li>)}</ul> : 'Belum tersedia'}</td></tr>
+          })}</tbody></table></div> : <div className="empty-state">Tidak ada baris prediksi pada artefak ini.</div>}
           <div className="model-record-footer">Menampilkan {records.length.toLocaleString('id-ID')} dari {totalRecords.toLocaleString('id-ID')} baris. Skor mentah ditampilkan untuk review; output belum boleh digunakan untuk memilih pelanggan atau membuat NBA.</div>
           {records.length < totalRecords && <button className="button button-secondary model-load-more" onClick={() => void loadMoreRecords()}>Muat 100 baris berikutnya</button>}
           <div className="model-review-form">
