@@ -109,6 +109,7 @@ def test_no_action_segments_have_no_segment_specific_action(segment):
     assert _engine_actions(segment) == set()
 
 
-def test_occasional_gets_education_only():
-    assert _doc_matrix()["OCCASIONAL"] == {"EDUCATION"}
-    assert _engine_actions("OCCASIONAL") == {"EDUCATION"}
+def test_occasional_has_no_segment_specific_action():
+    """Requirement Bab 4: EDUCATION hanya Pelanggan Baru (New); OCCASIONAL tidak punya aksi proaktif."""
+    assert _doc_matrix()["OCCASIONAL"] == {"NO_ACTION"}
+    assert _engine_actions("OCCASIONAL") == set()

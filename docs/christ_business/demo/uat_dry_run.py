@@ -229,8 +229,8 @@ def artifact(
         "cutoff_at": (
             datetime.now(timezone.utc) - timedelta(days=age_days)
         ).isoformat(),
-        "score": 0.92,
-        "band": "VERY_HIGH",
+        "score": 0.7,
+        "band": "HIGH",
         "propensity_purchase": 0.6,
         "propensity_renew": 0.5,
         "clv_amount": 3000000.0,
@@ -343,8 +343,8 @@ def uat_01() -> Scenario:
         correlation_id="uat-01-service",
         score_row={
             "customer_id": ref,
-            "churn_score": 0.92,
-            "churn_risk_band": "VERY_HIGH",
+            "churn_score": 0.7,
+            "churn_risk_band": "HIGH",
             "propensity_purchase": 0.6,
             "propensity_renew": 0.5,
             "clv_amount": 3_000_000.0,
@@ -697,8 +697,8 @@ def uat_10() -> Scenario:
     ref = "UAT-C1"
     base_row = {
         "customer_id": ref,
-        "churn_score": 0.92,
-        "churn_risk_band": "VERY_HIGH",
+        "churn_score": 0.7,
+        "churn_risk_band": "HIGH",
         "propensity_purchase": 0.6,
         "propensity_renew": 0.5,
         "clv_amount": 3_000_000.0,

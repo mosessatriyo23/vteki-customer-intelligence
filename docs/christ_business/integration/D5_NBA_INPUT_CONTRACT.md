@@ -27,14 +27,14 @@ Bila engine berubah dan klaim jadi salah, test gagal. Dokumen ini tidak bergantu
 
 | Aksi | `churn_score` | `churn_risk_band` | `propensity_purchase` | `propensity_renew` | `clv_tier` | `lifecycle_stage` | Syarat non-skor |
 |---|:-:|:-:|:-:|:-:|:-:|:-:|---|
-| RETENTION_OUTREACH | ✔ | ✔ HIGH/VERY_HIGH | | | ✔ GOLD/PLATINUM | ✔ AT_RISK/DORMANT | |
-| RELATIONSHIP_MANAGER_CONTACT | ✔ | ✔ HIGH/VERY_HIGH | | | ✔ PLATINUM | | |
+| RETENTION_OUTREACH | ✔ | ✔ **HIGH** (Bab 4; VERY_HIGH tidak termasuk) | | | ✔ GOLD/PLATINUM | ✔ AT_RISK/DORMANT | |
+| RELATIONSHIP_MANAGER_CONTACT | ✔ | ✔ HIGH/VERY_HIGH **atau keluhan aktif** | | | ✔ PLATINUM | | keluhan belum selesai (OPEN_SEVERE/OPEN_MILD/IN_PROGRESS) memicu tanpa syarat band |
 | WIN_BACK_OFFER | ✔ | | | | ✔ GOLD/PLATINUM | ✔ DORMANT | tidak ada win-back aktif |
 | CROSS_SELL | | | ✔ ≥ 0,6 | | | ✔ ACTIVE/LOYAL | |
 | UPSELL | | | | ✔ ≥ 0,6 | | ✔ ACTIVE/LOYAL | tenure ≥ 60 hari |
-| RENEWAL_REMINDER | | | | ✔ (EV) | | | membership sisa ≤ 15 hari |
+| RENEWAL_REMINDER | | | | ✔ **≥ 0,6** (Bab 4) | | | membership aktif, sisa ≤ 15 hari |
 | LOYALTY_REWARD | | | ✔ (EV) | | ✔ GOLD/PLATINUM | ✔ LOYAL | |
-| EDUCATION | ✔ (EV) | ✔ LOW | | | | ✔ NEW/OCCASIONAL | |
+| EDUCATION | ✔ (EV) | ✔ LOW | | | | ✔ **NEW** (Bab 4; OCCASIONAL tidak termasuk) | |
 | SERVICE_REMINDER | | | | | | ✔ ACTIVE/LOYAL | jadwal habis pakai −14..+7 hari |
 | COMPLAINT_RESOLUTION | | | | | | | keluhan berat terbuka (bukan jalur skor) |
 

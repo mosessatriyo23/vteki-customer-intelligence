@@ -121,8 +121,8 @@ def make_member(
         correlation_id=f"corr-{ref}",
         score_row={
             "customer_id": ref,
-            "churn_score": 0.92,
-            "churn_risk_band": "VERY_HIGH",
+            "churn_score": 0.7,
+            "churn_risk_band": "HIGH",
             "propensity_purchase": 0.6,
             "propensity_renew": 0.5,
             "clv_amount": 3_000_000.0,

@@ -64,6 +64,7 @@ def test_renewal_reminder_is_not_limited_by_lifecycle(segment):
         clv_tier="GOLD",
         churn_risk_band="MEDIUM",
         churn_score=0.4,
+        propensity_renew=0.7,  # Bab 4: Propensity Renew Tinggi (>= 0.6)
     )
     record = _decide(scores, eligibility=_elig(10, True))
     assert record.selected_action_id == "RENEWAL_REMINDER"

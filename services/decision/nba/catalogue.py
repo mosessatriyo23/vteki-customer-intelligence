@@ -152,10 +152,11 @@ ACTION_CATALOGUE: Dict[str, Action] = {
         ),
         trigger_conditions=[
             "CLV Tier = PLATINUM (CLV >= Rp 1.000.000)",
-            "Churn Risk = HIGH atau VERY_HIGH",
-            # Tidak ada batasan lifecycle (sesuai Requirement Bab 4 dan perilaku evaluator;
-            # target_definitions v1.4 §3.2.A). Keluhan aktif diarahkan ke COMPLAINT_RESOLUTION
-            # (jalur suppression, kanal task_rm/branch), bukan ke aksi ini.
+            "Churn Risk = HIGH atau VERY_HIGH, ATAU pelanggan memiliki keluhan aktif "
+            "(OPEN_SEVERE_COMPLAINT, OPEN_MILD_COMPLAINT, atau IN_PROGRESS)",
+            # Tidak ada batasan lifecycle (sesuai Requirement Bab 4). Keluhan OPEN_SEVERE tetap
+            # diarahkan lebih dulu ke COMPLAINT_RESOLUTION (jalur suppression); pemicu keluhan di
+            # aksi ini berlaku untuk keluhan belum selesai yang tidak severe.
             "Consent = Opt-In pada kanal yang relevan",
         ],
         allowed_channels=["task_rm", "branch", "phone"],
@@ -179,7 +180,7 @@ ACTION_CATALOGUE: Dict[str, Action] = {
             "dengan nilai tinggi, berupa penawaran diskon berbatas waktu atau penawaran khusus."
         ),
         trigger_conditions=[
-            "Churn Risk = HIGH atau VERY_HIGH",
+            "Churn Risk = HIGH",
             "CLV Tier = GOLD atau PLATINUM",
             "Lifecycle = AT_RISK atau DORMANT",
             "Consent = Opt-In",
@@ -259,7 +260,7 @@ ACTION_CATALOGUE: Dict[str, Action] = {
         trigger_conditions=[
             "Sisa masa keanggotaan <= 15 hari",
             "Membership belum diperpanjang",
-            "Propensity Renew dipakai sebagai peringkat EV (tanpa ambang keras)",
+            "Propensity Renew >= 0.6 (Tinggi)",
             "Consent = Opt-In",
         ],
         allowed_channels=["email", "push"],
@@ -308,7 +309,7 @@ ACTION_CATALOGUE: Dict[str, Action] = {
             "pelanggan baru atau pelanggan dengan risiko churn rendah."
         ),
         trigger_conditions=[
-            "Lifecycle = NEW atau OCCASIONAL",
+            "Lifecycle = NEW (Pelanggan Baru)",
             "Churn Risk = LOW",
             "Consent = Opt-In",
             "Frequency Cap belum tercapai",
