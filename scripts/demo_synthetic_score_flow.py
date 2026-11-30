@@ -561,9 +561,11 @@ def main() -> int:
                 "correlation_status": (
                     "MISSING"
                     if response_correlation_id is None
-                    else "MATCH"
-                    if response_correlation_id == correlation_id
-                    else "MISMATCH"
+                    else (
+                        "MATCH"
+                        if response_correlation_id == correlation_id
+                        else "MISMATCH"
+                    )
                 ),
             }
             result["authentication"].append(auth_item)
