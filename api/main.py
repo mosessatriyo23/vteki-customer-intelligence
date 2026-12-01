@@ -30,8 +30,14 @@ class GovernanceFastAPI(FastAPI):
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         headers = dict(scope.get("headers", [])) if scope["type"] == "http" else {}
-        is_cors_preflight = b"origin" in headers and b"access-control-request-method" in headers
-        if scope["type"] == "http" and scope["method"] == "OPTIONS" and not is_cors_preflight:
+        is_cors_preflight = (
+            b"origin" in headers and b"access-control-request-method" in headers
+        )
+        if (
+            scope["type"] == "http"
+            and scope["method"] == "OPTIONS"
+            and not is_cors_preflight
+        ):
             path = scope.get("path", "")
             operations = self.openapi().get("paths", {}).get(path)
             if operations is not None:
