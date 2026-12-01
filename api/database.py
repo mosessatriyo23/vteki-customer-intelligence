@@ -1,7 +1,9 @@
+import os
 from collections.abc import Generator
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
+from sqlalchemy.pool import NullPool
 
 from api.config import DATABASE_URL
 
@@ -26,7 +28,11 @@ SQLITE_SCHEMA_TRANSLATE_MAP = {
 }
 
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+_is_serverless = os.getenv("VERCEL") == "1" or os.getenv("SERVERLESS") == "1"
+if _is_serverless and not DATABASE_URL.startswith("sqlite"):
+    engine = create_engine(DATABASE_URL, poolclass=NullPool)
+else:
+    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
