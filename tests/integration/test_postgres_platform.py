@@ -2719,8 +2719,14 @@ def test_postgres_concurrent_duplicate_prediction_import_creates_one_run(
                 status="APPROVED",
             )
         )
-        actor = session.scalars(select(User).limit(1)).first()
-        assert actor is not None, "CI bootstrap must have created a user"
+        actor = User(
+            email=f"ci-{uuid4().hex}@example.com",
+            password_hash="not-a-real-password-hash",
+            is_active=True,
+            created_at=datetime.now(timezone.utc),
+        )
+        session.add(actor)
+        session.flush()
         actor_id = actor.id
 
     row = {
