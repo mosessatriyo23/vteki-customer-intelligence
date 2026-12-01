@@ -2707,11 +2707,14 @@ def test_postgres_concurrent_duplicate_prediction_import_creates_one_run(
     factory = sessionmaker(bind=pg_engine)
     golden_id = str(uuid4())
     suffix = uuid4().hex[:8]
+    batch_id = f"ci-pred-{suffix}"
     with factory.begin() as session:
+        session.add(IngestionBatch(batch_id=batch_id, as_of_date=date(2026, 11, 15)))
+        session.flush()
         session.add(
             GoldenCustomer(
                 golden_customer_id=golden_id,
-                first_source_batch_id=f"ci-pred-{suffix}",
+                first_source_batch_id=batch_id,
                 anchor_source_id=f"ci-pred-{suffix}",
                 status="APPROVED",
             )
