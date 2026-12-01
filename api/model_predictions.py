@@ -6,6 +6,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, BeforeValidator, Discriminator, Field, Tag
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
@@ -200,6 +201,16 @@ def persist_prediction_import(
     write the same rows and audit event. Returns (run, created); an already
     imported manifest returns the existing run with created=False.
     """
+    # Two concurrent imports of one manifest would both see no row and create
+    # twin runs, because manifest_hash has no uniqueness constraint. Serialize
+    # them on the hash for the rest of this transaction. Other dialects (SQLite
+    # tests) have no advisory locks and run the import single-threaded.
+    if db.get_bind().dialect.name == "postgresql":
+        db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 0))"),
+            {"key": candidate.manifest_hash},
+        )
+
     existing = (
         db.query(ModelPredictionRun)
         .filter(ModelPredictionRun.manifest_hash == candidate.manifest_hash)
