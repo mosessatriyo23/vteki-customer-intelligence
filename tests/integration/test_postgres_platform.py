@@ -2719,15 +2719,9 @@ def test_postgres_concurrent_duplicate_prediction_import_creates_one_run(
                 status="APPROVED",
             )
         )
-        actor = User(
-            email=f"ci-{uuid4().hex}@example.com",
-            password_hash="not-a-real-password-hash",
-            is_active=True,
-            created_at=datetime.now(timezone.utc),
-        )
-        session.add(actor)
-        session.flush()
-        actor_id = actor.id
+    # submitted_by and audit actor_id have no FK to core.users; creating a user
+    # here would make the later `api.bootstrap` step refuse ("users exist").
+    actor_id = 2_000_000_000
 
     row = {
         "customer_id": golden_id,
