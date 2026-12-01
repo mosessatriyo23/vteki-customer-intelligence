@@ -607,10 +607,10 @@ function App() {
       >
         <div className="sidebar-head">
           <div className="brand-plate">
-            <img src="/brand/vteki-logo-trans.png" alt="V-TEKI" />
+            <img src="/brand/vteki-logo-trans.png" alt="V-TEKI — IT & Business Consulting" />
           </div>
-          <div className="brand-plate-compact" aria-hidden="true">
-            VT
+          <div className="brand-plate-compact">
+            <img src="/brand/vteki-institute.png" alt="V-TEKI" />
           </div>
           <button
             className="sidebar-collapse"
@@ -720,6 +720,8 @@ function App() {
             >
               <Menu size={19} />
             </button>
+            <img className="topbar-logo" src="/brand/vteki-logo-light.png" alt="V-TEKI" />
+            <span aria-hidden="true">/</span>
             <span>Workspace</span>
             <span aria-hidden="true">/</span>
             <b>{pageTitle(page)}</b>
@@ -2247,7 +2249,7 @@ function MonitoringPage({
             {traceError && <p className="field-error">{traceError}</p>}
 
             {traceResult && (
-              <div style={{ display: 'grid', gap: 12, marginTop: 12 }}>
+              <section className="trace-result-box" aria-label="Hasil rekonstruksi trace" style={{ display: 'grid', gap: 12, marginTop: 12 }}>
                 <div className="override-box">
                   <div className="nba-kv">
                     <span>
@@ -2287,7 +2289,7 @@ function MonitoringPage({
                     2,
                   )}
                 </pre>
-              </div>
+              </section>
             )}
           </article>
         )}
@@ -3264,7 +3266,7 @@ function LoadingScreen() {
   return (
     <main className="login-panel-wrap" style={{ minHeight: '100dvh' }}>
       <div className="login-panel loading-panel">
-        <img src="/brand/vteki-logo-trans.png" alt="V-TEKI" />
+        <img src="/brand/vteki-logo-light.png" alt="V-TEKI" />
         <h1>V-TEKI Customer Intelligence</h1>
         <p>Memverifikasi sesi dan memuat data platform…</p>
         <div className="loading-line">

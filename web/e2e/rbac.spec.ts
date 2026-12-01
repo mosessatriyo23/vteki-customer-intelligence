@@ -296,7 +296,11 @@ test.describe('Frontend RBAC - empat role', () => {
     await page
       .getByRole('button', { name: 'Jalankan Penelusuran Trace' })
       .click()
-    await expect(page.getByText('campaign.approved', { exact: true })).toBeVisible()
+    await expect(
+      page
+        .getByRole('region', { name: 'Hasil rekonstruksi trace' })
+        .getByText('campaign.approved', { exact: true }),
+    ).toBeVisible()
   })
 
   test('Operator membuat dan menyelesaikan identity review', async ({ page }) => {
