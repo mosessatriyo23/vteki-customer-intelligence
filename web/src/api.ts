@@ -142,7 +142,7 @@ export type ApiModelPredictionRecord = {
   mapping_candidate: { id: number; customer_code: string; full_name: string } | null
 }
 
-const API_ROOT = '/api'
+const API_ROOT = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 const TOKEN_KEY = 'vteki.access-token'
 
 export class ApiError extends Error {

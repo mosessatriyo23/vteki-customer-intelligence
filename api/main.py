@@ -1,4 +1,7 @@
+import os
+
 from fastapi import Depends, FastAPI, HTTPException
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -26,7 +29,9 @@ from api.security import require_roles
 class GovernanceFastAPI(FastAPI):
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] == "http" and scope["method"] == "OPTIONS":
+        headers = dict(scope.get("headers", [])) if scope["type"] == "http" else {}
+        is_cors_preflight = b"origin" in headers and b"access-control-request-method" in headers
+        if scope["type"] == "http" and scope["method"] == "OPTIONS" and not is_cors_preflight:
             path = scope.get("path", "")
             operations = self.openapi().get("paths", {}).get(path)
             if operations is not None:
@@ -107,6 +112,19 @@ class GovernanceFastAPI(FastAPI):
 
 
 app = GovernanceFastAPI(title="VTEKI Customer Intelligence API", version="0.1.0")
+_cors_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ALLOW_ORIGINS", "").split(",")
+    if origin.strip()
+]
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 app.add_middleware(AuditMiddleware)
 app.include_router(auth_router)
 app.include_router(jobs_router)
