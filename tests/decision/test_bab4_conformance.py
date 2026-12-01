@@ -9,6 +9,11 @@ yang sebelumnya disengaja (target_definitions v1.4 §3.2) dikembalikan ke Bab 4:
   3. RENEWAL_REMINDER       : butuh Propensity Renew tinggi (>= 0.6), selain sisa <= 15 hari.
   4. RELATIONSHIP_MANAGER_CONTACT : PLATINUM dengan Churn HIGH/VERY_HIGH ATAU keluhan aktif.
 
+  5. WIN_BACK_OFFER         : mengikuti jendela lifecycle Bab 1 (DORMANT = recency 181-365), BUKAN
+                              "91-180 hari" yang tertulis di contoh Bab 4. Keputusan (mentor, 30 Nov):
+                              ikuti kode pihak lain; klasifikasi lifecycle milik Moses (snapshot.py)
+                              memakai Bab 1 (DORMANT > 180 hari, AT_RISK 91-180).
+
 Konsekuensi yang diterima mentor: pelanggan GOLD berisiko VERY_HIGH dan pelanggan OCCASIONAL
 tidak mendapat aksi segmen; pengingat renewal baru menyala bila propensity_renew tersedia.
 
@@ -21,6 +26,7 @@ from datetime import timedelta
 
 import pytest
 
+from services.data.segmentation.snapshot import lifecycle as classify_lifecycle
 from services.decision.nba.engine import EligibilityProfile
 from services.decision.nba.evaluator import check_business_eligibility
 from services.decision.policy.suppression import (
@@ -218,3 +224,67 @@ class TestSharedComplaintDefinition:
                 )
             )
             assert flagged == has_unresolved_complaint(CID, tickets), status
+
+
+# --------------------------------------------------------------------------- 5. WIN_BACK
+class TestWinBackFollowsBab1LifecycleWindow:
+    """WIN_BACK_OFFER hanya untuk DORMANT sesuai klasifikator lifecycle Moses (Bab 1)."""
+
+    @staticmethod
+    def _stage(recency: int) -> str:
+        return classify_lifecycle(
+            400,  # tenure
+            recency,
+            0,  # count60
+            0,  # count90
+            0,  # revenue90
+            False,  # reactivated
+            None,  # membership_expired_days
+            lifetime_count=5,
+        )
+
+    @pytest.mark.parametrize("recency", [91, 120, 180])
+    def test_recency_91_to_180_is_at_risk_and_gets_no_win_back(self, recency):
+        stage = self._stage(recency)
+        assert stage == "AT_RISK"  # klasifikator Moses: 91-180 = AT_RISK (Bab 1)
+        scores = _scores(lifecycle_stage=stage, clv_tier="GOLD")
+        assert check_business_eligibility("WIN_BACK_OFFER", scores, _elig()) is not None
+
+    @pytest.mark.parametrize("recency", [181, 200, 365])
+    def test_recency_181_to_365_is_dormant_and_gets_win_back(self, recency):
+        stage = self._stage(recency)
+        assert stage == "DORMANT"  # klasifikator Moses: 181-365 = DORMANT (Bab 1)
+        scores = _scores(lifecycle_stage=stage, clv_tier="GOLD")
+        assert check_business_eligibility("WIN_BACK_OFFER", scores, _elig()) is None
+
+    def test_boundary_180_vs_181_flips_both_sides_together(self):
+        at_risk, dormant = self._stage(180), self._stage(181)
+        assert (at_risk, dormant) == ("AT_RISK", "DORMANT")
+        assert (
+            check_business_eligibility(
+                "WIN_BACK_OFFER",
+                _scores(lifecycle_stage=at_risk, clv_tier="GOLD"),
+                _elig(),
+            )
+            is not None
+        )
+        assert (
+            check_business_eligibility(
+                "WIN_BACK_OFFER",
+                _scores(lifecycle_stage=dormant, clv_tier="GOLD"),
+                _elig(),
+            )
+            is None
+        )
+
+    def test_dormant_still_needs_valuable_clv_and_no_active_offer(self):
+        base = _scores(lifecycle_stage="DORMANT", clv_tier="GOLD")
+        assert check_business_eligibility("WIN_BACK_OFFER", base, _elig()) is None
+        silver = _scores(lifecycle_stage="DORMANT", clv_tier="SILVER")
+        assert check_business_eligibility("WIN_BACK_OFFER", silver, _elig()) is not None
+        active_offer = EligibilityProfile(
+            CID, 400, 100, False, [], True, 3
+        )  # has_active_win_back_offer
+        assert (
+            check_business_eligibility("WIN_BACK_OFFER", base, active_offer) is not None
+        )
