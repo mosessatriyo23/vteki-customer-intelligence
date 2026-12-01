@@ -2061,10 +2061,10 @@ function DecisionPage({
 
             <div className="nba-box">
               <span className="panel-kicker">{d.status === 'Evaluated' ? 'HASIL ENGINE' : 'PROPOSAL NEXT-BEST-ACTION'}</span>
-              <b>
+              <div className="nba-text">
                 <Sparkles size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
                 {d.recommendation}
-              </b>
+              </div>
               <div className="nba-kv">
                 <span>
                   Golden ID: <b>{d.goldenCustomerId ?? 'Belum dipetakan'}</b>
@@ -2237,7 +2237,7 @@ function MonitoringPage({
               <input
                 value={traceId}
                 onChange={(e) => setTraceId(e.target.value)}
-                placeholder="Masukkan correlation_id workflow…"
+                placeholder="Masukkan correlation_id workflow..."
                 aria-label="Correlation ID"
               />
               <button type="submit" className="button button-primary" disabled={tracing}>
@@ -2264,9 +2264,10 @@ function MonitoringPage({
                 {(traceResult.audit_events as Array<Record<string, unknown>>).map((s, index) => (
                   <div className="governance-trace-row" key={index}>
                     <time>{String(s.occurred_at)}</time>
-                    <b>
-                      {String(s.event_type)} · {String(s.method)} {String(s.path)}
-                    </b>
+                    <b>{String(s.event_type)}</b>
+                    <span>
+                      {String(s.method)} {String(s.path)}
+                    </span>
                     <small>
                       Aktor: {String(s.actor_id ?? 'system')} · status {String(s.status_code)}
                     </small>

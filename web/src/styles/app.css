@@ -1823,9 +1823,11 @@ code {
   background: var(--status-success-bg);
 }
 
-.nba-box b {
+.nba-box b,
+.nba-box .nba-text {
   color: var(--vteki-navy-900);
   font-size: 14px;
+  font-weight: 700;
 }
 
 .nba-kv {
