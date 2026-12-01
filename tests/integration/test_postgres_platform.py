@@ -2,6 +2,7 @@
 
 import argparse
 import csv
+import hashlib
 import json
 import os
 import tempfile
@@ -16,6 +17,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
+from api.model_predictions import persist_prediction_import
 from api.models import (
     AuditEvent,
     BatchJob,
@@ -23,6 +25,7 @@ from api.models import (
     IdentityMappingHistory,
     IdentityReviewDecisionHistory,
     IngestionBatch,
+    ModelPredictionRun,
     ProfileSnapshot,
     RegistryVersion,
     ReviewAuditLog,
@@ -44,6 +47,11 @@ from services.data.ingestion.transaction_events import (
     project_transaction_as_of,
 )
 from services.data.ingestion.validator import sha256
+from services.data.models.prediction_review import validate_prediction_import
+
+
+def sha256_bytes(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
 
 
 @pytest.fixture(scope="module")
@@ -2690,3 +2698,80 @@ def test_postgres_customer360_snapshot_replay_is_immutable(pg_engine: Engine):
         finally:
             if outer.is_active:
                 outer.rollback()
+
+
+def test_postgres_concurrent_duplicate_prediction_import_creates_one_run(
+    pg_engine: Engine,
+):
+    """Two simultaneous imports of one manifest must not create twin runs."""
+    factory = sessionmaker(bind=pg_engine)
+    golden_id = str(uuid4())
+    suffix = uuid4().hex[:8]
+    with factory.begin() as session:
+        session.add(
+            GoldenCustomer(
+                golden_customer_id=golden_id,
+                first_source_batch_id=f"ci-pred-{suffix}",
+                anchor_source_id=f"ci-pred-{suffix}",
+                status="APPROVED",
+            )
+        )
+        actor = session.scalars(select(User).limit(1)).first()
+        assert actor is not None, "CI bootstrap must have created a user"
+        actor_id = actor.id
+
+    row = {
+        "customer_id": golden_id,
+        "cutoff_at": datetime.now(timezone.utc).isoformat(),
+        "model_version": f"ci-concurrency-{suffix}",
+        "feature_set_version": f"ci-features-{suffix}",
+        "label_version": f"ci-labels-{suffix}",
+        "score": 0.5,
+        "band": "MEDIUM",
+        "reason_codes": ["PURCHASE_FREQUENCY_90D"],
+        "contract_status": "SCHEMA_PARTIAL",
+        "serving_ready": False,
+        "approved": False,
+    }
+    canonical = (json.dumps(row, sort_keys=True, allow_nan=False) + "\n").encode()
+    manifest = {
+        "model_version": row["model_version"],
+        "feature_set_version": row["feature_set_version"],
+        "label_version": row["label_version"],
+        "prediction_type": "CHURN",
+        "producer_version": f"ci-producer-{suffix}",
+        "development_only": True,
+        "serving_ready": False,
+        "approved": False,
+        "prediction_id_produced": False,
+        "rows": 1,
+        "output_sha256": {"records.jsonl": sha256_bytes(canonical)},
+    }
+
+    def attempt(index: int) -> bool:
+        candidate = validate_prediction_import(manifest, [row])
+        with factory() as session:
+            _, created = persist_prediction_import(
+                session,
+                candidate,
+                manifest,
+                actor_id=actor_id,
+                correlation_id=f"ci-concurrent-import-{suffix}-{index}",
+            )
+            session.commit()
+            return created
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = sorted(executor.map(attempt, range(2)))
+
+    assert results == [False, True], "Exactly one import may create the run"
+    with factory() as session:
+        runs = session.scalars(
+            select(ModelPredictionRun).where(
+                ModelPredictionRun.manifest_hash
+                == validate_prediction_import(manifest, [row]).manifest_hash
+            )
+        ).all()
+        assert len(runs) == 1
+        assert runs[0].review_status == "pending_review"
+        assert runs[0].usage_approved is None
