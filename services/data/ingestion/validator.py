@@ -65,6 +65,36 @@ def _parse_integer(value: str) -> int:
     return int(value)
 
 
+def _catalogue_problems(row: dict[str, str]) -> list[tuple[str, str]]:
+    """K-02 rules the generic contract cannot express (see K-02 JSON Schema)."""
+    problems: list[tuple[str, str]] = []
+    duration = row["duration_minutes"]
+    if row["item_type"] == "SERVICE" and not duration:
+        problems.append(("required_value", "duration_minutes"))
+    if duration:
+        try:
+            if _parse_integer(duration) <= 0:
+                problems.append(("nonpositive_value", "duration_minutes"))
+        except ValueError:
+            problems.append(("invalid_integer", "duration_minutes"))
+    try:
+        if not isinstance(json.loads(row["approved_facts"]), dict):
+            problems.append(("invalid_json_shape", "approved_facts"))
+    except ValueError:
+        problems.append(("invalid_json", "approved_facts"))
+    try:
+        flags = json.loads(row["suitability_flags"])
+        if (
+            not isinstance(flags, list)
+            or not all(isinstance(flag, str) and flag for flag in flags)
+            or len(set(flags)) != len(flags)
+        ):
+            problems.append(("invalid_json_shape", "suitability_flags"))
+    except ValueError:
+        problems.append(("invalid_json", "suitability_flags"))
+    return problems
+
+
 class BatchValidator:
     """Validate one generated inbound directory without loading evaluation truth."""
 
@@ -288,6 +318,9 @@ class BatchValidator:
                         "PLATINUM",
                     }:
                         reject(path.name, row_number, "invalid_enum", "membership_tier")
+                if path.name == "catalogue_items.csv":
+                    for problem, detail in _catalogue_problems(row):
+                        reject(path.name, row_number, problem, detail)
                 for field, values in enum_map.items():
                     if row[field] not in values:
                         reject(
