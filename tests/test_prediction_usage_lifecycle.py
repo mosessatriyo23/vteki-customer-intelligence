@@ -334,3 +334,15 @@ def test_partial_contract_stays_unusable_even_after_independent_approval(
     assert response["score_unavailable_reason"] == "SCORE_CONTRACT_NOT_SERVING"
     assert response["expected_value"] is None
     assert response["serving_ready"] is False
+
+
+@pytest.mark.parametrize("offset", [9223372036854775808, 45247343093890534753211252736])
+def test_records_offset_beyond_database_integer_is_rejected(lifecycle_client, offset):
+    client, _, golden_id, _, _, headers = lifecycle_client
+    run_id, _ = imported_run(client, golden_id, headers["submitter"])
+    response = client.get(
+        f"/model-predictions/runs/{run_id}/records",
+        params={"offset": str(offset)},
+        headers=headers["decider"],
+    )
+    assert response.status_code == 422
