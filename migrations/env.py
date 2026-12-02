@@ -5,7 +5,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from api import models  # noqa: F401
-from api.config import DATABASE_URL
+from api.config import DATABASE_URL, _normalize_database_url
 from api.database import Base
 
 config = context.config
@@ -14,7 +14,10 @@ if config.config_file_name is not None:
 
 # Migrasi menggunakan akun administrator.
 # Aplikasi runtime tetap menggunakan DATABASE_URL miliknya sendiri.
-migration_database_url = os.getenv("MIGRATION_DATABASE_URL") or DATABASE_URL
+_raw_migration_url = os.getenv("MIGRATION_DATABASE_URL")
+migration_database_url = (
+    _normalize_database_url(_raw_migration_url) if _raw_migration_url else DATABASE_URL
+)
 
 config.set_main_option(
     "sqlalchemy.url",

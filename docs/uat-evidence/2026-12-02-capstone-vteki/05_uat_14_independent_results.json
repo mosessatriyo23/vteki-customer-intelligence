@@ -1,0 +1,317 @@
+{
+  "executed_at_utc": "2026-12-02T12:49:23.576102+00:00",
+  "target_api": "https://vteki-customer-intelligence.vercel.app/api",
+  "scenarios": [
+    {
+      "id": "UAT-01",
+      "title": "Production Health & Database Readiness (0027 Applied)",
+      "objective": "Verify Vercel Production API and Neon PostgreSQL respond 200 OK with migration 0027 applied.",
+      "steps": "GET /api/health and verify alembic_version == 0027_prediction_usage_authorization.",
+      "expected": "HTTP 200 {'status':'ok','database':'ok'} and migration 0027 active.",
+      "actual": {
+        "http_status": 200,
+        "body": {
+          "status": "ok",
+          "database": "ok"
+        },
+        "alembic_version": [
+          "0027_prediction_usage_authorization"
+        ]
+      },
+      "correlation_id": "uat-01-5f560add",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-02",
+      "title": "Authentication Rejects Invalid Password Without Secret Leak",
+      "objective": "Verify wrong password returns generic HTTP 401 without leaking SQL/stack/secrets.",
+      "steps": "POST /api/auth/login with valid email and invalid password.",
+      "expected": "HTTP 401 with {'detail': 'Invalid email or password'}.",
+      "actual": {
+        "http_status": 401,
+        "body": {
+          "detail": "Invalid email or password"
+        }
+      },
+      "correlation_id": "uat-02-52e8495f",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-03",
+      "title": "Three Separate Accounts Login & Role Verification (Moses, James Marvin, Christ)",
+      "objective": "Verify Moses (analyst), James Marvin (analyst), and Christ (admin) authenticate and carry distinct IDs/roles.",
+      "steps": "POST /api/auth/login and GET /api/auth/me for all three accounts.",
+      "expected": "HTTP 200 for all; Moses=['analyst'], James Marvin=['analyst'], Christ=['admin']; 3 distinct user IDs.",
+      "actual": {
+        "moses": {
+          "login_status": 200,
+          "me_status": 200,
+          "me": {
+            "id": 1,
+            "email": "moses.author.demo@example.com",
+            "roles": [
+              "analyst"
+            ]
+          }
+        },
+        "james_marvin": {
+          "login_status": 200,
+          "me_status": 200,
+          "me": {
+            "id": 4,
+            "email": "james.marvin@vteki.demo",
+            "roles": [
+              "analyst"
+            ]
+          }
+        },
+        "christ": {
+          "login_status": 200,
+          "me_status": 200,
+          "me": {
+            "id": 5,
+            "email": "christ.decider@vteki.demo",
+            "roles": [
+              "admin"
+            ]
+          }
+        }
+      },
+      "correlation_id": "uat-03",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-04",
+      "title": "RBAC Permission Denied for Non-Admin on Admin Health Endpoint",
+      "objective": "Verify analyst accounts (Moses, James Marvin) are denied (403) while admin (Christ) is allowed (200).",
+      "steps": "GET /api/admin/health with Moses, James Marvin, and Christ tokens.",
+      "expected": "Moses=403, James Marvin=403, Christ=200.",
+      "actual": {
+        "moses": 403,
+        "james_marvin": 403,
+        "christ": 200
+      },
+      "correlation_id": "uat-04",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-05",
+      "title": "Synthetic Customers SINTETIS-A, SINTETIS-B, SINTETIS-C & Approved Golden IDs",
+      "objective": "Verify three non-real customers with APPROVED Golden ID mappings are stored and readable via API.",
+      "steps": "GET /api/customers?q=SINTETIS- and cross-check GoldenCustomer.status == APPROVED.",
+      "expected": "SINTETIS-A, SINTETIS-B, SINTETIS-C present with matching APPROVED Golden IDs.",
+      "actual": {
+        "http_status": 200,
+        "matched": {
+          "SINTETIS-C": {
+            "id": 7,
+            "full_name": "SINTETIS-C",
+            "golden_customer_id": "fd416bec-c48b-423c-a337-b232ea4801ca"
+          },
+          "SINTETIS-B": {
+            "id": 6,
+            "full_name": "SINTETIS-B",
+            "golden_customer_id": "d6adc13d-7618-4c4b-8a5f-bb999a6ad236"
+          },
+          "SINTETIS-A": {
+            "id": 5,
+            "full_name": "SINTETIS-A",
+            "golden_customer_id": "aba55f0c-9737-46f5-82da-ee5ff4cf782a"
+          }
+        }
+      },
+      "correlation_id": "uat-05-verified",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-06",
+      "title": "Invalid Input Rejection on Non-Development / Malformed Prediction Import",
+      "objective": "Verify API rejects non-development or malformed prediction artifacts with HTTP 400.",
+      "steps": "POST /api/model-predictions/runs/import with development_only=false and invalid customer_id.",
+      "expected": "HTTP 400 Bad Request.",
+      "actual": {
+        "http_status": 400,
+        "body": {
+          "detail": "Only development-only artifacts can enter this review queue"
+        }
+      },
+      "correlation_id": "uat-06-2e7e99cf",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-07",
+      "title": "Missing Prediction Run Returns HTTP 404",
+      "objective": "Verify deciding usage on non-existent run ID fails cleanly with HTTP 404.",
+      "steps": "POST /api/model-predictions/runs/999999/usage as Christ (admin).",
+      "expected": "HTTP 404 Not Found.",
+      "actual": {
+        "http_status": 404,
+        "body": {
+          "detail": "Prediction review run not found"
+        }
+      },
+      "correlation_id": "uat-07-b00c2b08",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-08",
+      "title": "D1 Separation of Duties \u2014 Author Self-Review Denied (409)",
+      "objective": "Verify Moses (submitter) cannot review his own prediction run.",
+      "steps": "POST /api/model-predictions/runs/2/review using Moses token.",
+      "expected": "HTTP 409 Conflict.",
+      "actual": {
+        "http_status": 409,
+        "body": {
+          "detail": "A different reviewer must inspect this run"
+        },
+        "run_id": 2
+      },
+      "correlation_id": "uat-08-e088999d",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-09",
+      "title": "Premature Usage Approval Denied Before Independent Review (409)",
+      "objective": "Verify Decider Admin (Christ) cannot approve usage while run is still pending_review.",
+      "steps": "POST /api/model-predictions/runs/2/usage before review completes.",
+      "expected": "HTTP 409 Conflict.",
+      "actual": {
+        "http_status": 409,
+        "body": {
+          "detail": "Approval requires completed independent review by a non-author"
+        },
+        "run_id": 2
+      },
+      "correlation_id": "uat-09-792a0a61",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-10",
+      "title": "RBAC Usage Authorization Denied for Analyst Role (403)",
+      "objective": "Verify analyst reviewer (James Marvin) receives HTTP 403 on POST /usage.",
+      "steps": "POST /api/model-predictions/runs/2/usage using James Marvin token.",
+      "expected": "HTTP 403 Forbidden.",
+      "actual": {
+        "http_status": 403,
+        "body": {
+          "detail": "Insufficient role"
+        },
+        "run_id": 2
+      },
+      "correlation_id": "uat-10-313fe3a0",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-11",
+      "title": "Independent Review by James Marvin ('sintetis, evaluasi demo') Does Not Auto-Grant Usage",
+      "objective": "Verify James Marvin reviews Moses's run with exact note and usage_approved stays null (NBA still NOT_APPROVED).",
+      "steps": "POST /api/model-predictions/runs/2/review by James Marvin with note 'sintetis, evaluasi demo', then evaluate NBA for SINTETIS-A.",
+      "expected": "HTTP 200, review_status='reviewed', reviewed_by=James Marvin ID, review_note='sintetis, evaluasi demo', usage_approved=null, NBA score_state='SCORE_PRESENT_NOT_APPROVED'.",
+      "actual": {
+        "http_status": 200,
+        "run_id": 2,
+        "review_status": "reviewed",
+        "reviewed_by": 4,
+        "review_note": "sintetis, evaluasi demo",
+        "usage_approved": null,
+        "nba_after_review_A": "SCORE_PRESENT_NOT_APPROVED"
+      },
+      "correlation_id": "capstone-uat-6e814c0e13e94e83",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-12",
+      "title": "Decider Admin (Christ) Grant & Revoke + NBA Score Gate (SINTETIS-A/B/C)",
+      "objective": "Verify Christ can grant and revoke usage, and NBA reflects SCORE_READY -> SCORE_PRESENT_NOT_APPROVED for A, partial B stays blocked, missing C stays SCORE_MISSING.",
+      "steps": "Grant run 2, evaluate A/B/C, revoke run 2, re-evaluate A/B/C.",
+      "expected": "After grant: A=SCORE_READY, B=SCORE_PRESENT_NOT_APPROVED, C=SCORE_MISSING. After revoke: A/B=SCORE_PRESENT_NOT_APPROVED, C=SCORE_MISSING.",
+      "actual": {
+        "run_id": 2,
+        "grant_status": 200,
+        "grant_usage_approved": true,
+        "nba_after_grant": {
+          "A": {
+            "http_status": 201,
+            "score_state": "SCORE_READY"
+          },
+          "B": {
+            "http_status": 201,
+            "score_state": "SCORE_PRESENT_NOT_APPROVED"
+          },
+          "C": {
+            "http_status": 201,
+            "score_state": "SCORE_MISSING"
+          }
+        },
+        "revoke_status": 200,
+        "revoke_usage_approved": false,
+        "nba_after_revoke": {
+          "A": {
+            "http_status": 201,
+            "score_state": "SCORE_PRESENT_NOT_APPROVED"
+          },
+          "B": {
+            "http_status": 201,
+            "score_state": "SCORE_PRESENT_NOT_APPROVED"
+          },
+          "C": {
+            "http_status": 201,
+            "score_state": "SCORE_MISSING"
+          }
+        }
+      },
+      "correlation_id": "capstone-uat-6e814c0e13e94e83",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-13",
+      "title": "End-to-End Audit Trail Reconstruction & Correlation Trace",
+      "objective": "Verify GET /api/governance/reconstruct/{correlation_id} returns all 5 governance events for the synthetic lifecycle.",
+      "steps": "GET /api/governance/reconstruct/capstone-uat-6e814c0e13e94e83 as Christ (admin).",
+      "expected": "HTTP 200 with all 5 required event types and missing=[].",
+      "actual": {
+        "http_status": 200,
+        "reconstructed_in_seconds": 0.4388,
+        "audit_event_types": [
+          "http.request",
+          "model.prediction_run.imported_for_review",
+          "model.prediction_run.reviewed",
+          "model.prediction_run.usage_approved",
+          "model.prediction_run.usage_revoked",
+          "nba.engine_evaluated"
+        ],
+        "missing_event_types": []
+      },
+      "correlation_id": "capstone-uat-6e814c0e13e94e83",
+      "status": "PASS"
+    },
+    {
+      "id": "UAT-14",
+      "title": "Worker prediction_import Volume Processing & Real Moses Model Run Check",
+      "objective": "Verify Worker prediction_import processes files from PREDICTION_IMPORT_ROOT and check real Moses model readiness on Production.",
+      "steps": "Run worker.prediction_import against local persistent PREDICTION_IMPORT_ROOT, check Vercel Production env/architecture, and inspect services/data/models/prediction_contract.py.",
+      "expected": "Local persistent Worker processes artifact cleanly; Production Worker & real serving Moses model status reported honestly.",
+      "actual": {
+        "local_worker_import": {
+          "local_worker_processed": true,
+          "batch_job_id": 1,
+          "correlation_id": "worker-import-proof-1db0e80c29d0",
+          "worker_result": {
+            "run_id": 1,
+            "already_imported": false,
+            "record_count": 2,
+            "review_status": "pending_review",
+            "model_version": "SINTETIS-worker-proof-1",
+            "producer_version": "SINTETIS-producer-1",
+            "serving_ready": false
+          },
+          "persisted_pending_review_without_usage_approval": true
+        },
+        "production_worker_status": "BLOCKED on Vercel Serverless (PREDICTION_IMPORT_ROOT unset; no persistent volume or background worker daemon on Vercel).",
+        "real_moses_model_status": "BLOCKED for production serving (services/data/models/prediction_contract.py emits development-only SCHEMA_PARTIAL/INVALID_SCORE without CLV/prediction_id; intentionally kept separate from synthetic demo)."
+      },
+      "correlation_id": "worker-import-proof-1db0e80c29d0",
+      "status": "PARTIAL_BLOCKED_PROD"
+    }
+  ]
+}

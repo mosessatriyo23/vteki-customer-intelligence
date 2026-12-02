@@ -1,0 +1,68 @@
+{
+  "correlation_id": "capstone-uat-6e814c0e13e94e83",
+  "run_id": 2,
+  "model_version": "SINTETIS-capstone-20261202124738",
+  "actors": {
+    "moses_id": 1,
+    "james_marvin_id": 4,
+    "christ_id": 5
+  },
+  "review": {
+    "reviewer_email": "james.marvin@vteki.demo",
+    "reviewed_by": 4,
+    "review_status": "reviewed",
+    "review_note": "sintetis, evaluasi demo",
+    "exact_note_matched": true
+  },
+  "nba_before_review": {
+    "A": {
+      "http_status": 201,
+      "score_state": "SCORE_PRESENT_NOT_APPROVED"
+    },
+    "B": {
+      "http_status": 201,
+      "score_state": "SCORE_PRESENT_NOT_APPROVED"
+    },
+    "C": {
+      "http_status": 201,
+      "score_state": "SCORE_MISSING"
+    }
+  },
+  "nba_after_grant": {
+    "A": {
+      "http_status": 201,
+      "score_state": "SCORE_READY"
+    },
+    "B": {
+      "http_status": 201,
+      "score_state": "SCORE_PRESENT_NOT_APPROVED"
+    },
+    "C": {
+      "http_status": 201,
+      "score_state": "SCORE_MISSING"
+    }
+  },
+  "nba_after_revoke": {
+    "A": {
+      "http_status": 201,
+      "score_state": "SCORE_PRESENT_NOT_APPROVED"
+    },
+    "B": {
+      "http_status": 201,
+      "score_state": "SCORE_PRESENT_NOT_APPROVED"
+    },
+    "C": {
+      "http_status": 201,
+      "score_state": "SCORE_MISSING"
+    }
+  },
+  "audit_event_types": [
+    "http.request",
+    "model.prediction_run.imported_for_review",
+    "model.prediction_run.reviewed",
+    "model.prediction_run.usage_approved",
+    "model.prediction_run.usage_revoked",
+    "nba.engine_evaluated"
+  ],
+  "missing_event_types": []
+}
