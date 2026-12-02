@@ -162,7 +162,10 @@ def validate_prediction_import(
         score = row.get("score")
         if score is not None and not _finite_score(score):
             raise ValueError("Prediction scores must be finite numbers between 0 and 1")
-        if row.get("contract_status") not in CONTRACT_STATUSES:
+        if (
+            not isinstance(row.get("contract_status"), str)
+            or row["contract_status"] not in CONTRACT_STATUSES
+        ):
             raise ValueError("Every row needs a recognized contract_status")
         band = row.get("band")
         if band is not None and (not isinstance(band, str) or len(band) > MAX_BAND):

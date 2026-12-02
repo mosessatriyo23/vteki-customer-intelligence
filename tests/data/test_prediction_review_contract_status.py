@@ -54,7 +54,7 @@ def test_missing_contract_status_is_rejected():
         validate_prediction_import(*bundle(drop=("contract_status",)))
 
 
-@pytest.mark.parametrize("status", ["unknown", "", None, "OK", 1])
+@pytest.mark.parametrize("status", ["unknown", "", None, "OK", 1, [], {}])
 def test_unrecognized_contract_status_is_rejected(status):
     with pytest.raises(ValueError, match="contract_status"):
         validate_prediction_import(*bundle({"contract_status": status}))

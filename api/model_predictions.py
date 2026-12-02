@@ -375,7 +375,7 @@ def enqueue_prediction_import(
 def list_prediction_records(
     run_id: DBId,
     limit: int = Query(default=100, ge=1, le=500),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=9_223_372_036_854_775_807),
     db: Session = Depends(get_db),
     _: User = Depends(require_roles("admin", "analyst")),
 ) -> dict[str, Any]:

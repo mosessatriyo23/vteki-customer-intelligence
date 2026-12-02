@@ -9,15 +9,22 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from threading import Barrier
+from types import SimpleNamespace
 from uuid import uuid4
 
 import pytest
+from fastapi import HTTPException
 from sqlalchemy import create_engine, inspect, select, text
 from sqlalchemy.engine import Engine
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.orm import Session, sessionmaker
 
-from api.model_predictions import persist_prediction_import
+from api.model_predictions import (
+    PredictionReviewRequest,
+    persist_prediction_import,
+    review_prediction_run,
+)
 from api.models import (
     AuditEvent,
     BatchJob,
@@ -2778,3 +2785,67 @@ def test_postgres_concurrent_duplicate_prediction_import_creates_one_run(
         assert len(runs) == 1
         assert runs[0].review_status == "pending_review"
         assert runs[0].usage_approved is None
+
+
+def test_postgres_concurrent_prediction_review_has_one_winner(pg_engine: Engine):
+    """Two distinct reviewers must not both decide the same pending run."""
+    factory = sessionmaker(bind=pg_engine)
+    suffix = uuid4().hex[:12]
+    with factory.begin() as session:
+        run = ModelPredictionRun(
+            model_version=f"ci-review-{suffix}",
+            feature_set_version="ci-features",
+            label_version="ci-labels",
+            prediction_type="CHURN",
+            producer_version="ci-producer",
+            manifest_hash=hashlib.sha256(suffix.encode()).hexdigest(),
+            record_count=1,
+            manifest={},
+            submitted_by=2_000_000_000,
+        )
+        session.add(run)
+        session.flush()
+        run_id = run.id
+    start = Barrier(2)
+
+    def attempt(index: int) -> int:
+        with factory() as session:
+            # No users are created: bootstrap runs later in this CI database.
+            actor = User(id=2_000_000_001 + index)
+            request = SimpleNamespace(
+                state=SimpleNamespace(correlation_id=f"ci-review-{suffix}-{index}")
+            )
+            start.wait(timeout=10)
+            try:
+                review_prediction_run(
+                    run_id,
+                    PredictionReviewRequest(
+                        decision="reviewed" if index == 0 else "rejected",
+                        review_note="Synthetic concurrency test only",
+                    ),
+                    request,
+                    session,
+                    actor,
+                )
+                return 200
+            except HTTPException as error:
+                session.rollback()
+                return error.status_code
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        results = sorted(executor.map(attempt, range(2)))
+    assert results == [200, 409]
+    with factory() as session:
+        events = session.scalars(
+            select(AuditEvent).where(
+                AuditEvent.entity_type == "model_prediction_run",
+                AuditEvent.entity_id == str(run_id),
+                AuditEvent.event_type.in_(
+                    ("model.prediction_run.reviewed", "model.prediction_run.rejected")
+                ),
+            )
+        ).all()
+        assert len(events) == 1
+        run = session.get(ModelPredictionRun, run_id)
+        assert run is not None
+        assert run.reviewed_by == events[0].actor_id
