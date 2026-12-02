@@ -1,0 +1,178 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://vteki.co.id/contracts/K-05_segment_membership.json",
+  "title": "K-05 Segment Membership Contract (RFM and Lifecycle snapshot)",
+  "description": "Skema JSON Kontrak Integrasi (INTG-v1.0) untuk keanggotaan segmen pelanggan pada satu cutoff (FRD K-05, TRD I-05), diselaraskan dengan services/data/segmentation/snapshot.py dan tabel segmentation.rfm_lifecycle_snapshots. Aturan lifecycle berstatus usulan (lifecycle-proposed-1.2) dan belum disetujui. Skema ini adalah snapshot per cutoff; periode berlaku (valid_from/valid_to) belum dimodelkan di data, jadi tidak dikarang di sini. RFM berada di luar jalur kritis MVP. WIN_BACK_OFFER mengikuti DORMANT (181-365 hari).",
+  "type": "object",
+  "required": [
+    "golden_customer_id",
+    "cutoff_at",
+    "identity_status",
+    "recency_days",
+    "frequency",
+    "monetary",
+    "rfm_window_days",
+    "r_score",
+    "f_score",
+    "m_score",
+    "rfm_code",
+    "tenure_days",
+    "transactions_60d",
+    "transactions_90d",
+    "revenue_90d",
+    "lifecycle",
+    "rule_version"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "contract_version": {
+      "type": "string",
+      "default": "INTG-v1.0",
+      "description": "Versi kontrak integrasi data"
+    },
+    "golden_customer_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "Golden Customer ID (K-01)"
+    },
+    "cutoff_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Batas waktu data snapshot (ISO-8601 dengan offset)"
+    },
+    "identity_status": {
+      "type": "string",
+      "enum": [
+        "PROVISIONAL",
+        "REVIEW_REQUIRED",
+        "APPROVED",
+        "REJECTED"
+      ]
+    },
+    "recency_days": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0,
+      "description": "Hari sejak transaksi terakhir. null hanya untuk NEVER_TRANSACTED."
+    },
+    "frequency": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "monetary": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Rupiah"
+    },
+    "rfm_window_days": {
+      "type": "integer",
+      "minimum": 90
+    },
+    "r_score": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+    },
+    "f_score": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+    },
+    "m_score": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5
+    },
+    "rfm_code": {
+      "type": "string",
+      "pattern": "^[1-5]{3}$"
+    },
+    "tenure_days": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "transactions_60d": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "transactions_90d": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "revenue_90d": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Rupiah"
+    },
+    "lifecycle": {
+      "type": "string",
+      "enum": [
+        "NEW",
+        "ACTIVE",
+        "LOYAL",
+        "OCCASIONAL",
+        "AT_RISK",
+        "DORMANT",
+        "CHURNED",
+        "REACTIVATED",
+        "NEVER_TRANSACTED",
+        "UNCLASSIFIED"
+      ],
+      "description": "Tahap lifecycle usulan. UNCLASSIFIED berarti tidak ada aturan yang disetujui untuk keadaan itu (misal recency > 365 hari tanpa data kadaluarsa membership)."
+    },
+    "rule_version": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Versi aturan lifecycle, misal lifecycle-proposed-1.2-christ-new-lifetime-guard"
+    }
+  },
+  "allOf": [
+    {
+      "description": "recency_days kosong berarti belum ada transaksi. Pada keadaan itu lifecycle hanya NEW (pelanggan baru, tenure <= 30 hari) atau NEVER_TRANSACTED; tahap lain tidak sah.",
+      "if": {
+        "properties": {
+          "recency_days": {
+            "type": "null"
+          }
+        },
+        "required": [
+          "recency_days"
+        ]
+      },
+      "then": {
+        "properties": {
+          "lifecycle": {
+            "enum": [
+              "NEW",
+              "NEVER_TRANSACTED"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "contract_version": "INTG-v1.0",
+      "golden_customer_id": "123e4567-e89b-42d3-a456-426614174000",
+      "cutoff_at": "2026-06-01T00:00:00+07:00",
+      "identity_status": "APPROVED",
+      "recency_days": 12,
+      "frequency": 4,
+      "monetary": 900000,
+      "rfm_window_days": 365,
+      "r_score": 5,
+      "f_score": 4,
+      "m_score": 4,
+      "rfm_code": "544",
+      "tenure_days": 400,
+      "transactions_60d": 3,
+      "transactions_90d": 4,
+      "revenue_90d": 600000,
+      "lifecycle": "ACTIVE",
+      "rule_version": "lifecycle-proposed-1.2-christ-new-lifetime-guard"
+    }
+  ]
+}

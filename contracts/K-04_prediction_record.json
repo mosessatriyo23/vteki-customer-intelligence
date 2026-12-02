@@ -1,0 +1,386 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://vteki.co.id/contracts/K-04_prediction_record.json",
+  "title": "K-04 Prediction Record Contract (Churn)",
+  "description": "Skema JSON Kontrak Integrasi (INTG-v1.0) untuk satu baris prediksi churn (FRD K-04, TRD I-04), diselaraskan dengan keluaran services/data/models/prediction_contract.py (producer prediction-contract-dev-v4). Skema ini menggambarkan apa yang producer SAAT INI hasilkan, bukan kontrak yang sudah dipenuhi. Producer belum menerbitkan prediction_id dan valid_until, dan taxonomy alasan belum disetujui, sehingga seluruh baris berstatus SCHEMA_PARTIAL (atau INVALID_SCORE) dan tidak pernah serving_ready. Izin pakai diberikan terpisah per run lewat POST /model-predictions/runs/{run_id}/usage setelah review independen. Hanya komponen CHURN yang dicakup; propensity, CLV, dan lifecycle belum punya producer yang disetujui.",
+  "type": "object",
+  "required": [
+    "customer_id",
+    "prediction_type",
+    "score",
+    "band",
+    "cutoff_at",
+    "model_version",
+    "feature_set_version",
+    "label_version",
+    "producer_version",
+    "horizon_days",
+    "contract_status",
+    "reason_codes",
+    "serving_ready",
+    "approved",
+    "development_only"
+  ],
+  "properties": {
+    "contract_version": {
+      "type": "string",
+      "default": "INTG-v1.0",
+      "description": "Versi kontrak integrasi data"
+    },
+    "customer_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "Golden Customer ID (K-01). Bukan customer_code sumber."
+    },
+    "prediction_type": {
+      "type": "string",
+      "const": "CHURN",
+      "description": "Jenis prediksi pada skema ini"
+    },
+    "score": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0,
+      "maximum": 1,
+      "description": "Probabilitas churn mentah (belum dikalibrasi; lihat score_is_calibrated), antara 0 dan 1. null hanya pada baris INVALID_SCORE, yaitu saat skor mentah tidak valid (di luar 0-1, NaN, atau bukan angka); nilai tidak valid tidak pernah disalin."
+    },
+    "band": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "LOW",
+        "MEDIUM",
+        "HIGH",
+        "VERY_HIGH",
+        null
+      ],
+      "description": "LOW < 0.30, MEDIUM 0.30 sampai < 0.60, HIGH 0.60 sampai < 0.80, VERY_HIGH >= 0.80. null hanya pada baris INVALID_SCORE."
+    },
+    "band_cutoffs_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "cutoff_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Batas waktu data yang dipakai (ISO-8601 dengan offset zona waktu)"
+    },
+    "prediction_date": {
+      "type": "string",
+      "format": "date",
+      "description": "Tanggal kalender WIB dari cutoff"
+    },
+    "outcome_window_end": {
+      "type": "string",
+      "format": "date",
+      "description": "Akhir jendela hasil 90 hari"
+    },
+    "horizon_days": {
+      "type": "integer",
+      "const": 90,
+      "description": "Horizon prediksi churn dalam hari"
+    },
+    "model_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "feature_set_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "label_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "producer_version": {
+      "type": "string",
+      "minLength": 1
+    },
+    "identity_time_policy": {
+      "type": "string",
+      "enum": [
+        "CURRENT_SNAPSHOT_RETROSPECTIVE"
+      ],
+      "description": "Identitas memakai snapshot saat ini secara retrospektif, bukan point-in-time"
+    },
+    "score_generated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Waktu skor dihasilkan, diturunkan dari cutoff, bukan waktu impor"
+    },
+    "valid_until": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time",
+      "description": "Masa berlaku dari producer. Saat ini selalu null (producer belum menerbitkan)."
+    },
+    "proposed_valid_until": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date",
+      "description": "Usulan masa berlaku 30 hari sejak cutoff; hanya usulan, bukan nilai resmi"
+    },
+    "score_is_calibrated": {
+      "type": "boolean",
+      "description": "false: skor mentah. Kalibrasi isotonik diuji dan tidak menggeneralisasi."
+    },
+    "calibration_version": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "contract_status": {
+      "type": "string",
+      "enum": [
+        "SCHEMA_PARTIAL",
+        "INVALID_SCORE"
+      ],
+      "description": "Producer hanya boleh menyatakan SCHEMA_PARTIAL atau INVALID_SCORE; CONTRACT_COMPLIANT tidak pernah dikeluarkan producer ini."
+    },
+    "contract_status_reasons": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Alasan status, misal MISSING_PREDICTION_ID, MISSING_PRODUCER_EXPIRY, UNAPPROVED_TAXONOMY, UNCALIBRATED"
+    },
+    "reason_status": {
+      "type": "string",
+      "enum": [
+        "OK",
+        "INSUFFICIENT_EXPLANATION"
+      ]
+    },
+    "reason_codes": {
+      "type": "array",
+      "description": "Atribusi log-odds dari model. Kode belum disetujui sebagai taxonomy.",
+      "items": {
+        "type": "object",
+        "required": [
+          "code",
+          "direction",
+          "log_odds_contribution"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "INCREASES_RISK",
+              "DECREASES_RISK"
+            ]
+          },
+          "log_odds_contribution": {
+            "type": "number"
+          },
+          "display_text": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      }
+    },
+    "reason_display": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "description": "Tampilan alasan bertahap (reason_taxonomy A5/A7). null bila data atribusi lengkap tidak tersedia; tidak pernah ditebak.",
+      "required": [
+        "reasons",
+        "reasons_below_minimum",
+        "taxonomy_version"
+      ],
+      "properties": {
+        "taxonomy_version": {
+          "type": "string"
+        },
+        "display_version": {
+          "type": "string"
+        },
+        "reasons_below_minimum": {
+          "type": "boolean"
+        },
+        "below_minimum_text": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "strong_floor": {
+          "type": "number"
+        },
+        "strong_floor_is_approved": {
+          "type": "boolean"
+        },
+        "reasons": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "code",
+              "text",
+              "source",
+              "fill_stage"
+            ],
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "direction": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "source": {
+                "type": "string",
+                "enum": [
+                  "MODEL",
+                  "BUSINESS_RULE"
+                ]
+              },
+              "fill_stage": {
+                "type": "string",
+                "enum": [
+                  "STRONG",
+                  "CONTEXT",
+                  "WEAK",
+                  "DETAIL"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "reasons_below_minimum": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "score_explanation": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "properties": {
+        "version": {
+          "type": "string"
+        },
+        "sentences": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "notice": {
+          "type": "string"
+        }
+      }
+    },
+    "serving_ready": {
+      "type": "boolean",
+      "const": false,
+      "description": "Producer tidak pernah menyatakan siap serving. Kesiapan ditentukan di sisi konsumen setelah review dan izin pakai."
+    },
+    "approved": {
+      "type": "boolean",
+      "const": false,
+      "description": "Producer tidak pernah menyatakan sendiri bahwa baris ini disetujui"
+    },
+    "development_only": {
+      "type": "boolean",
+      "const": true
+    },
+    "approved_taxonomy": {
+      "type": "boolean",
+      "const": false
+    }
+  },
+  "examples": [
+    {
+      "contract_version": "INTG-v1.0",
+      "customer_id": "0001c67e-2e79-5a97-958f-4e96b76bf7e9",
+      "prediction_type": "CHURN",
+      "score": 0.42,
+      "band": "MEDIUM",
+      "cutoff_at": "2026-09-06T00:00:00+07:00",
+      "horizon_days": 90,
+      "model_version": "moses-fitted-churn-dev-1.0",
+      "feature_set_version": "event-time-dev-1.0",
+      "label_version": "christ-churn90-three-events-dev-1.2",
+      "producer_version": "prediction-contract-dev-v4",
+      "valid_until": null,
+      "contract_status": "SCHEMA_PARTIAL",
+      "contract_status_reasons": [
+        "MISSING_PREDICTION_ID",
+        "MISSING_PRODUCER_EXPIRY"
+      ],
+      "reason_codes": [
+        {
+          "code": "PURCHASE_RECENCY",
+          "direction": "INCREASES_RISK",
+          "log_odds_contribution": 0.9,
+          "display_text": null
+        }
+      ],
+      "serving_ready": false,
+      "approved": false,
+      "development_only": true
+    }
+  ],
+  "allOf": [
+    {
+      "description": "SCHEMA_PARTIAL wajib membawa skor dan band yang valid; hanya INVALID_SCORE boleh kosong.",
+      "if": {
+        "properties": {
+          "contract_status": {
+            "const": "SCHEMA_PARTIAL"
+          }
+        },
+        "required": [
+          "contract_status"
+        ]
+      },
+      "then": {
+        "properties": {
+          "score": {
+            "type": "number"
+          },
+          "band": {
+            "type": "string"
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "score": {
+            "type": "null"
+          },
+          "band": {
+            "type": "null"
+          }
+        }
+      }
+    }
+  ]
+}

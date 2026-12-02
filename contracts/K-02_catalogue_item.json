@@ -1,0 +1,101 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://vteki.co.id/contracts/K-02_catalogue_item.json",
+  "title": "K-02 Product / Service Catalogue Contract",
+  "description": "Skema JSON Kontrak Integrasi (INTG-v1.0) untuk master katalog produk dan layanan (FRD K-02, TRD I-02). Diselaraskan dengan kontrak ingesti catalogue_items.csv (services/data/ingestion/contracts.py) dan tabel source yang menyimpan approved_facts. Paket fakta resmi (approved_facts) adalah satu-satunya sumber klaim yang boleh dipakai dalam pesan; klaim medis tidak diizinkan. Kontrak ini milik bersama (shared governance).",
+  "type": "object",
+  "required": [
+    "item_code",
+    "item_type",
+    "name",
+    "category",
+    "subcategory",
+    "list_price",
+    "availability_flag",
+    "suitability_flags",
+    "approved_facts",
+    "status"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "contract_version": {
+      "type": "string",
+      "default": "INTG-v1.0",
+      "description": "Versi kontrak integrasi data"
+    },
+    "item_code": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Identifier unik produk atau layanan, misal ITM-0001. Imutabel."
+    },
+    "item_type": {
+      "type": "string",
+      "enum": ["PRODUCT", "SERVICE"],
+      "description": "Jenis item katalog"
+    },
+    "name": { "type": "string", "minLength": 1, "maxLength": 256 },
+    "category": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "subcategory": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "list_price": {
+      "type": "integer",
+      "exclusiveMinimum": 0,
+      "description": "Harga daftar dalam Rupiah. Wajib positif."
+    },
+    "duration_minutes": {
+      "type": ["integer", "null"],
+      "exclusiveMinimum": 0,
+      "description": "Durasi layanan dalam menit; null untuk produk retail"
+    },
+    "availability_flag": {
+      "type": "boolean",
+      "description": "Ketersediaan item. false memblokir aksi yang membutuhkan item ini."
+    },
+    "suitability_flags": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Penanda kesesuaian non-sensitif, misal non_medical atau appointment_required. Tidak boleh memuat klaim medis."
+    },
+    "approved_facts": {
+      "type": "object",
+      "description": "Paket fakta resmi yang boleh dikutip pesan. Hanya fakta terverifikasi, tanpa klaim medis atau janji hasil.",
+      "additionalProperties": true
+    },
+    "status": {
+      "type": "string",
+      "enum": ["ACTIVE", "DISCONTINUED"],
+      "description": "Hanya ACTIVE yang boleh ditawarkan"
+    }
+  },
+  "allOf": [
+    {
+      "description": "Layanan wajib memiliki durasi; produk retail tidak.",
+      "if": { "properties": { "item_type": { "const": "SERVICE" } }, "required": ["item_type"] },
+      "then": {
+        "required": ["duration_minutes"],
+        "properties": { "duration_minutes": { "type": "integer" } }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "contract_version": "INTG-v1.0",
+      "item_code": "ITM-0001",
+      "item_type": "PRODUCT",
+      "name": "Daily Cleanser 01",
+      "category": "PERSONAL_CARE",
+      "subcategory": "RETAIL_GOODS",
+      "list_price": 211359,
+      "duration_minutes": null,
+      "availability_flag": true,
+      "suitability_flags": ["retail", "all_branches"],
+      "approved_facts": {
+        "item_type": "retail_product",
+        "currency": "IDR",
+        "size_ml": 100
+      },
+      "status": "ACTIVE"
+    }
+  ]
+}
