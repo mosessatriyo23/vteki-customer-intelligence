@@ -113,7 +113,7 @@ def _valid_manifest_and_record(golden_id: str) -> tuple[dict, list[dict]]:
         "label_version": "rev-lbl-v1",
         "score": 0.42,
         "band": "medium",
-        "contract_status": "dev_only",
+        "contract_status": "SCHEMA_PARTIAL",
         "serving_ready": False,
         "approved": False,
         "reason_codes": ["R1"],

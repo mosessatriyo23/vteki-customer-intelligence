@@ -113,18 +113,14 @@ def validate_prediction_import(
 
     prediction_type = manifest.get("prediction_type")
     producer_version = manifest.get("producer_version")
-    if (
-        not isinstance(prediction_type, str)
-        or not prediction_type.strip()
-        or len(prediction_type) > 64
-    ):
+    if not isinstance(prediction_type, str) or not prediction_type.strip():
         raise ValueError("prediction_type is missing")
-    if (
-        not isinstance(producer_version, str)
-        or not producer_version.strip()
-        or len(producer_version) > 64
-    ):
+    if len(prediction_type) > 64:
+        raise ValueError("prediction_type is too long")
+    if not isinstance(producer_version, str) or not producer_version.strip():
         raise ValueError("producer_version is missing")
+    if len(producer_version) > 64:
+        raise ValueError("producer_version is too long")
     if len(prediction_type) > MAX_PREDICTION_TYPE:
         raise ValueError("prediction_type is too long")
     if len(producer_version) > MAX_PRODUCER_VERSION:
