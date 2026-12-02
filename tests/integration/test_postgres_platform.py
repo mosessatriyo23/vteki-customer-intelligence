@@ -2840,7 +2840,9 @@ def test_postgres_concurrent_prediction_review_has_one_winner(pg_engine: Engine)
             select(AuditEvent).where(
                 AuditEvent.entity_type == "model_prediction_run",
                 AuditEvent.entity_id == str(run_id),
-                AuditEvent.event_type == "model.prediction_run.reviewed",
+                AuditEvent.event_type.in_(
+                    ("model.prediction_run.reviewed", "model.prediction_run.rejected")
+                ),
             )
         ).all()
         assert len(events) == 1
