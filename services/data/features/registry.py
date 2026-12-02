@@ -16,6 +16,15 @@ def _normalize(value: str) -> str:
     return value.strip().casefold()
 
 
+# Widths from contracts/K-03_feature_definition.json.
+_MAX_LENGTH = {
+    "feature_name": 128,
+    "feature_version": 64,
+    "description": 1000,
+    "owner": 128,
+}
+
+
 class FeatureRegistry:
     def __init__(self, restricted_attributes: set[str] | None) -> None:
         if not isinstance(restricted_attributes, (set, frozenset, list, tuple)):
@@ -51,6 +60,8 @@ class FeatureRegistry:
         ):
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{label} must be a nonempty string")
+            if len(value) > _MAX_LENGTH[label]:
+                raise ValueError(f"{label} is longer than {_MAX_LENGTH[label]}")
         if (
             not isinstance(source_fields, (tuple, list))
             or not source_fields
@@ -59,6 +70,8 @@ class FeatureRegistry:
             )
         ):
             raise ValueError("source_fields must be a nonempty tuple of strings")
+        if len(set(source_fields)) != len(source_fields):
+            raise ValueError("source_fields must not repeat a field")
         hit = {
             field for field in source_fields if _normalize(field) in self._restricted
         }
