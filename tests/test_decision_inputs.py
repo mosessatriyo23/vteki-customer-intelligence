@@ -222,6 +222,22 @@ def test_newer_noncompliant_row_does_not_fall_back_to_older_reviewed_row(
     assert lookup.ai_scores is None
 
 
+@pytest.mark.parametrize("stored", ["unknown", "", "VALID"])
+def test_legacy_unrecognized_status_is_never_served(db: Session, stored: str):
+    # Rows imported before the importer required a status were stored as
+    # "unknown"; approving their run must not make them serving-ready.
+    add_prediction(db, "2026-11-01T00:00:00+00:00", contract_status=stored)
+
+    row = load_serving_score_row(db, "customer-1")
+
+    assert row is not None
+    assert row["contract_status"] == "SCHEMA_PARTIAL"
+    row["usage_approved"] = True
+    lookup = lookup_scores(row, customer_id="customer-1")
+    assert lookup.unavailable_reason == SCORE_CONTRACT_NOT_SERVING
+    assert lookup.ai_scores is None
+
+
 def test_noncompliant_churn_does_not_select_other_prediction_type(db: Session):
     add_prediction(db, "2026-11-02T00:00:00+00:00", prediction_type="PROPENSITY")
     add_prediction(db, "2026-11-01T00:00:00+00:00", contract_status="SCHEMA_PARTIAL")
