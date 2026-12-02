@@ -152,6 +152,34 @@ def test_worker_persists_scores_reasons_and_versions_for_review(env, artifact):
         assert lookup_scores(score_row, customer_id=CUSTOMER_ID).usable is False
 
 
+def test_worker_import_keeps_the_enqueue_correlation_id(env, artifact):
+    client, factory, _ = env
+    correlation_id = "moses-import-trace-1"
+    queued = client.post(
+        "/model-predictions/runs/import-jobs",
+        json={"artifact_dir": "output"},
+        headers={**_headers(client, "admin"), "X-Correlation-ID": correlation_id},
+    )
+    assert queued.status_code == 202, queued.text
+    assert queued.json()["payload"]["correlation_id"] == correlation_id
+
+    assert process_one(factory, handler_executor=inline_executor)
+    with factory() as db:
+        traced = set(
+            db.scalars(
+                select(AuditEvent.event_type).where(
+                    AuditEvent.correlation_id == correlation_id
+                )
+            )
+        )
+    # One correlation ID reconstructs the request, the queue, and the import.
+    assert {
+        "model.prediction_import.queued",
+        "batch.started",
+        "model.prediction_run.imported_for_review",
+    } <= traced
+
+
 def test_reimport_is_idempotent_not_duplicated(env):
     client, factory, _ = env
     for _ in range(2):

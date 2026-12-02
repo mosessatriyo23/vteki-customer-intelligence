@@ -14,6 +14,7 @@ from api.models import (
     ModelPredictionRun,
     SourceIdentityMapping,
 )
+from services.data.models.prediction_review import CONTRACT_STATUSES
 from services.decision.policy.fatigue import ContactRecord
 
 CHURN_PREDICTION_TYPE = "CHURN"
@@ -118,7 +119,13 @@ def load_serving_score_row(db: Session, customer_ref: str) -> dict[str, Any] | N
         # from import time (which could incorrectly renew an old score).
         "score_generated_at": record.cutoff_at,
         "reason_codes": reason_codes,
-        "contract_status": record.contract_status,
+        # Rows stored before the importer enforced a status ("unknown") must not
+        # become serving-ready once their run is approved.
+        "contract_status": (
+            record.contract_status
+            if record.contract_status in CONTRACT_STATUSES
+            else "SCHEMA_PARTIAL"
+        ),
         "model_version": run.model_version,
         "review_status": run.review_status,
         "reviewed_by": run.reviewed_by,

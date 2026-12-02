@@ -20,6 +20,7 @@ def bundle(cutoffs):
             customer_id=CUSTOMER,
             cutoff_at=cutoff,
             score=0.5,
+            contract_status="SCHEMA_PARTIAL",
             reason_codes=[],
             serving_ready=False,
             approved=False,
