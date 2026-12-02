@@ -32,6 +32,16 @@ class PredictionImport:
     records: tuple[dict[str, Any], ...]
 
 
+# Statuses the producer or an approved contract can state. Anything else
+# (including a missing field) is rejected rather than stored as "unknown".
+CONTRACT_STATUSES = frozenset({"CONTRACT_COMPLIANT", "SCHEMA_PARTIAL", "INVALID_SCORE"})
+# Column widths of ml.prediction_review_*; checked here so a long value is a
+# clear validation error, not a database error carrying the artifact's data.
+MAX_PRODUCER_VERSION = 64
+MAX_PREDICTION_TYPE = 64
+MAX_BAND = 32
+
+
 def _finite_score(value: Any) -> bool:
     return (
         not isinstance(value, bool)
@@ -115,6 +125,10 @@ def validate_prediction_import(
         or len(producer_version) > 64
     ):
         raise ValueError("producer_version is missing")
+    if len(prediction_type) > MAX_PREDICTION_TYPE:
+        raise ValueError("prediction_type is too long")
+    if len(producer_version) > MAX_PRODUCER_VERSION:
+        raise ValueError("producer_version is too long")
 
     canonical_lines: list[str] = []
     seen: set[tuple[str, datetime]] = set()
@@ -152,6 +166,11 @@ def validate_prediction_import(
         score = row.get("score")
         if score is not None and not _finite_score(score):
             raise ValueError("Prediction scores must be finite numbers between 0 and 1")
+        if row.get("contract_status") not in CONTRACT_STATUSES:
+            raise ValueError("Every row needs a recognized contract_status")
+        band = row.get("band")
+        if band is not None and (not isinstance(band, str) or len(band) > MAX_BAND):
+            raise ValueError("band must be a short string or empty")
         reason_codes = row.get("reason_codes")
         if not isinstance(reason_codes, list):
             raise ValueError("Every row must preserve its source reason_codes list")

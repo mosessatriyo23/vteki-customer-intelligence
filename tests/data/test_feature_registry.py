@@ -110,3 +110,18 @@ def test_unknown_feature_lookup_is_refused():
     registry = FeatureRegistry(restricted_attributes=set())
     with pytest.raises(KeyError):
         registry.get("missing", "v1")
+
+
+@pytest.mark.parametrize(
+    "overrides, message",
+    [
+        ({"source_fields": ("x", "x")}, "repeat"),
+        ({"feature_name": "f" * 129}, "feature_name is longer"),
+        ({"feature_version": "v" * 65}, "feature_version is longer"),
+        ({"description": "d" * 1001}, "description is longer"),
+        ({"owner": "o" * 129}, "owner is longer"),
+    ],
+)
+def test_values_the_k03_schema_would_reject_are_refused(overrides, message):
+    with pytest.raises(ValueError, match=message):
+        FeatureRegistry(set()).register(**definition(**overrides))

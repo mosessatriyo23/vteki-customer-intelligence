@@ -6,7 +6,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, BeforeValidator, Discriminator, Field, Tag
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
@@ -295,7 +295,7 @@ def persist_prediction_import(
                 prediction_date=row.get("prediction_date"),
                 score=row.get("score"),
                 band=row.get("band"),
-                contract_status=row.get("contract_status", "unknown"),
+                contract_status=row["contract_status"],
                 reason_codes=row["reason_codes"],
                 record_fingerprint=fingerprint,
                 source_record=row,
@@ -565,7 +565,12 @@ def review_prediction_run(
     db: Session = Depends(get_db),
     actor: User = Depends(require_roles("admin", "analyst")),
 ) -> dict[str, Any]:
-    run = db.get(ModelPredictionRun, run_id)
+    # Lock the row so two reviewers cannot both decide a pending run.
+    run = db.scalar(
+        select(ModelPredictionRun)
+        .where(ModelPredictionRun.id == run_id)
+        .with_for_update()
+    )
     if run is None:
         raise HTTPException(status_code=404, detail="Prediction review run not found")
     if run.review_status != "pending_review":

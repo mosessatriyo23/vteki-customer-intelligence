@@ -10,7 +10,9 @@ from generator.generate import run
 from services.data.ingestion.validator import BatchValidator, sha256
 
 
-class NegativeIngestionTests(unittest.TestCase):
+class IngestionBatchHelpers(unittest.TestCase):
+    """Shared batch/mutate helpers; holds no tests of its own."""
+
     def batch(self, root):
         inbound = root / "inbound"
         run(
@@ -41,6 +43,8 @@ class NegativeIngestionTests(unittest.TestCase):
         manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
         return BatchValidator().validate(inbound)
 
+
+class NegativeIngestionTests(IngestionBatchHelpers):
     def test_duplicate_primary_key(self):
         with tempfile.TemporaryDirectory() as tmp:
             inbound = self.batch(Path(tmp))
@@ -126,3 +130,46 @@ class NegativeIngestionTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _first_service(rows):
+    return next(row for row in rows if row["item_type"] == "SERVICE")
+
+
+class CatalogueK02Tests(IngestionBatchHelpers):
+    def check(self, change, code):
+        with tempfile.TemporaryDirectory() as tmp:
+            inbound = self.batch(Path(tmp))
+            report = self.mutate(inbound, "catalogue_items.csv", change)
+            self.assertFalse(report.valid)
+            self.assertIn(code, report.errors)
+
+    def test_service_without_duration_is_rejected(self):
+        self.check(
+            lambda rows: _first_service(rows).update(duration_minutes=""),
+            "required_value",
+        )
+
+    def test_non_positive_duration_is_rejected(self):
+        self.check(
+            lambda rows: _first_service(rows).update(duration_minutes="0"),
+            "nonpositive_value",
+        )
+
+    def test_approved_facts_must_be_json_object(self):
+        self.check(
+            lambda rows: rows[0].update(approved_facts="not-json"), "invalid_json"
+        )
+        self.check(
+            lambda rows: rows[0].update(approved_facts="[1]"), "invalid_json_shape"
+        )
+
+    def test_suitability_flags_must_be_unique_strings(self):
+        self.check(
+            lambda rows: rows[0].update(suitability_flags='["a","a"]'),
+            "invalid_json_shape",
+        )
+        self.check(
+            lambda rows: rows[0].update(suitability_flags='{"a":1}'),
+            "invalid_json_shape",
+        )
