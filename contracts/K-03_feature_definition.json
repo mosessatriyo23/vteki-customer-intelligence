@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://vteki.co.id/contracts/K-03_feature_definition.json",
+  "title": "K-03 Feature Definition Contract",
+  "description": "Skema JSON Kontrak Integrasi (INTG-v1.0) untuk definisi fitur berversi (FRD K-03, TRD I-03). Pasangan feature_name + feature_version imutabel setelah ACTIVE; perubahan definisi wajib memakai feature_version baru. Atribut terlarang ditolak saat registrasi, bukan dibuang diam-diam. Diselaraskan dengan services/data/features/registry.py. Catatan keterbatasan: registri masih in-memory, belum persisten di basis data, dan belum memberi otoritas serving.",
+  "type": "object",
+  "required": [
+    "feature_name",
+    "feature_version",
+    "description",
+    "source_fields",
+    "owner",
+    "state"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "contract_version": {
+      "type": "string",
+      "default": "INTG-v1.0",
+      "description": "Versi kontrak integrasi data"
+    },
+    "feature_name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "\\S",
+      "description": "Nama fitur, misal recency_days atau purchase_count_90d"
+    },
+    "feature_version": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "pattern": "\\S",
+      "description": "Versi definisi fitur, misal event-time-dev-1.0. Imutabel setelah ACTIVE."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1000,
+      "pattern": "\\S",
+      "description": "Arti fitur dalam bahasa bisnis, termasuk jendela waktunya bila ada"
+    },
+    "source_fields": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1, "pattern": "\\S" },
+      "description": "Kolom sumber yang dipakai. Atribut terlarang (restricted) tidak boleh muncul di sini."
+    },
+    "owner": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "\\S",
+      "description": "Pemilik definisi fitur yang bertanggung jawab atas perubahannya"
+    },
+    "state": {
+      "type": "string",
+      "enum": ["DRAFT", "ACTIVE", "DEPRECATED"],
+      "description": "Daur hidup definisi. Transisi hanya DRAFT->ACTIVE->DEPRECATED."
+    }
+  },
+  "examples": [
+    {
+      "contract_version": "INTG-v1.0",
+      "feature_name": "recency_days",
+      "feature_version": "event-time-dev-1.0",
+      "description": "Jumlah hari sejak transaksi terakhir pada cutoff",
+      "source_fields": ["transactions.occurred_at"],
+      "owner": "moses",
+      "state": "ACTIVE"
+    }
+  ]
+}

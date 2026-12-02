@@ -284,8 +284,10 @@ def test_audit_failure_rolls_back_usage_decision(usage_client):
 
     event.listen(AuditEvent, "before_insert", reject_business_audit)
     try:
-        with pytest.raises(RuntimeError, match="audit write unavailable"):
-            _usage(client, run_id, headers["decider"], False, None, "Revoke")
+        # SafeExceptionMiddleware turns unexpected errors into a generic 500.
+        response = _usage(client, run_id, headers["decider"], False, None, "Revoke")
+        assert response.status_code == 500
+        assert "audit write unavailable" not in response.text
     finally:
         event.remove(AuditEvent, "before_insert", reject_business_audit)
     with factory() as db:

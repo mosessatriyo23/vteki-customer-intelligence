@@ -1,0 +1,89 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://vteki.co.id/contracts/K-01_golden_customer_id.json",
+  "title": "K-01 Golden Customer ID Contract",
+  "description": "Skema JSON Kontrak Integrasi (INTG-v1.0) untuk identitas tunggal pelanggan (FRD K-01, TRD I-01). Golden Customer ID adalah UUID yang diterbitkan platform, imutabel, dan tidak pernah dipakai ulang. Diselaraskan dengan tabel identity.golden_customers. Hanya status APPROVED yang boleh dipakai sebagai kunci pencarian skor oleh mesin keputusan; kolom sumber seperti customer_code tidak boleh dipakai sebagai kunci.",
+  "type": "object",
+  "required": [
+    "golden_customer_id",
+    "status",
+    "first_source_batch_id",
+    "anchor_source_id"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "contract_version": {
+      "type": "string",
+      "default": "INTG-v1.0",
+      "description": "Versi kontrak integrasi data"
+    },
+    "golden_customer_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "UUID identitas tunggal (huruf kecil). Imutabel dan tidak pernah dipakai ulang, termasuk setelah merge."
+    },
+    "status": {
+      "type": "string",
+      "enum": [
+        "PROVISIONAL",
+        "REVIEW_REQUIRED",
+        "APPROVED",
+        "REJECTED"
+      ],
+      "description": "Status identitas, sama dengan CHECK constraint identity.golden_customers. Hanya APPROVED yang boleh dikonsumsi mesin keputusan. Tidak ada status MERGED: identitas yang digabung tetap APPROVED dan ditandai lewat merged_into_golden_id."
+    },
+    "first_source_batch_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Batch ingesti pertama tempat identitas ini pertama terlihat (lineage)"
+    },
+    "anchor_source_id": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64,
+      "description": "Identifier sumber yang menjadi anchor saat identitas diterbitkan"
+    },
+    "merged_into_golden_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+      "description": "Identitas penerus bila identitas ini sudah digabung; null bila tidak. ID lama tetap ada, tidak dihapus dan tidak dipakai ulang."
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Waktu penerbitan identitas (ISO-8601 dengan offset)"
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "description": "Waktu perubahan status terakhir (ISO-8601 dengan offset)"
+    }
+  },
+  "allOf": [
+    {
+      "description": "Identitas tidak boleh menunjuk dirinya sendiri sebagai penerus (dicek oleh tes; JSON Schema tidak dapat membandingkan dua field).",
+      "properties": {
+        "merged_into_golden_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    }
+  ],
+  "examples": [
+    {
+      "contract_version": "INTG-v1.0",
+      "golden_customer_id": "123e4567-e89b-42d3-a456-426614174000",
+      "status": "APPROVED",
+      "first_source_batch_id": "batch-2026-06-01",
+      "anchor_source_id": "CUST-000123",
+      "merged_into_golden_id": null
+    }
+  ]
+}
