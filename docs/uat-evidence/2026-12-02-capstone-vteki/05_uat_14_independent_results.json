@@ -1,6 +1,13 @@
 {
   "executed_at_utc": "2026-12-02T12:49:23.576102+00:00",
   "target_api": "https://vteki-customer-intelligence.vercel.app/api",
+  "summary": {
+    "pass_count": 13,
+    "partial_blocked_count": 1,
+    "failed_count": 0,
+    "total_scenarios": 14,
+    "overall_status": "13/13 PASS (UAT-01..UAT-13), UAT-14 PARTIAL_BLOCKED"
+  },
   "scenarios": [
     {
       "id": "UAT-01",
@@ -311,7 +318,7 @@
         "real_moses_model_status": "BLOCKED for production serving (services/data/models/prediction_contract.py emits development-only SCHEMA_PARTIAL/INVALID_SCORE without CLV/prediction_id; intentionally kept separate from synthetic demo)."
       },
       "correlation_id": "worker-import-proof-1db0e80c29d0",
-      "status": "PARTIAL_BLOCKED_PROD"
+      "status": "PARTIAL_BLOCKED"
     }
   ]
 }
