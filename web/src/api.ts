@@ -189,7 +189,18 @@ async function request<T>(path: string, token?: string | null, init: RequestInit
 export const api = {
   login: (email: string, password: string) => request<{ access_token: string; token_type: string; expires_in: number }>('/auth/login', null, { method: 'POST', body: JSON.stringify({ email, password }) }),
   me: (token: string) => request<ApiUser>('/auth/me', token),
-  customers: (token: string, query = '') => request<ApiCustomer[]>(`/customers?limit=200${query ? `&q=${encodeURIComponent(query)}` : ''}`, token),
+  customers: (
+    token: string,
+    queryOrOptions: string | { q?: string; segment?: string; limit?: number; offset?: number } = '',
+  ) => {
+    const opts = typeof queryOrOptions === 'string' ? { q: queryOrOptions } : queryOrOptions
+    const params = new URLSearchParams()
+    params.set('limit', String(opts.limit ?? 200))
+    if (opts.offset && opts.offset > 0) params.set('offset', String(opts.offset))
+    if (opts.q && opts.q.trim()) params.set('q', opts.q.trim())
+    if (opts.segment && opts.segment !== 'all') params.set('segment', opts.segment)
+    return request<ApiCustomer[]>(`/customers?${params.toString()}`, token)
+  },
   createCustomer: (token: string, payload: { customer_code: string; full_name: string; email: string; segment: string }) => request<ApiCustomer>('/customers', token, { method: 'POST', body: JSON.stringify(payload) }),
   linkGoldenIdentity: (token: string, customerId: number, goldenCustomerId: string) => request<{ customer_id: number; golden_customer_id: string; status: string }>(`/customers/${customerId}/golden-identity`, token, { method: 'PUT', body: JSON.stringify({ golden_customer_id: goldenCustomerId }) }),
   goldenCustomers: (token: string) => request<ApiGoldenCustomer[]>('/customers/golden?limit=200', token),

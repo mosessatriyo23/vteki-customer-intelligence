@@ -57,24 +57,32 @@ def list_customers(
     segment: str | None = Query(default=None, pattern=r"^[^\x00]*$"),
     churn_risk: str | None = Query(default=None, pattern=r"^[^\x00]*$"),
     limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
     db: Session = Depends(get_db),
     _: User = Depends(
         require_roles("admin", "analyst", "campaign_manager", "operator")
     ),
 ) -> list[Customer]:
     query = db.query(Customer).filter(Customer.is_demo.is_(False))
-    if q:
-        search_pattern = f"%{q}%"
-        query = query.filter(
+    cleaned_q = q.strip() if q else ""
+    if cleaned_q:
+        search_pattern = f"%{cleaned_q}%"
+        search_clause = (
             (Customer.full_name.ilike(search_pattern))
             | (Customer.customer_code.ilike(search_pattern))
             | (Customer.email.ilike(search_pattern))
+            | (Customer.golden_customer_id.ilike(search_pattern))
         )
+        if cleaned_q.isdigit():
+            numeric_id = int(cleaned_q)
+            if 1 <= numeric_id <= 2_147_483_647:
+                search_clause = search_clause | (Customer.id == numeric_id)
+        query = query.filter(search_clause)
     if segment:
         query = query.filter(Customer.segment == segment)
     if churn_risk:
         query = query.filter(Customer.churn_risk == churn_risk)
-    return query.order_by(Customer.id.desc()).limit(limit).all()
+    return query.order_by(Customer.id.desc()).offset(offset).limit(limit).all()
 
 
 @router.get("/seed", include_in_schema=False)

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -438,14 +438,6 @@ function App() {
     return () => window.clearInterval(timer)
   }, [token, campaigns])
 
-  const filteredCustomers = useMemo(
-    () =>
-      customerRows.filter((customer) =>
-        `${customer.name} ${customer.segment} ${customer.id}`.toLowerCase().includes(search.toLowerCase()),
-      ),
-    [customerRows, search],
-  )
-
   async function handleLogin(email: string, password: string) {
     const result = await api.login(email, password)
     setUser(null)
@@ -790,7 +782,8 @@ function App() {
           {page === 'customers' && (
             <>
               <CustomerPage
-                customers={filteredCustomers}
+                token={token}
+                customers={customerRows}
                 selected={selectedCustomer}
                 provenance={provenance}
                 onSelect={selectCustomer}
@@ -1265,13 +1258,15 @@ function Metric({
 }
 
 function CustomerPage({
-  customers: rows,
+  token,
+  customers: initialRows,
   selected,
   provenance,
   onSelect,
   search,
   onSearch,
 }: {
+  token: string
   customers: Customer[]
   selected: Customer | null
   provenance: Record<string, unknown> | null
@@ -1280,14 +1275,74 @@ function CustomerPage({
   onSearch: (value: string) => void
 }) {
   const [segmentFilter, setSegmentFilter] = useState('all')
+  const [appliedSearch, setAppliedSearch] = useState(search.trim())
+  const [rows, setRows] = useState<Customer[]>(initialRows)
+  const [searchLoading, setSearchLoading] = useState(false)
+  const [searchError, setSearchError] = useState('')
   const [pageIndex, setPageIndex] = useState(0)
+  const [refreshTick, setRefreshTick] = useState(0)
   const pageSize = 15
 
-  const segments = [...new Set(rows.map((customer) => customer.segment))].sort()
-  const visibleRows = segmentFilter === 'all' ? rows : rows.filter((customer) => customer.segment === segmentFilter)
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setAppliedSearch(search.trim())
+      setPageIndex(0)
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [search])
+
+  useEffect(() => {
+    if (!appliedSearch && segmentFilter === 'all' && refreshTick === 0) {
+      setRows(initialRows)
+      setSearchError('')
+      setSearchLoading(false)
+      return
+    }
+    let active = true
+    setSearchLoading(true)
+    setSearchError('')
+    void api
+      .customers(token, {
+        q: appliedSearch || undefined,
+        segment: segmentFilter === 'all' ? undefined : segmentFilter,
+        limit: 200,
+      })
+      .then((apiRows) => {
+        if (!active) return
+        setRows(apiRows.map(mapCustomer))
+      })
+      .catch((failure: unknown) => {
+        if (!active) return
+        setRows([])
+        setSearchError(failure instanceof Error ? failure.message : 'Gagal mencari pelanggan dari API.')
+      })
+      .finally(() => {
+        if (active) setSearchLoading(false)
+      })
+    return () => {
+      active = false
+    }
+  }, [token, appliedSearch, segmentFilter, initialRows, refreshTick])
+
+  const segments = [...new Set([...initialRows, ...rows].map((customer) => customer.segment).filter(Boolean))].sort()
+  const visibleRows = rows
   const totalPages = Math.max(1, Math.ceil(visibleRows.length / pageSize))
   const safePage = Math.min(pageIndex, totalPages - 1)
   const pagedRows = visibleRows.slice(safePage * pageSize, safePage * pageSize + pageSize)
+
+  function handleSearchSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setAppliedSearch(search.trim())
+    setPageIndex(0)
+    setRefreshTick((tick) => tick + 1)
+  }
+
+  function handleClearSearch() {
+    onSearch('')
+    setAppliedSearch('')
+    setPageIndex(0)
+    setRefreshTick((tick) => tick + 1)
+  }
 
   function exportCustomers() {
     const quote = (value: string | number | null) => `"${String(value ?? '').replaceAll('"', '""')}"`
@@ -1320,7 +1375,7 @@ function CustomerPage({
         title="Customer 360 & Provenance"
         subtitle="Tampilan profil pelanggan, identitas Golden Customer (D4), dan riwayat provenance langsung dari API."
         action={
-          <button className="button button-primary" onClick={exportCustomers}>
+          <button className="button button-primary" onClick={exportCustomers} disabled={visibleRows.length === 0}>
             <Download size={15} /> Ekspor CSV
           </button>
         }
@@ -1329,18 +1384,33 @@ function CustomerPage({
       <div className="customer-layout">
         <section className="panel">
           <div className="customer-toolbar">
-            <div className="search-box">
-              <Search size={15} />
-              <input
-                value={search}
-                onChange={(event) => {
-                  onSearch(event.target.value)
-                  setPageIndex(0)
-                }}
-                placeholder="Cari pelanggan berdasarkan kode/nama…"
-                aria-label="Search customers"
-              />
-            </div>
+            <form className="customer-search-form" onSubmit={handleSearchSubmit}>
+              <div className="search-box">
+                <Search size={15} />
+                <input
+                  value={search}
+                  onChange={(event) => {
+                    onSearch(event.target.value)
+                    setPageIndex(0)
+                  }}
+                  placeholder="Cari kode, nama, email, atau Golden ID…"
+                  aria-label="Search customers"
+                />
+                {(search || appliedSearch) && (
+                  <button
+                    type="button"
+                    className="search-clear-btn"
+                    aria-label="Bersihkan pencarian"
+                    onClick={handleClearSearch}
+                  >
+                    <X size={14} />
+                  </button>
+                )}
+              </div>
+              <button type="submit" className="button button-primary" disabled={searchLoading}>
+                {searchLoading ? 'Mencari…' : 'Cari'}
+              </button>
+            </form>
             <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
               <Filter size={15} />
               <select
@@ -1351,7 +1421,7 @@ function CustomerPage({
                   setPageIndex(0)
                 }}
               >
-                <option value="all">Semua segmen ({rows.length})</option>
+                <option value="all">Semua segmen ({initialRows.length})</option>
                 {segments.map((segment) => (
                   <option key={segment} value={segment}>
                     {segment}
@@ -1361,11 +1431,44 @@ function CustomerPage({
             </label>
           </div>
 
-          {pagedRows.length > 0 ? (
+          {searchLoading && (
+            <div className="sync-note" role="status" style={{ margin: '0 0 12px' }}>
+              Mencari data pelanggan dari API…
+            </div>
+          )}
+
+          {searchError ? (
+            <div className="api-alert" role="alert" style={{ margin: '0 0 12px' }}>
+              <span>{searchError}</span>
+              <button
+                type="button"
+                className="button button-secondary"
+                onClick={() => setRefreshTick((tick) => tick + 1)}
+              >
+                Coba lagi
+              </button>
+            </div>
+          ) : pagedRows.length > 0 ? (
             <CustomerTable rows={pagedRows} onSelect={onSelect} selectedId={selected?.id} />
           ) : (
             <div className="empty-state">
-              {search ? `Tidak ada pelanggan dengan kata kunci “${search}”.` : 'Belum ada customer pada filter ini.'}
+              {appliedSearch
+                ? `Tidak ada pelanggan dengan kata kunci “${appliedSearch}”.`
+                : 'Belum ada customer pada filter ini.'}
+              {(appliedSearch || segmentFilter !== 'all') && (
+                <div style={{ marginTop: 10 }}>
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    onClick={() => {
+                      setSegmentFilter('all')
+                      handleClearSearch()
+                    }}
+                  >
+                    Reset pencarian
+                  </button>
+                </div>
+              )}
             </div>
           )}
 
@@ -2181,7 +2284,7 @@ function DecisionPage({
 
 function MonitoringPage({
   token,
-  data,
+  data: initialData,
   canTrace,
 }: {
   token: string
@@ -2193,10 +2296,30 @@ function MonitoringPage({
   }
   canTrace: boolean
 }) {
+  const [data, setData] = useState(initialData)
+  const [monitoringLoading, setMonitoringLoading] = useState(false)
+  const [monitoringError, setMonitoringError] = useState('')
   const [traceId, setTraceId] = useState('')
   const [tracing, setTracing] = useState(false)
   const [traceResult, setTraceResult] = useState<Record<string, unknown> | null>(null)
   const [traceError, setTraceError] = useState('')
+
+  useEffect(() => {
+    setData(initialData)
+  }, [initialData])
+
+  async function reloadMonitoring() {
+    if (!token) return
+    setMonitoringLoading(true)
+    setMonitoringError('')
+    try {
+      setData(await api.monitoring(token))
+    } catch (error) {
+      setMonitoringError(error instanceof Error ? error.message : 'Gagal memuat data monitoring dari API.')
+    } finally {
+      setMonitoringLoading(false)
+    }
+  }
 
   async function executeTrace(correlationId: string) {
     if (!correlationId.trim()) return
@@ -2223,6 +2346,16 @@ function MonitoringPage({
         eyebrow="MANAGEMENT DASHBOARD & AUDIT TRACE"
         title="Monitoring Drift, Lift & Audit Trace"
         subtitle="Visualisasi hasil teramati vs inkremental, monitoring pergeseran model (drift), dan penelusuran balik keputusan."
+        action={
+          <button
+            type="button"
+            className="button button-secondary"
+            disabled={monitoringLoading}
+            onClick={() => void reloadMonitoring()}
+          >
+            <RotateCcw size={15} /> {monitoringLoading ? 'Memuat…' : 'Muat ulang'}
+          </button>
+        }
       />
 
       <section className="monitoring-sections">
@@ -2294,14 +2427,25 @@ function MonitoringPage({
           </article>
         )}
 
-        <article className="panel">
+        <article className="panel monitoring-card">
           <div className="panel-heading">
             <div>
               <span className="panel-kicker">MODEL DRIFT MONITORING (ML SCHEMAS)</span>
               <h2>Status Stabilitas Model (PSI Metrics)</h2>
             </div>
           </div>
-          {data.drift.length ? (
+          {monitoringLoading ? (
+            <div className="empty-state monitoring-empty" role="status">
+              Memuat metrik model drift dari API…
+            </div>
+          ) : monitoringError ? (
+            <div className="api-alert monitoring-error" role="alert">
+              <span>{monitoringError}</span>
+              <button type="button" className="button button-secondary" onClick={() => void reloadMonitoring()}>
+                Coba lagi
+              </button>
+            </div>
+          ) : data.drift.length ? (
             <div className="data-table-wrap">
               <table className="campaign-table">
                 <thead>
@@ -2317,15 +2461,15 @@ function MonitoringPage({
                   {data.drift.map((metric, index) => (
                     <tr key={`${metric.model}-${index}`}>
                       <td>
-                        <b>{String(metric.model ?? 'model')}</b>
+                        <b>{String(metric.model ?? '—')}</b>
                       </td>
-                      <td>{String(metric.metric ?? 'metric')}</td>
-                      <td>{String(metric.value)}</td>
-                      <td>{String(metric.threshold)}</td>
+                      <td>{String(metric.metric ?? '—')}</td>
+                      <td>{metric.value == null ? '—' : String(metric.value)}</td>
+                      <td>{metric.threshold == null ? '—' : String(metric.threshold)}</td>
                       <td>
                         <span className={`status-badge ${metric.status === 'healthy' ? 'status-live' : 'status-scheduled'}`}>
                           <i />
-                          {String(metric.status)}
+                          {String(metric.status ?? '—')}
                         </span>
                       </td>
                     </tr>
@@ -2334,18 +2478,29 @@ function MonitoringPage({
               </table>
             </div>
           ) : (
-            <div className="empty-state">Belum ada metrik model drift dari API.</div>
+            <div className="empty-state monitoring-empty">Belum ada metrik model drift dari API.</div>
           )}
         </article>
 
-        <article className="panel">
+        <article className="panel monitoring-card">
           <div className="panel-heading">
             <div>
               <span className="panel-kicker">OBSERVED VS INCREMENTAL</span>
               <h2>Campaign measurement</h2>
             </div>
           </div>
-          {data.campaign_measurements.length ? (
+          {monitoringLoading ? (
+            <div className="empty-state monitoring-empty" role="status">
+              Memuat hasil pengukuran campaign dari API…
+            </div>
+          ) : monitoringError ? (
+            <div className="api-alert monitoring-error" role="alert">
+              <span>{monitoringError}</span>
+              <button type="button" className="button button-secondary" onClick={() => void reloadMonitoring()}>
+                Coba lagi
+              </button>
+            </div>
+          ) : data.campaign_measurements.length ? (
             <div className="data-table-wrap">
               <table className="campaign-table">
                 <thead>
@@ -2359,8 +2514,8 @@ function MonitoringPage({
                 <tbody>
                   {data.campaign_measurements.map((item, index) => (
                     <tr key={`${item.campaign_id}-${index}`}>
-                      <td>{String(item.campaign_id)}</td>
-                      <td>{String(item.metric)}</td>
+                      <td>{String(item.campaign_id ?? '—')}</td>
+                      <td>{String(item.metric ?? '—')}</td>
                       <td>{formatMeasurementValue(item.observed, item.measurement_status ?? item.status)}</td>
                       <td>{formatMeasurementValue(item.incremental, item.measurement_status ?? item.status)}</td>
                     </tr>
@@ -2369,7 +2524,7 @@ function MonitoringPage({
               </table>
             </div>
           ) : (
-            <div className="empty-state">Belum ada hasil pengukuran campaign dari API.</div>
+            <div className="empty-state monitoring-empty">Belum ada hasil pengukuran campaign dari API.</div>
           )}
         </article>
 

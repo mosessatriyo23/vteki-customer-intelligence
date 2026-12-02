@@ -2478,3 +2478,55 @@ code {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Customer search form & compact monitoring states */
+.customer-search-form {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 240px;
+}
+
+.customer-search-form .search-box {
+  flex: 1;
+  position: relative;
+}
+
+.search-clear-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--color-ink-muted, #64748b);
+  cursor: pointer;
+}
+
+.search-clear-btn:hover {
+  background: rgba(15, 39, 71, 0.08);
+  color: var(--color-ink, #0c1b30);
+}
+
+.monitoring-card {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.monitoring-empty {
+  padding: 20px 16px;
+  min-height: 0;
+  text-align: left;
+}
+
+.monitoring-error {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
