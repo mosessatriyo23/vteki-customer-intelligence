@@ -2799,7 +2799,7 @@ def test_postgres_concurrent_prediction_review_has_one_winner(pg_engine: Engine)
             prediction_type="CHURN",
             producer_version="ci-producer",
             manifest_hash=hashlib.sha256(suffix.encode()).hexdigest(),
-            record_count=0,
+            record_count=1,
             manifest={},
             submitted_by=2_000_000_000,
         )
