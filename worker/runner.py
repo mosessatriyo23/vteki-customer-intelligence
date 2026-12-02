@@ -1,5 +1,6 @@
 import logging
 import os
+import re
 import time
 from collections.abc import Callable
 from datetime import datetime, timedelta, timezone
@@ -24,6 +25,37 @@ TaskHandler = Callable[[dict], dict]
 TaskExecutor = Callable[[TaskHandler, dict, int, Callable[[], bool]], dict]
 
 JOB_LEASE_SECONDS = 60 * 60
+
+_SECRET_PATTERN = re.compile(
+    r"(?i)(password|passwd|token|secret|authorization|api[_-]?key|bearer|dsn|database_url)\s*[:=]\s*['\"]?[^\s,'\";]+"
+)
+
+
+def _new_diagnostic_id() -> str:
+    return f"diag-{uuid4().hex[:16]}"
+
+
+def _sanitize_log_message(message: str) -> str:
+    return _SECRET_PATTERN.sub(r"\1=[REDACTED]", message)[:1000]
+
+
+def _classify_worker_error(error: BaseException, *, unknown_kind: bool = False) -> str:
+    if unknown_kind:
+        return "WORKER_UNKNOWN_JOB_KIND"
+    if isinstance(error, JobCancelledError):
+        return "WORKER_JOB_CANCELLED"
+    if isinstance(error, TimeoutError):
+        return "WORKER_JOB_TIMEOUT"
+    error_code = getattr(error, "error_code", None)
+    if isinstance(error_code, str) and error_code:
+        return error_code
+    if isinstance(error, ValueError):
+        return "WORKER_INVALID_JOB_INPUT"
+    return "WORKER_JOB_FAILED"
+
+
+def _format_worker_error(error_code: str, diagnostic_id: str) -> str:
+    return f"{error_code} (diagnostic_id={diagnostic_id})"
 
 
 def recover_expired_jobs(
@@ -63,12 +95,26 @@ def recover_expired_jobs(
                 job.available_at = now + timedelta(seconds=min(2**job.attempts, 300))
                 event_type = "batch.recovered"
 
-            job.last_error = (
-                job.last_error or "Worker lease expired before job completion."
-            )[:1000]
+            diagnostic_id = _new_diagnostic_id()
+            error_code = (
+                "WORKER_JOB_CANCELLED"
+                if job.status == "cancelled"
+                else "WORKER_LEASE_EXPIRED"
+            )
+            job.last_error = _format_worker_error(error_code, diagnostic_id)
             job.started_at = None
             job.lease_until = None
             job.claim_token = None
+
+            logger.warning(
+                "Recovered expired batch job id=%s kind=%s error_code=%s diagnostic_id=%s correlation_id=%s new_status=%s",
+                job.id,
+                job.kind,
+                error_code,
+                diagnostic_id,
+                correlation_id,
+                job.status,
+            )
 
             record_audit_event(
                 session,
@@ -82,6 +128,8 @@ def recover_expired_jobs(
                     "attempt": job.attempts,
                     "max_attempts": job.max_attempts,
                     "reason": "lease_expired",
+                    "error_code": error_code,
+                    "diagnostic_id": diagnostic_id,
                     "new_status": job.status,
                 },
             )
@@ -157,7 +205,11 @@ def process_one(
 
         session.commit()
 
+    unknown_kind = False
     try:
+        if kind not in handlers:
+            unknown_kind = True
+            raise KeyError(kind)
         handler = handlers[kind]
 
         def cancellation_requested() -> bool:
@@ -177,6 +229,16 @@ def process_one(
         )
 
     except JobCancelledError as error:
+        diagnostic_id = _new_diagnostic_id()
+        error_code = _classify_worker_error(error)
+        logger.info(
+            "Batch job cancelled id=%s kind=%s error_code=%s diagnostic_id=%s correlation_id=%s",
+            job_id,
+            kind,
+            error_code,
+            diagnostic_id,
+            correlation_id,
+        )
         with session_factory() as session:
             job = session.get(BatchJob, job_id)
             if (
@@ -185,7 +247,7 @@ def process_one(
                 and job.claim_token == claim_token
             ):
                 job.status = "cancelled"
-                job.last_error = str(error)[:1000]
+                job.last_error = _format_worker_error(error_code, diagnostic_id)
                 job.started_at = None
                 job.lease_until = None
                 job.claim_token = None
@@ -196,12 +258,28 @@ def process_one(
                     actor_id=job.created_by,
                     entity_type="batch_job",
                     entity_id=job_id,
-                    details={"kind": kind, "attempt": job.attempts},
+                    details={
+                        "kind": kind,
+                        "attempt": job.attempts,
+                        "error_code": error_code,
+                        "diagnostic_id": diagnostic_id,
+                    },
                 )
                 session.commit()
         return True
     except Exception as error:
-        logger.exception("Batch job failed id=%s kind=%s", job_id, kind)
+        diagnostic_id = _new_diagnostic_id()
+        error_code = _classify_worker_error(error, unknown_kind=unknown_kind)
+        logger.error(
+            "Batch job failed id=%s kind=%s error_code=%s diagnostic_id=%s correlation_id=%s error_type=%s detail=%s",
+            job_id,
+            kind,
+            error_code,
+            diagnostic_id,
+            correlation_id,
+            type(error).__name__,
+            _sanitize_log_message(str(error)),
+        )
 
         with session_factory() as session:
             job = session.get(BatchJob, job_id)
@@ -212,7 +290,12 @@ def process_one(
                 and job.status in {"running", "cancel_requested"}
                 and job.claim_token == claim_token
             ):
-                job.last_error = str(error)[:1000]
+                effective_code = (
+                    "WORKER_JOB_CANCELLED"
+                    if job.status == "cancel_requested"
+                    else error_code
+                )
+                job.last_error = _format_worker_error(effective_code, diagnostic_id)
                 job.started_at = None
                 job.lease_until = None
                 job.claim_token = None
@@ -240,6 +323,8 @@ def process_one(
                     details={
                         "kind": kind,
                         "attempt": job.attempts,
+                        "error_code": effective_code,
+                        "diagnostic_id": diagnostic_id,
                         "error": job.last_error,
                     },
                 )
@@ -258,10 +343,13 @@ def process_one(
             and job.claim_token == claim_token
         ):
             cancelled = job.status == "cancel_requested"
+            cancel_diag_id = _new_diagnostic_id() if cancelled else None
             job.result = None if cancelled else result
             job.status = "cancelled" if cancelled else "completed"
             job.last_error = (
-                "Cancellation requested after handler returned." if cancelled else None
+                _format_worker_error("WORKER_JOB_CANCELLED", cancel_diag_id)
+                if cancelled and cancel_diag_id
+                else None
             )
             job.started_at = None
             job.lease_until = None
@@ -274,7 +362,17 @@ def process_one(
                 actor_id=job.created_by,
                 entity_type="batch_job",
                 entity_id=job_id,
-                details={"kind": kind, **({} if cancelled else {"result": result})},
+                details={
+                    "kind": kind,
+                    **(
+                        {
+                            "error_code": "WORKER_JOB_CANCELLED",
+                            "diagnostic_id": cancel_diag_id,
+                        }
+                        if cancelled
+                        else {"result": result}
+                    ),
+                },
             )
 
             session.commit()

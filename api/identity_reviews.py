@@ -75,6 +75,7 @@ def enqueue_review(
     db.flush()
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=review.correlation_id or request.state.correlation_id,
         event_type="identity.review_queued",
         actor_id=actor.id,
@@ -108,6 +109,7 @@ def decide_review(
     review.reviewed_at = datetime.now(timezone.utc)
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=review.correlation_id or request.state.correlation_id,
         event_type="identity.review_decided",
         actor_id=actor.id,

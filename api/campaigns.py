@@ -230,6 +230,7 @@ def create_campaign(
         raise
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=campaign.correlation_id or request.state.correlation_id,
         event_type="campaign.created",
         actor_id=actor.id,
@@ -267,6 +268,7 @@ def request_campaign_approval(
     campaign.status = "PendingApproval"
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=campaign.correlation_id or request.state.correlation_id,
         event_type="campaign.submitted_for_approval",
         actor_id=actor.id,
@@ -296,6 +298,7 @@ def approve_campaign(
     campaign.approved_at = datetime.now(timezone.utc)
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=campaign.correlation_id or request.state.correlation_id,
         event_type="campaign.approved",
         actor_id=actor.id,
@@ -318,7 +321,12 @@ def launch_campaign(
     db: Session = Depends(get_db),
     actor: User = Depends(require_roles("admin", "campaign_manager")),
 ):
-    campaign = db.get(Campaign, campaign_id)
+    campaign = (
+        db.query(Campaign)
+        .filter(Campaign.id == campaign_id)
+        .with_for_update()
+        .one_or_none()
+    )
     if not campaign:
         raise HTTPException(status_code=404, detail="Campaign not found")
     if campaign.status != "Approved":
@@ -350,6 +358,7 @@ def launch_campaign(
     campaign.execution_job_id = job.id
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=campaign.correlation_id or request.state.correlation_id,
         event_type="campaign.launched",
         actor_id=actor.id,

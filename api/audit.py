@@ -26,10 +26,12 @@ def record_audit_event(
     entity_type: str | None = None,
     entity_id: str | int | None = None,
     details: dict | None = None,
+    request_id: str | None = None,
 ) -> AuditEvent:
+    resolved_request_id = (request_id or uuid4().hex)[:64]
     event = AuditEvent(
-        request_id=correlation_id,
-        correlation_id=correlation_id,
+        request_id=resolved_request_id,
+        correlation_id=correlation_id[:128],
         actor_id=actor_id,
         event_type=event_type,
         entity_type=entity_type,

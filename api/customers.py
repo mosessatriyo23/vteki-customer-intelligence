@@ -51,13 +51,17 @@ class GoldenIdentityLinkRequest(BaseModel):
     )
 
 
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 @router.get("", response_model=list[CustomerResponse])
 def list_customers(
-    q: str | None = Query(default=None, pattern=r"^[^\x00]*$"),
-    segment: str | None = Query(default=None, pattern=r"^[^\x00]*$"),
-    churn_risk: str | None = Query(default=None, pattern=r"^[^\x00]*$"),
+    q: str | None = Query(default=None, max_length=128, pattern=r"^[^\x00]*$"),
+    segment: str | None = Query(default=None, max_length=64, pattern=r"^[^\x00]*$"),
+    churn_risk: str | None = Query(default=None, max_length=32, pattern=r"^[^\x00]*$"),
     limit: int = Query(default=50, ge=1, le=200),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=2_147_483_647),
     db: Session = Depends(get_db),
     _: User = Depends(
         require_roles("admin", "analyst", "campaign_manager", "operator")
@@ -66,22 +70,24 @@ def list_customers(
     query = db.query(Customer).filter(Customer.is_demo.is_(False))
     cleaned_q = q.strip() if q else ""
     if cleaned_q:
-        search_pattern = f"%{cleaned_q}%"
+        search_pattern = f"%{_escape_like(cleaned_q)}%"
         search_clause = (
-            (Customer.full_name.ilike(search_pattern))
-            | (Customer.customer_code.ilike(search_pattern))
-            | (Customer.email.ilike(search_pattern))
-            | (Customer.golden_customer_id.ilike(search_pattern))
+            (Customer.full_name.ilike(search_pattern, escape="\\"))
+            | (Customer.customer_code.ilike(search_pattern, escape="\\"))
+            | (Customer.email.ilike(search_pattern, escape="\\"))
+            | (Customer.golden_customer_id.ilike(search_pattern, escape="\\"))
         )
         if cleaned_q.isdigit():
             numeric_id = int(cleaned_q)
             if 1 <= numeric_id <= 2_147_483_647:
                 search_clause = search_clause | (Customer.id == numeric_id)
         query = query.filter(search_clause)
-    if segment:
-        query = query.filter(Customer.segment == segment)
-    if churn_risk:
-        query = query.filter(Customer.churn_risk == churn_risk)
+    cleaned_segment = segment.strip() if segment else ""
+    if cleaned_segment:
+        query = query.filter(Customer.segment == cleaned_segment)
+    cleaned_churn_risk = churn_risk.strip() if churn_risk else ""
+    if cleaned_churn_risk:
+        query = query.filter(Customer.churn_risk == cleaned_churn_risk)
     return query.order_by(Customer.id.desc()).offset(offset).limit(limit).all()
 
 
@@ -139,6 +145,7 @@ def create_customer(
     db.flush()
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=request.state.correlation_id,
         event_type="customer.registered",
         actor_id=actor.id,
@@ -206,6 +213,7 @@ def link_approved_golden_identity(
     customer.golden_customer_id = golden.golden_customer_id
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=request.state.correlation_id,
         event_type="customer.golden_identity_linked",
         actor_id=actor.id,

@@ -3,7 +3,7 @@ import multiprocessing
 import pickle
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from multiprocessing.connection import Connection
 from multiprocessing.process import BaseProcess
 from typing import Any, Callable
@@ -227,7 +227,40 @@ def run_pipeline(
     return failure is None
 
 
+def recover_orphaned_pipeline_runs(
+    max_age_seconds: int = PIPELINE_BUDGET_SECONDS,
+) -> int:
+    """Mark stale running PipelineRun rows as failed after a worker crash/restart."""
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(seconds=max(1, max_age_seconds))
+    recovered = 0
+    with SessionLocal.begin() as session:
+        stale_runs = (
+            session.query(PipelineRun)
+            .filter(
+                PipelineRun.status == "running",
+                PipelineRun.started_at.is_not(None),
+                PipelineRun.started_at <= cutoff,
+            )
+            .all()
+        )
+        for run in stale_runs:
+            run.status = "failed"
+            run.finished_at = now
+            run.error_summary = (
+                run.error_summary or "PIPELINE_ORPHANED_AFTER_WORKER_RESTART"
+            )
+            recovered += 1
+    if recovered:
+        logger.warning("Recovered %s orphaned pipeline run(s)", recovered)
+    return recovered
+
+
 def start_scheduler(interval_minutes: int = 15) -> BackgroundScheduler:
+    try:
+        recover_orphaned_pipeline_runs()
+    except Exception:
+        logger.exception("Failed to sweep orphaned pipeline runs on scheduler startup")
     scheduler = BackgroundScheduler(timezone="UTC")
     scheduler.add_job(
         run_pipeline,

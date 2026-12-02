@@ -208,6 +208,7 @@ def record_drift(
     db.flush()
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=request.state.correlation_id,
         event_type="model.drift_measured",
         actor_id=actor.id,
@@ -238,6 +239,7 @@ def record_measurement(
     db.flush()
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=request.state.correlation_id,
         event_type="campaign.measured",
         actor_id=actor.id,

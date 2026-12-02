@@ -224,7 +224,9 @@ def test_operator_cannot_replay_admin_job_via_generic_jobs(env):
         replayed = db.get(BatchJob, replay.json()["id"])
         # Generic jobs retry (max_attempts=3); the point is it never imports.
         assert replayed.status in {"queued", "failed"}
-        assert "not running" in (replayed.last_error or "")
+        assert "WORKER_INVALID_JOB_INPUT" in (replayed.last_error or "")
+        assert "diagnostic_id=diag-" in (replayed.last_error or "")
+        assert "not running" not in (replayed.last_error or "")
         audits = db.scalars(
             select(AuditEvent).where(
                 AuditEvent.event_type == "model.prediction_run.imported_for_review"

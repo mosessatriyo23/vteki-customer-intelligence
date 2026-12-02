@@ -116,6 +116,7 @@ def resolve_identity_review(
     review.reviewed_at = datetime.now(timezone.utc)
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=review.correlation_id or request.state.correlation_id,
         event_type="identity.review_decided",
         actor_id=actor.id,
@@ -220,6 +221,7 @@ def override_nba_decision(
         )
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=decision.correlation_id or request.state.correlation_id,
         event_type="nba.human_override",
         actor_id=actor.id,
@@ -261,6 +263,7 @@ def campaign_approval_workflow(
         campaign.status = "Rejected"
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=campaign.correlation_id or request.state.correlation_id,
         event_type="campaign.approved" if payload.approved else "campaign.rejected",
         actor_id=actor.id,

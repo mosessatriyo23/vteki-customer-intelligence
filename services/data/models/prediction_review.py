@@ -10,6 +10,16 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
+DEFAULT_MAX_RECORDS = 100_000
+DEFAULT_MAX_MANIFEST_BYTES = 1 * 1024 * 1024
+DEFAULT_MAX_RECORDS_BYTES = 200 * 1024 * 1024
+
+
+class ImportSizeLimitError(ValueError):
+    """Raised when a prediction import exceeds configured record or byte limits."""
+
+    error_code = "IMPORT_PAYLOAD_TOO_LARGE"
+
 
 @dataclass(frozen=True)
 class PredictionImport:
@@ -43,7 +53,12 @@ def _cutoff_instant(value: str) -> datetime:
 
 
 def validate_prediction_import(
-    manifest: dict[str, Any], records: list[dict[str, Any]]
+    manifest: dict[str, Any],
+    records: list[dict[str, Any]],
+    *,
+    max_records: int = DEFAULT_MAX_RECORDS,
+    max_manifest_bytes: int = DEFAULT_MAX_MANIFEST_BYTES,
+    max_records_bytes: int = DEFAULT_MAX_RECORDS_BYTES,
 ) -> PredictionImport:
     """Accept only the explicitly non-serving Moses contract artifact.
 
@@ -52,6 +67,13 @@ def validate_prediction_import(
     """
     if not isinstance(manifest, dict) or not isinstance(records, list) or not records:
         raise ValueError("A manifest and a non-empty record list are required")
+    manifest_bytes = len(
+        json.dumps(manifest, sort_keys=True, allow_nan=False).encode("utf-8")
+    )
+    if manifest_bytes > max_manifest_bytes:
+        raise ImportSizeLimitError(
+            f"Manifest exceeds maximum allowed size ({max_manifest_bytes} bytes)"
+        )
     if manifest.get("development_only") is not True:
         raise ValueError("Only development-only artifacts can enter this review queue")
     if (
@@ -65,8 +87,10 @@ def validate_prediction_import(
         raise ValueError(
             "Unexpected prediction identity contract; review its adapter first"
         )
-    if len(records) > 100_000:
-        raise ValueError("At most 100,000 records can be imported at once")
+    if len(records) > max_records:
+        raise ImportSizeLimitError(
+            f"At most {max_records:,} records can be imported at once"
+        )
     if manifest.get("rows") != len(records):
         raise ValueError("Record count does not match the source manifest")
 
@@ -79,16 +103,33 @@ def validate_prediction_import(
 
     prediction_type = manifest.get("prediction_type")
     producer_version = manifest.get("producer_version")
-    if not isinstance(prediction_type, str) or not prediction_type.strip():
+    if (
+        not isinstance(prediction_type, str)
+        or not prediction_type.strip()
+        or len(prediction_type) > 64
+    ):
         raise ValueError("prediction_type is missing")
-    if not isinstance(producer_version, str) or not producer_version.strip():
+    if (
+        not isinstance(producer_version, str)
+        or not producer_version.strip()
+        or len(producer_version) > 64
+    ):
         raise ValueError("producer_version is missing")
 
     canonical_lines: list[str] = []
     seen: set[tuple[str, datetime]] = set()
+    total_record_bytes = 0
     for row in records:
         if not isinstance(row, dict):
             raise ValueError("Every prediction record must be an object")
+        row_bytes = len(
+            json.dumps(row, sort_keys=True, allow_nan=False).encode("utf-8")
+        )
+        total_record_bytes += row_bytes
+        if total_record_bytes > max_records_bytes:
+            raise ImportSizeLimitError(
+                f"Records payload exceeds maximum allowed size ({max_records_bytes} bytes)"
+            )
         if any(
             row.get(version_name) != version_value
             for version_name, version_value in versions.items()

@@ -143,6 +143,7 @@ def cancel_job(
 
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=request.state.correlation_id,
         event_type=event_type,
         actor_id=actor.id,

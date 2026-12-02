@@ -13,13 +13,23 @@ import os
 from pathlib import Path
 from typing import Any
 
+from api.config import (
+    PREDICTION_IMPORT_MAX_ARTIFACT_BYTES,
+    PREDICTION_IMPORT_MAX_MANIFEST_BYTES,
+    PREDICTION_IMPORT_MAX_RECORDS,
+)
 from api.database import SessionLocal
 from api.model_predictions import artifact_dir_allowed, persist_prediction_import
 from api.models import BatchJob, User
-from services.data.models.prediction_review import validate_prediction_import
+from services.data.models.prediction_review import (
+    ImportSizeLimitError,
+    validate_prediction_import,
+)
 
 ALLOWED_ROLES = {"admin", "analyst"}
-MAX_ARTIFACT_BYTES = 200 * 1024 * 1024
+MAX_ARTIFACT_BYTES = PREDICTION_IMPORT_MAX_ARTIFACT_BYTES
+MAX_MANIFEST_BYTES = PREDICTION_IMPORT_MAX_MANIFEST_BYTES
+MAX_RECORDS = PREDICTION_IMPORT_MAX_RECORDS
 
 
 def _artifact_dir(name: object) -> Path:
@@ -40,20 +50,33 @@ def _artifact_dir(name: object) -> Path:
 
 
 def _read(directory: Path) -> tuple[dict[str, Any], list[dict[str, Any]]]:
-    paths = []
-    for name in ("contract_manifest.json", "records.jsonl"):
-        resolved = (directory / name).resolve()
-        if resolved.parent != directory or not resolved.is_file():
-            raise ValueError(f"{name} is missing from the artifact")
-        if resolved.stat().st_size > MAX_ARTIFACT_BYTES:
-            raise ValueError(f"{name} is too large to import")
-        paths.append(resolved)
-    manifest = json.loads(paths[0].read_text(encoding="utf-8"))
-    records = [
-        json.loads(line)
-        for line in paths[1].read_text(encoding="utf-8").splitlines()
-        if line.strip()
-    ]
+    manifest_path = (directory / "contract_manifest.json").resolve()
+    records_path = (directory / "records.jsonl").resolve()
+    if manifest_path.parent != directory or not manifest_path.is_file():
+        raise ValueError("contract_manifest.json is missing from the artifact")
+    if manifest_path.stat().st_size > MAX_MANIFEST_BYTES:
+        raise ImportSizeLimitError("contract_manifest.json is too large to import")
+    if records_path.parent != directory or not records_path.is_file():
+        raise ValueError("records.jsonl is missing from the artifact")
+    if records_path.stat().st_size > MAX_ARTIFACT_BYTES:
+        raise ImportSizeLimitError("records.jsonl is too large to import")
+
+    manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+    records: list[dict[str, Any]] = []
+    bytes_read = 0
+    with records_path.open("r", encoding="utf-8") as handle:
+        for line in handle:
+            bytes_read += len(line.encode("utf-8"))
+            if bytes_read > MAX_ARTIFACT_BYTES:
+                raise ImportSizeLimitError("records.jsonl is too large to import")
+            stripped = line.strip()
+            if not stripped:
+                continue
+            if len(records) >= MAX_RECORDS:
+                raise ImportSizeLimitError(
+                    f"records.jsonl exceeds maximum of {MAX_RECORDS:,} records"
+                )
+            records.append(json.loads(stripped))
     return manifest, records
 
 
@@ -89,7 +112,13 @@ def prediction_import(payload: dict[str, Any]) -> dict[str, Any]:
             raise ValueError("Job creator lacks an admin/analyst role")
 
         manifest, records = _read(_artifact_dir(payload.get("artifact_dir")))
-        candidate = validate_prediction_import(manifest, records)
+        candidate = validate_prediction_import(
+            manifest,
+            records,
+            max_records=MAX_RECORDS,
+            max_manifest_bytes=MAX_MANIFEST_BYTES,
+            max_records_bytes=MAX_ARTIFACT_BYTES,
+        )
         run, created = persist_prediction_import(
             session,
             candidate,

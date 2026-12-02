@@ -11,6 +11,11 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from api.audit import record_audit_event
+from api.config import (
+    PREDICTION_IMPORT_MAX_HTTP_BYTES,
+    PREDICTION_IMPORT_MAX_MANIFEST_BYTES,
+    PREDICTION_IMPORT_MAX_RECORDS,
+)
 from api.database import get_db
 from api.models import (
     BatchJob,
@@ -24,6 +29,7 @@ from api.models import (
 from api.security import require_roles
 from api.validation import DBId
 from services.data.models.prediction_review import (
+    ImportSizeLimitError,
     PredictionImport,
     validate_prediction_import,
 )
@@ -47,7 +53,7 @@ router = APIRouter(prefix="/model-predictions", tags=["Moses prediction review"]
 
 class PredictionImportRequest(BaseModel):
     manifest: dict[str, Any]
-    records: list[dict[str, Any]] = Field(min_length=1, max_length=100_000)
+    records: list[dict[str, Any]] = Field(min_length=1)
 
 
 class PredictionReviewRequest(BaseModel):
@@ -157,7 +163,10 @@ def list_prediction_runs(
 @router.post(
     "/runs/import",
     status_code=status.HTTP_201_CREATED,
-    responses={400: {"description": "Prediction artifact is invalid or unregistered"}},
+    responses={
+        400: {"description": "Prediction artifact is invalid or unregistered"},
+        413: {"description": "Prediction import exceeds configured size limit"},
+    },
 )
 def import_prediction_run(
     payload: PredictionImportRequest,
@@ -165,15 +174,40 @@ def import_prediction_run(
     db: Session = Depends(get_db),
     actor: User = Depends(require_roles("admin", "analyst")),
 ) -> dict[str, Any]:
+    raw_content_length = request.headers.get("content-length")
+    if raw_content_length and raw_content_length.isdigit():
+        if int(raw_content_length) > PREDICTION_IMPORT_MAX_HTTP_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+                detail={
+                    "code": ImportSizeLimitError.error_code,
+                    "message": (
+                        f"Import payload exceeds maximum allowed size "
+                        f"({PREDICTION_IMPORT_MAX_HTTP_BYTES} bytes)"
+                    ),
+                },
+            )
     try:
-        candidate = validate_prediction_import(payload.manifest, payload.records)
+        candidate = validate_prediction_import(
+            payload.manifest,
+            payload.records,
+            max_records=PREDICTION_IMPORT_MAX_RECORDS,
+            max_manifest_bytes=PREDICTION_IMPORT_MAX_MANIFEST_BYTES,
+            max_records_bytes=PREDICTION_IMPORT_MAX_HTTP_BYTES,
+        )
         run, created = persist_prediction_import(
             db,
             candidate,
             payload.manifest,
             actor_id=actor.id,
             correlation_id=request.state.correlation_id,
+            request_id=request.state.request_id,
         )
+    except ImportSizeLimitError as error:
+        raise HTTPException(
+            status_code=status.HTTP_413_CONTENT_TOO_LARGE,
+            detail={"code": error.error_code, "message": str(error)},
+        ) from error
     except (ValueError, TypeError, OverflowError) as error:
         raise HTTPException(status_code=400, detail=str(error)) from error
     if not created:
@@ -193,6 +227,7 @@ def persist_prediction_import(
     *,
     actor_id: int,
     correlation_id: str,
+    request_id: str | None = None,
     audit_details: dict[str, Any] | None = None,
 ) -> tuple[ModelPredictionRun, bool]:
     """Store a validated artifact as a pending-review run; caller commits.
@@ -269,6 +304,7 @@ def persist_prediction_import(
 
     record_audit_event(
         db,
+        request_id=request_id,
         correlation_id=correlation_id,
         event_type="model.prediction_run.imported_for_review",
         actor_id=actor_id,
@@ -305,7 +341,10 @@ def enqueue_prediction_import(
     """
     job = BatchJob(
         kind="prediction_import",
-        payload={"artifact_dir": payload.artifact_dir},
+        payload={
+            "artifact_dir": payload.artifact_dir,
+            "correlation_id": request.state.correlation_id,
+        },
         max_attempts=1,
         created_by=actor.id,
     )
@@ -314,6 +353,7 @@ def enqueue_prediction_import(
     job.payload = {**job.payload, "batch_job_id": job.id}
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=request.state.correlation_id,
         event_type="model.prediction_import.queued",
         actor_id=actor.id,
@@ -494,6 +534,7 @@ def decide_prediction_usage(
     run.usage_note = payload.note
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=request.state.correlation_id,
         event_type=(
             "model.prediction_run.usage_approved"
@@ -543,6 +584,7 @@ def review_prediction_run(
     run.review_note = payload.review_note
     record_audit_event(
         db,
+        request_id=request.state.request_id,
         correlation_id=request.state.correlation_id,
         event_type=f"model.prediction_run.{payload.decision}",
         actor_id=actor.id,

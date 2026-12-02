@@ -92,7 +92,9 @@ def test_worker_marks_job_failed_after_last_attempt():
         assert job is not None
         assert job.status == "failed"
         assert job.attempts == 1
-        assert "broken" in (job.last_error or "")
+        assert "WORKER_UNKNOWN_JOB_KIND" in (job.last_error or "")
+        assert "diagnostic_id=diag-" in (job.last_error or "")
+        assert "broken" not in (job.last_error or "")
         assert job.started_at is None
         assert job.lease_until is None
         assert job.claim_token is None
@@ -169,7 +171,8 @@ def test_worker_fails_expired_job_after_last_attempt():
         assert job.started_at is None
         assert job.lease_until is None
         assert job.claim_token is None
-        assert "lease expired" in (job.last_error or "").lower()
+        assert "WORKER_LEASE_EXPIRED" in (job.last_error or "")
+        assert "diagnostic_id=diag-" in (job.last_error or "")
 
     engine.dispose()
 
@@ -302,7 +305,8 @@ def test_worker_retries_after_executor_timeout():
         assert job is not None
         assert job.status == "queued"
         assert job.attempts == 1
-        assert "timeout" in (job.last_error or "").lower()
+        assert "WORKER_JOB_TIMEOUT" in (job.last_error or "")
+        assert "diagnostic_id=diag-" in (job.last_error or "")
         assert job.started_at is None
         assert job.lease_until is None
         assert job.claim_token is None

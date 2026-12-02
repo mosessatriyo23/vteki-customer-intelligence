@@ -1,0 +1,37 @@
+{
+  "executed_at_utc": "2026-12-02T15:49:20+00:00",
+  "scope_statement": "Demo sintetis + perilaku fail-closed, bukan model produksi.",
+  "repository": "mosessatriyo23/vteki-customer-intelligence",
+  "branch": "main",
+  "james_marvin_tasks": {
+    "A_request_id_vs_correlation_id": "PASS",
+    "B_campaign_launch_row_locking_postgresql": "PASS",
+    "C_worker_error_code_and_diagnostic_id": "PASS",
+    "D_customer_search_import_limits_worker_persistence": "PASS",
+    "E_login_rate_limiting_and_user_creation_audit": "PASS"
+  },
+  "full_test_suite_linux_postgresql17": {
+    "passed": 2077,
+    "failed": 0,
+    "skipped": 0,
+    "subtests_passed": 4859,
+    "duration_seconds": 184.96
+  },
+  "static_checks": {
+    "ruff": "PASS (0 errors)",
+    "black_check": "PASS (36 files unchanged)",
+    "mypy": "PASS (0 issues across 10 modified source files)"
+  },
+  "frontend_and_e2e": {
+    "frontend_build": "PASS (4.61s)",
+    "playwright_e2e": "PASS (6/6 passed in 11.1s)"
+  },
+  "infrastructure_checks": {
+    "postgresql_concurrency_launch": "PASS (1x HTTP 200, 1x HTTP 409, 1 BatchJob, 1 audit event)",
+    "postgresql_least_privilege_roles_local": "PASS (scripts/db_permissions.sql verified)",
+    "postgresql_backup_restore_local": "PASS (pg_dump -Fc -> pg_restore roundtrip exit 0)",
+    "load_test": "NOT_TESTED",
+    "production_db_permissions_audit": "NOT_TESTED (requires explicit authorization)",
+    "demo_password_rotation": "PENDING_USER_AUTHORIZATION (not rotated automatically without explicit approval)"
+  }
+}

@@ -22,3 +22,26 @@ DATABASE_URL: str = (
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_TTL = timedelta(minutes=int(os.getenv("ACCESS_TOKEN_TTL_MINUTES", "30")))
+
+# Centralized prediction import size limits (shared by API, validator, and worker)
+PREDICTION_IMPORT_MAX_RECORDS = int(
+    os.getenv("PREDICTION_IMPORT_MAX_RECORDS", "100000")
+)
+PREDICTION_IMPORT_MAX_MANIFEST_BYTES = int(
+    os.getenv("PREDICTION_IMPORT_MAX_MANIFEST_BYTES", str(1 * 1024 * 1024))
+)
+PREDICTION_IMPORT_MAX_HTTP_BYTES = int(
+    os.getenv("PREDICTION_IMPORT_MAX_HTTP_BYTES", str(25 * 1024 * 1024))
+)
+PREDICTION_IMPORT_MAX_ARTIFACT_BYTES = int(
+    os.getenv("PREDICTION_IMPORT_MAX_ARTIFACT_BYTES", str(200 * 1024 * 1024))
+)
+
+# Login rate limiting (temporary lockout; never permanent account lockout)
+LOGIN_RATE_LIMIT_MAX_ATTEMPTS = int(os.getenv("LOGIN_RATE_LIMIT_MAX_ATTEMPTS", "5"))
+LOGIN_RATE_LIMIT_WINDOW_SECONDS = int(
+    os.getenv("LOGIN_RATE_LIMIT_WINDOW_SECONDS", "60")
+)
+LOGIN_RATE_LIMIT_LOCKOUT_SECONDS = int(
+    os.getenv("LOGIN_RATE_LIMIT_LOCKOUT_SECONDS", "60")
+)
