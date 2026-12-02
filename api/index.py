@@ -1,6 +1,13 @@
-from starlette.types import ASGIApp, Receive, Scope, Send
+import sys
+from pathlib import Path
 
-from api.main import app as fastapi_app
+_ROOT_DIR = str(Path(__file__).resolve().parent.parent)
+if _ROOT_DIR not in sys.path:
+    sys.path.insert(0, _ROOT_DIR)
+
+from starlette.types import ASGIApp, Receive, Scope, Send  # noqa: E402
+
+from api.main import app as fastapi_app  # noqa: E402
 
 
 class StripApiPrefixMiddleware:

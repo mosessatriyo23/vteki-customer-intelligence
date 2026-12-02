@@ -1,10 +1,24 @@
 import os
 from datetime import timedelta
 
-_database_url = os.getenv("DATABASE_URL")
-if not _database_url:
+
+def _normalize_database_url(raw_url: str) -> str:
+    """Ensure PostgreSQL URLs use psycopg (v3) rather than missing psycopg2."""
+    if raw_url.startswith("postgres://"):
+        return "postgresql+psycopg://" + raw_url[len("postgres://") :]
+    if raw_url.startswith("postgresql://"):
+        return "postgresql+psycopg://" + raw_url[len("postgresql://") :]
+    return raw_url
+
+
+_raw_database_url = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
+_is_vercel = os.getenv("VERCEL") == "1"
+if not _raw_database_url and not _is_vercel:
     raise RuntimeError("DATABASE_URL is required. Configure it from .env.example.")
-DATABASE_URL: str = _database_url
+
+DATABASE_URL: str = (
+    _normalize_database_url(_raw_database_url) if _raw_database_url else ""
+)
 JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_TTL = timedelta(minutes=int(os.getenv("ACCESS_TOKEN_TTL_MINUTES", "30")))

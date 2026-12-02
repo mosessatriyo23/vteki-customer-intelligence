@@ -1,6 +1,12 @@
 import os
+import sys
+from pathlib import Path
 
-from fastapi import Depends, FastAPI, HTTPException
+_ROOT_DIR = str(Path(__file__).resolve().parent.parent)
+if _ROOT_DIR not in sys.path:
+    sys.path.insert(0, _ROOT_DIR)
+
+from fastapi import Depends, FastAPI, HTTPException  # noqa: E402
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.openapi.utils import get_openapi
 from sqlalchemy import text
@@ -29,6 +35,12 @@ from api.security import require_roles
 class GovernanceFastAPI(FastAPI):
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket"):
+            path = scope.get("path", "")
+            if path == "/api":
+                scope = dict(scope, path="/")
+            elif path.startswith("/api/"):
+                scope = dict(scope, path=path[4:])
         headers = dict(scope.get("headers", [])) if scope["type"] == "http" else {}
         is_cors_preflight = (
             b"origin" in headers and b"access-control-request-method" in headers
@@ -147,6 +159,8 @@ app.include_router(governance_router)
 
 @app.get("/health", tags=["health"])
 def health() -> dict[str, str]:
+    if engine is None:
+        raise HTTPException(status_code=503, detail="Database is unavailable")
     try:
         with engine.connect() as connection:
             connection.execute(text("SELECT 1"))

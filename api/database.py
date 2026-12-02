@@ -29,13 +29,19 @@ SQLITE_SCHEMA_TRANSLATE_MAP = {
 
 
 _is_serverless = os.getenv("VERCEL") == "1" or os.getenv("SERVERLESS") == "1"
-if _is_serverless and not DATABASE_URL.startswith("sqlite"):
+if not DATABASE_URL:
+    engine = None
+    SessionLocal = None
+elif _is_serverless and not DATABASE_URL.startswith("sqlite"):
     engine = create_engine(DATABASE_URL, poolclass=NullPool)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 else:
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
-SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+    SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 
 
 def get_db() -> Generator[Session, None, None]:
+    if SessionLocal is None:
+        raise RuntimeError("DATABASE_URL is not configured.")
     with SessionLocal() as session:
         yield session

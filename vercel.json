@@ -19,7 +19,19 @@
       "dest": "/api/index.py"
     },
     {
+      "src": "/api",
+      "dest": "/api/index.py"
+    },
+    {
       "handle": "filesystem"
+    },
+    {
+      "src": "/assets/(.*)",
+      "dest": "/web/assets/$1"
+    },
+    {
+      "src": "/brand/(.*)",
+      "dest": "/web/brand/$1"
     },
     {
       "src": "/(.*)",
