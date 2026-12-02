@@ -1,0 +1,45 @@
+{
+  "db_verified": {
+    "A": {
+      "customer_id": 5,
+      "customer_code": "SINTETIS-A",
+      "full_name": "SINTETIS-A",
+      "golden_id": "aba55f0c-9737-46f5-82da-ee5ff4cf782a",
+      "golden_status": "APPROVED",
+      "status": "created"
+    },
+    "B": {
+      "customer_id": 6,
+      "customer_code": "SINTETIS-B",
+      "full_name": "SINTETIS-B",
+      "golden_id": "d6adc13d-7618-4c4b-8a5f-bb999a6ad236",
+      "golden_status": "APPROVED",
+      "status": "created"
+    },
+    "C": {
+      "customer_id": 7,
+      "customer_code": "SINTETIS-C",
+      "full_name": "SINTETIS-C",
+      "golden_id": "fd416bec-c48b-423c-a337-b232ea4801ca",
+      "golden_status": "APPROVED",
+      "status": "created"
+    }
+  },
+  "api_customers_matched": {
+    "SINTETIS-C": {
+      "id": 7,
+      "full_name": "SINTETIS-C",
+      "golden_customer_id": "fd416bec-c48b-423c-a337-b232ea4801ca"
+    },
+    "SINTETIS-B": {
+      "id": 6,
+      "full_name": "SINTETIS-B",
+      "golden_customer_id": "d6adc13d-7618-4c4b-8a5f-bb999a6ad236"
+    },
+    "SINTETIS-A": {
+      "id": 5,
+      "full_name": "SINTETIS-A",
+      "golden_customer_id": "aba55f0c-9737-46f5-82da-ee5ff4cf782a"
+    }
+  }
+}

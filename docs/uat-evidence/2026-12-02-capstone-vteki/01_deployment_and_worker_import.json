@@ -1,0 +1,29 @@
+{
+  "alembic_version_production": [
+    "0027_prediction_usage_authorization"
+  ],
+  "migration_0027_applied": true,
+  "vercel_production_env_names_checked": [
+    "CORS_ALLOW_ORIGINS",
+    "DATABASE_URL",
+    "JWT_SECRET"
+  ],
+  "prediction_import_root_on_vercel_production": false,
+  "vercel_filesystem_persistence": "EPHEMERAL_ONLY (/tmp only, /var/task read-only; no persistent volume or background worker daemon on Vercel Serverless)",
+  "local_persistent_worker_proof": {
+    "local_worker_processed": true,
+    "batch_job_id": 1,
+    "correlation_id": "worker-import-proof-1db0e80c29d0",
+    "worker_result": {
+      "run_id": 1,
+      "already_imported": false,
+      "record_count": 2,
+      "review_status": "pending_review",
+      "model_version": "SINTETIS-worker-proof-1",
+      "producer_version": "SINTETIS-producer-1",
+      "serving_ready": false
+    },
+    "persisted_pending_review_without_usage_approval": true
+  },
+  "production_worker_blocker": "Vercel Serverless tidak memiliki persistent volume maupun background worker daemon untuk memproses queue act.batch_jobs (PREDICTION_IMPORT_ROOT). Alur import Worker terverifikasi lulus di runtime Worker lokal/Docker, sementara di Vercel Production import prediksi menggunakan HTTP endpoint POST /api/model-predictions/runs/import."
+}
