@@ -1,10 +1,15 @@
+import logging
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr, Field
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session, selectinload
+from starlette.requests import Request
 
+from api.config import ACCESS_TOKEN_TTL
 from api.database import get_db
+from api.diagnostics import log_safe_exception
 from api.models import Role, User
 from api.security import (
     create_access_token,
@@ -16,6 +21,7 @@ from api.security import (
 from api.validation import email_field
 
 router = APIRouter(prefix="/auth", tags=["auth"])
+logger = logging.getLogger("api.auth")
 
 
 class LoginRequest(BaseModel):
@@ -44,29 +50,67 @@ class UserResponse(BaseModel):
 
 
 @router.post("/login", response_model=TokenResponse)
-def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
-    user = (
-        db.query(User)
-        .options(selectinload(User.roles))
-        .filter(User.email == payload.email.lower())
-        .first()
-    )
-    if (
-        user is None
-        or not user.is_active
-        or not verify_password(payload.password, user.password_hash)
-    ):
+def login(
+    payload: LoginRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> TokenResponse:
+    try:
+        user = (
+            db.query(User)
+            .options(selectinload(User.roles))
+            .filter(User.email == payload.email.lower())
+            .first()
+        )
+    except SQLAlchemyError as error:
+        log_safe_exception(logger, request=request, stage="user_lookup", error=error)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service unavailable",
+        ) from None
+    except Exception as error:
+        log_safe_exception(logger, request=request, stage="user_lookup", error=error)
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Authentication failed",
+        ) from None
+
+    if user is None or not user.is_active:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid email or password",
             headers={"WWW-Authenticate": "Bearer"},
         )
-    from api.config import ACCESS_TOKEN_TTL
 
-    return TokenResponse(
-        access_token=create_access_token(user),
-        expires_in=int(ACCESS_TOKEN_TTL.total_seconds()),
-    )
+    try:
+        valid_credentials = verify_password(payload.password, user.password_hash)
+    except Exception as error:
+        log_safe_exception(
+            logger, request=request, stage="password_verification", error=error
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Authentication failed",
+        ) from None
+
+    if not valid_credentials:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    try:
+        return TokenResponse(
+            access_token=create_access_token(user),
+            expires_in=int(ACCESS_TOKEN_TTL.total_seconds()),
+        )
+    except Exception as error:
+        log_safe_exception(logger, request=request, stage="jwt_creation", error=error)
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Authentication service unavailable",
+        ) from None
 
 
 @router.get("/me", response_model=UserResponse)

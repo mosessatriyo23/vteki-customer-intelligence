@@ -11,6 +11,7 @@ from starlette.responses import Response
 
 from api.config import JWT_ALGORITHM, JWT_SECRET
 from api.database import SessionLocal
+from api.diagnostics import log_safe_exception
 from api.models import AuditEvent
 
 logger = logging.getLogger(__name__)
@@ -87,9 +88,12 @@ class AuditMiddleware(BaseHTTPMiddleware):
                             )
                         )
                         session.commit()
-                except Exception:
-                    logger.exception(
-                        "Failed to persist audit event request_id=%s", request_id
+                except Exception as error:
+                    log_safe_exception(
+                        logger,
+                        request=request,
+                        stage="audit_persist",
+                        error=error,
                     )
         response.headers["X-Request-ID"] = request_id
         response.headers["X-Correlation-ID"] = correlation_id
