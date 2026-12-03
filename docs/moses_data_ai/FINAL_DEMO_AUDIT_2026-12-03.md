@@ -44,7 +44,7 @@ Pemeriksaan jaringan (baca saja): daftar run CI GitHub, `GET /api/health` produk
 | 4 | UAT resmi belum ada penguji/penandatangan | Christ (koordinasi UAT), penguji independen dan mentor yang berwenang (bukan Moses selaku penulis model) | Tunjuk penguji bukan pembuat kode; isi "Hasil aktual" hanya dari bukti nyata. |
 | 5 | Label sumber di UI Profil ambigu | Christ/James (UI) | Opsional sebelum freeze; kalau tidak, andalkan narasi di atas. |
 | 6 | Versi yang dideploy belum dikonfirmasi | James | Cocokkan deployment Vercel dengan `16ea963`. |
-| 7 | CR-INTG-001 (`docs/moses_data_ai/CR-INTG-001_MOSES_BASELINE_REQUEST.md`) disusun Moses dan diajukan bersama audit ini; manifest beku tidak diubah | Christ, mentor | Putuskan cakupan K-01–K-05, representasi K-12, dan persetujuan tertulis. Sampai saat itu status tetap PROPOSED. |
+| 7 | CR-INTG-001 (`docs/moses_data_ai/CR-INTG-001_MOSES_BASELINE_REQUEST.md`) disusun Moses dan diajukan bersama audit ini; manifest beku tidak diubah | Christ, mentor | Putuskan cakupan K-01–K-05, representasi K-12, dan persetujuan tertulis. Status implementasi tetap PROPOSED. Pengguna kemudian melaporkan mentor menyetujui dalam mentoring; rincian lingkup dan referensi tertulis belum dicatat. Ini tidak menutup bukti DB/UI/UAT. |
 
 ## Batas audit
 

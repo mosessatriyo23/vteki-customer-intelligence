@@ -1,6 +1,6 @@
 # CR-INTG-001 — usulan menambah kontrak Moses ke baseline
 
-**Status: PROPOSED / PERSETUJUAN MENTOR PENDING.** ID ini ID usulan; Christ perlu memastikan tidak bentrok dengan CR lain. Pengajuan ini tidak mengubah kontrak, manifest beku, producer, consumer, atau status pelanggan/model.
+**Status implementasi: PROPOSED.** Pengguna melaporkan pada sesi ini bahwa mentor sudah menyetujui dalam mentoring. Referensi tertulis dan rincian keputusan K-12/versi belum dilampirkan, sehingga manifest belum diubah; laporan pengguna ini bukan izin model/produksi. ID ini ID usulan; Christ perlu memastikan tidak bentrok dengan CR lain. Pengajuan ini tidak mengubah kontrak, manifest beku, producer, consumer, atau status pelanggan/model.
 
 | Field | Isi |
 |---|---|
@@ -12,7 +12,7 @@
 | Sesudah yang diminta | INTG-v1.1 memasukkan lima schema Moses yang sudah ada; keputusan eksplisit tentang cara membekukan K-12 |
 | Alasan | Melengkapi inventaris dan penjagaan perubahan lintas tim; bukan membuat producer memenuhi FRD secara otomatis |
 | Kompatibel mundur | Tidak ada perubahan payload/runtime yang diminta; format manifest/tes perlu diperluas setelah disetujui |
-| Persetujuan mentor | PENDING — belum ada bukti tertulis untuk CR ini |
+| Persetujuan mentor | Dilaporkan pengguna dalam mentoring pada sesi ini; lingkup spesifik CR dan bukti tertulis belum diterima/dicatat, sehingga belum cukup untuk mengubah manifest beku |
 | Versi baru | INTG-v1.1, USULAN, belum diterapkan |
 
 ## Bukti file sudah ada
