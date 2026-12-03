@@ -2037,7 +2037,7 @@ function IdentityReviewPage({
   onRetry,
 }: {
   reviews: IdentityReview[]
-  onResolve: (id: string, approved: boolean) => void
+  onResolve: (id: string, approved: boolean) => Promise<void>
   onCreate: (subject: string, candidates: string[], confidence: number, reason: string) => void
   canResolve: boolean
   userRoles: string[]
@@ -2052,6 +2052,17 @@ function IdentityReviewPage({
   const [confidence, setConfidence] = useState('0.75')
   const [reason, setReason] = useState('')
   const [formError, setFormError] = useState('')
+  const [resolvingId, setResolvingId] = useState<string | null>(null)
+
+  async function handleResolve(id: string, approved: boolean) {
+    if (resolvingId) return
+    setResolvingId(id)
+    try {
+      await onResolve(id, approved)
+    } finally {
+      setResolvingId((current) => (current === id ? null : current))
+    }
+  }
 
   const visible = statusFilter === 'All' ? reviews : reviews.filter((r) => r.status === statusFilter)
   const roleDisplay = userRoles.length ? userRoles.join(', ') : 'tidak diketahui'
@@ -2236,11 +2247,19 @@ function IdentityReviewPage({
                   <div className="card-footer-actions">
                     {r.status === 'Pending' ? (
                       <>
-                        <button className="button button-secondary" onClick={() => onResolve(r.id, false)}>
-                          <X size={15} /> Tolak Gabung Identitas
+                        <button
+                          className="button button-secondary"
+                          disabled={resolvingId === r.id}
+                          onClick={() => void handleResolve(r.id, false)}
+                        >
+                          <X size={15} /> {resolvingId === r.id ? 'Menyimpan…' : 'Tolak Gabung Identitas'}
                         </button>
-                        <button className="button button-primary" onClick={() => onResolve(r.id, true)}>
-                          <Check size={15} /> Setujui Digabungkan
+                        <button
+                          className="button button-primary"
+                          disabled={resolvingId === r.id}
+                          onClick={() => void handleResolve(r.id, true)}
+                        >
+                          <Check size={15} /> {resolvingId === r.id ? 'Menyimpan…' : 'Setujui Digabungkan'}
                         </button>
                       </>
                     ) : (

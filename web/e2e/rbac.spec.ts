@@ -328,13 +328,89 @@ test.describe('Frontend RBAC - empat role', () => {
     await expect(
       reviewCard.getByRole('button', { name: 'Tolak Gabung Identitas' }),
     ).toBeVisible()
+
+    const resolveResponsePromise = page.waitForResponse(
+      (res) =>
+        res.url().includes('/api/governance/identity-reviews/') &&
+        res.url().endsWith('/resolve') &&
+        res.request().method() === 'POST',
+    )
     await reviewCard
       .getByRole('button', { name: 'Tolak Gabung Identitas' })
       .click()
-    await expect(reviewCard.getByText('Rejected')).toBeVisible()
+    const resolveResponse = await resolveResponsePromise
+    expect(resolveResponse.status()).toBe(200)
+    const resolvedPayload = await resolveResponse.json()
+    expect(resolvedPayload.status).toBe('resolved')
+    expect(resolvedPayload.decision).toBe('rejected')
+
     await expect(
-      reviewCard.getByText('Resolusi Identitas Telah Diselesaikan'),
+      reviewCard.locator('.status-badge.status-rejected'),
+    ).toHaveText('Ditolak')
+    await expect(
+      reviewCard.getByText('Pemeriksaan identitas telah diselesaikan'),
     ).toBeVisible()
+    await expect(
+      reviewCard.getByRole('button', { name: 'Tolak Gabung Identitas' }),
+    ).toHaveCount(0)
+  })
+
+  test('Penolakan identity review gagal di API tetap menampilkan error tanpa mengubah status', async ({
+    page,
+    request,
+  }) => {
+    const analystToken = await getToken(request, accounts.analyst)
+    const analystQueueResp = await request.get(
+      `${baseUrl}/api/governance/identity-reviews?status_filter=all`,
+      { headers: { Authorization: `Bearer ${analystToken}` } },
+    )
+    expect(analystQueueResp.status()).toBe(403)
+
+    const subject = `E2E Identity Failure ${Date.now()}`
+    await login(page, accounts.operator)
+    await openPage(page, 'Cek Kecocokan Identitas')
+    await page.getByRole('button', { name: 'Tambah kasus' }).click()
+    await page.getByLabel('Referensi utama').fill(subject)
+    await page
+      .getByLabel('Kandidat, pisahkan dengan koma')
+      .fill(`candidate-fail-${Date.now()}`)
+    await page.getByLabel('Confidence (0–1)').fill('0.48')
+    await page
+      .getByLabel('Alasan flagging')
+      .fill('Regression test API error handling on identity reject.')
+    await page.getByRole('button', { name: 'Masukkan ke antrean' }).click()
+
+    const reviewCard = page
+      .locator('.review-card')
+      .filter({ hasText: subject })
+    await expect(reviewCard).toBeVisible()
+
+    await page.route('**/api/governance/identity-reviews/*/resolve', async (route) => {
+      await route.fulfill({
+        status: 500,
+        contentType: 'application/json',
+        body: JSON.stringify({ detail: 'Simulasi kegagalan server saat menolak identitas.' }),
+      })
+    })
+
+    await reviewCard
+      .getByRole('button', { name: 'Tolak Gabung Identitas' })
+      .click()
+
+    await expect(
+      page.getByRole('alert').filter({
+        hasText: 'Simulasi kegagalan server saat menolak identitas.',
+      }),
+    ).toBeVisible()
+    await expect(
+      reviewCard.locator('.status-badge.status-pending'),
+    ).toHaveText('Menunggu')
+    await expect(
+      reviewCard.locator('.status-badge.status-rejected'),
+    ).toHaveCount(0)
+    await expect(
+      reviewCard.getByText('Pemeriksaan identitas telah diselesaikan'),
+    ).toHaveCount(0)
   })
 
 })
