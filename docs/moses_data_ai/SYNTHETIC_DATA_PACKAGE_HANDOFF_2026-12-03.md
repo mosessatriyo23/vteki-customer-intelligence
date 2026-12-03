@@ -2,6 +2,14 @@
 
 **Status: verifikasi offline, bukan import produksi atau approval serving.** Tidak ada network, pembacaan `.env`, kredensial, perubahan fixture/ground truth, API/worker/aturan Christ, training model, commit, atau push. Pembaruan bounded menambahkan exporter offline dan tests selain dokumentasi; tidak mengubah pipeline services. PostgreSQL, UI, acceptance James dan approval governance **pending / tidak dijalankan**.
 
+## Delivery aktual ke repo (3 Desember 2026)
+
+Catatan status audit di atas bersifat historis: delivery berikut **menambahkan arsip dan dokumentasi untuk commit/push/PR**, bukan menjalankan import atau approval. Paket bounded aktual PR #92 sekarang tersedia di **`fixtures/demo_packages/SINTETIS-demo100-20261203.zip`** (204.034 byte), bukan hanya path temp lokal. [Download dari delivery branch](https://github.com/mosessatriyo23/vteki-customer-intelligence/raw/refs/heads/chore/deliver-synthetic-demo100/fixtures/demo_packages/SINTETIS-demo100-20261203.zip) (perlu akses repo jika private).
+
+**SHA-256 ZIP:** `c88fb8ee48b001bf2d20eaefdeb413e85650f0b14308f716f5f36c5be1b6449d`. [README delivery](../../fixtures/demo_packages/README.md) memuat checksum, daftar tepat 20 file, instruksi ekstraksi/validator/replay, counts dan batasan. Paket berisi 11 file sumber (10 CSV + manifest), 5 resolver, profiles, segments, validation dan evidence; tanpa ground truth, `.env`, kredensial atau DB. ZIP menjaga byte asli dari konversi CRLF Git.
+
+Verifikasi delivery: 19/19 hashes evidence cocok; parent manifest cocok dengan sumber generator sintetis; export ulang menghasilkan 11/11 file sumber byte-identik. Ekstraksi ZIP 20/20 byte-identik; validator current `valid=true`, errors `{}`, rejections `[]`; replay resolver/profile/segmen menghasilkan hashes identik. Masing-masing 100 profile/segmen tetap **100 PROVISIONAL, 0 APPROVED**. Cutoff tetap **2026-09-06**, bukan tanggal delivery. Kontak sintetis tidak boleh dihubungi (format realistis tidak menjamin tidak bertepatan dengan kontak sungguhan). Tidak ada DB write atau perubahan API/worker/services; acceptance James/produksi/governance tetap pending. Tidak diklaim sudah dikirim lewat chat/email kepada James.
+
 ## Paket demo utama: bounded 100 CRM sumber (pembaruan 3 Desember)
 
 **Gunakan paket bounded ini untuk demo James, bukan import paket penuh di bagian audit berikut.** `scripts/prepare_synthetic_demo_package.py` mengekspor baris sumber yang sudah ada, tanpa regenerasi/DB/network. Tidak ditemukan exporter subset existing sebelum penambahan ini. Default `--customers 100`, batas 1–200; untuk permintaan demo gunakan 100–200. Output wajib belum ada, termasuk direktori kosong; input tidak ditimpa. Paket hasil hanya berisi 10 CSV dan manifest baru.
