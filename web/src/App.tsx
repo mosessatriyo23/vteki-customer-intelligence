@@ -1828,12 +1828,14 @@ function CustomerPage({
   }, [token, initialSource, initialRows.length, goldenSnapshots.length, dataLoading, userChoseSource])
 
   useEffect(() => {
+    const trimmed = search.trim()
+    if (trimmed === appliedSearch) return
     const timer = window.setTimeout(() => {
-      setAppliedSearch(search.trim())
+      setAppliedSearch(trimmed)
       setPageIndex(0)
     }, 250)
     return () => window.clearTimeout(timer)
-  }, [search])
+  }, [search, appliedSearch])
 
   useEffect(() => {
     if (usingGoldenCatalog) {

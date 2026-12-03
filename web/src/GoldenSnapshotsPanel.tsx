@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Check, Copy } from 'lucide-react'
+import { Check, Copy, RotateCcw } from 'lucide-react'
 import { api, type ApiGoldenCustomer } from './api'
 
 const currency = new Intl.NumberFormat('id-ID', {
@@ -10,6 +10,13 @@ const currency = new Intl.NumberFormat('id-ID', {
 
 const PAGE_SIZE = 10
 
+function formatSnapshotDate(raw: string | null | undefined): string {
+  if (!raw) return 'Belum tersedia'
+  const parsed = new Date(raw)
+  if (Number.isNaN(parsed.getTime())) return 'Belum tersedia'
+  return new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' }).format(parsed)
+}
+
 export function GoldenSnapshotsPanel({ token, canReview }: { token: string | null; canReview: boolean }) {
   const [snapshots, setSnapshots] = useState<ApiGoldenCustomer[]>([])
   const [loading, setLoading] = useState(true)
@@ -18,7 +25,10 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
   const [selected, setSelected] = useState('')
   const [copiedId, setCopiedId] = useState('')
   const [query, setQuery] = useState('')
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [batchFilter, setBatchFilter] = useState('all')
   const [pageIndex, setPageIndex] = useState(0)
+  const [reloadTick, setReloadTick] = useState(0)
 
   async function copyFullGoldenId(goldenId: string) {
     try {
@@ -32,18 +42,6 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
     }
   }
 
-  async function loadSnapshots(activeToken: string) {
-    setLoading(true)
-    setError('')
-    try {
-      setSnapshots(await api.goldenCustomers(activeToken))
-    } catch (problem: unknown) {
-      setError(problem instanceof Error ? problem.message : 'Gagal memuat snapshot pelanggan terpadu.')
-    } finally {
-      setLoading(false)
-    }
-  }
-
   useEffect(() => {
     if (!token) {
       setLoading(false)
@@ -53,12 +51,19 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
     setLoading(true)
     setError('')
     void api
-      .goldenCustomers(token)
+      .goldenCustomers(token, {
+        limit: 200,
+        identity_status: statusFilter === 'all' ? undefined : statusFilter,
+        source_batch_id: batchFilter === 'all' ? undefined : batchFilter,
+      })
       .then((rows) => {
-        if (active) setSnapshots(rows)
+        if (active) setSnapshots(Array.isArray(rows) ? rows : [])
       })
       .catch((problem: unknown) => {
-        if (active) setError(problem instanceof Error ? problem.message : 'Gagal memuat snapshot pelanggan terpadu.')
+        if (active) {
+          setSnapshots([])
+          setError(problem instanceof Error ? problem.message : 'Gagal memuat snapshot pelanggan terpadu.')
+        }
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -66,7 +71,12 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
     return () => {
       active = false
     }
-  }, [token])
+  }, [token, statusFilter, batchFilter, reloadTick])
+
+  const batchOptions = useMemo(
+    () => [...new Set(snapshots.map((row) => row.source_batch_id).filter(Boolean))].sort(),
+    [snapshots],
+  )
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -75,7 +85,10 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
       (row) =>
         row.golden_customer_id.toLowerCase().includes(q) ||
         row.identity_status.toLowerCase().includes(q) ||
-        (row.lifecycle ?? '').toLowerCase().includes(q),
+        (row.lifecycle ?? '').toLowerCase().includes(q) ||
+        (row.rfm_code ?? '').toLowerCase().includes(q) ||
+        (row.crm_customer_name ?? '').toLowerCase().includes(q) ||
+        row.source_batch_id.toLowerCase().includes(q),
     )
   }, [snapshots, query])
 
@@ -101,23 +114,64 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
       <div className="panel-heading">
         <div>
           <span className="panel-kicker">ID PELANGGAN TERPADU · D4</span>
-          <h2>Golden Customer — Snapshot PostgreSQL</h2>
+          <h2>Golden Customer — Snapshot PostgreSQL ({filtered.length})</h2>
           <p className="data-note">
-            Data hasil pencocokan identitas pelanggan. Status SEMENTARA berarti belum disetujui.
+            Data hasil pencocokan identitas dari <code>customer360.profile_snapshots</code>. Status PROVISIONAL berarti belum disetujui.
           </p>
         </div>
-        {snapshots.length > 0 && (
-          <div className="search-box">
-            <input
-              type="search"
-              value={query}
+        {token && (
+          <div className="action-cell" style={{ flexWrap: 'wrap', gap: 8 }}>
+            <div className="search-box">
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value)
+                  setPageIndex(0)
+                }}
+                placeholder="Cari Golden ID, lifecycle, RFM…"
+                aria-label="Filter Golden ID"
+              />
+            </div>
+            <select
+              aria-label="Filter status Golden Snapshot"
+              value={statusFilter}
               onChange={(event) => {
-                setQuery(event.target.value)
+                setStatusFilter(event.target.value)
                 setPageIndex(0)
               }}
-              placeholder="Filter Golden ID atau status…"
-              aria-label="Filter Golden ID"
-            />
+            >
+              <option value="all">Semua status</option>
+              <option value="PROVISIONAL">PROVISIONAL</option>
+              <option value="APPROVED">APPROVED</option>
+              <option value="REJECTED">REJECTED</option>
+            </select>
+            {batchOptions.length > 0 && (
+              <select
+                aria-label="Filter batch Golden Snapshot"
+                value={batchFilter}
+                onChange={(event) => {
+                  setBatchFilter(event.target.value)
+                  setPageIndex(0)
+                }}
+              >
+                <option value="all">Semua batch ({batchOptions.length})</option>
+                {batchOptions.map((batchId) => (
+                  <option key={batchId} value={batchId}>
+                    Batch {batchId.slice(0, 12)}…
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => setReloadTick((n) => n + 1)}
+              disabled={loading}
+              aria-label="Muat ulang Golden Snapshot"
+            >
+              <RotateCcw size={14} /> Muat ulang
+            </button>
           </div>
         )}
       </div>
@@ -132,7 +186,11 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
         <div className="api-alert" role="alert" style={{ marginBottom: 12 }}>
           <span>{error}</span>
           {token && (
-            <button type="button" className="button button-secondary" onClick={() => void loadSnapshots(token)}>
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => setReloadTick((n) => n + 1)}
+            >
               Coba lagi
             </button>
           )}
@@ -140,7 +198,26 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
       )}
       {token && !loading && !error && snapshots.length === 0 && (
         <div className="empty-state">
-          Data pelanggan terpadu belum tersedia. Data muncul setelah impor data dan pencocokan identitas selesai. Hubungi admin data jika belum berjalan.
+          Belum ada Golden Snapshot tersimpan pada tabel <code>customer360.profile_snapshots</code> di database ini (0 snapshot). Data tampil otomatis setelah proses ingest, identity resolution, dan publish resmi dijalankan dengan otorisasi database.
+        </div>
+      )}
+      {token && !loading && !error && snapshots.length > 0 && filtered.length === 0 && (
+        <div className="empty-state">
+          Tidak ada Golden Snapshot yang cocok dengan filter saat ini.
+          <div style={{ marginTop: 10 }}>
+            <button
+              type="button"
+              className="button button-secondary"
+              onClick={() => {
+                setQuery('')
+                setStatusFilter('all')
+                setBatchFilter('all')
+                setPageIndex(0)
+              }}
+            >
+              Reset filter
+            </button>
+          </div>
         </div>
       )}
 
@@ -152,8 +229,8 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
                 <tr>
                   <th>ID pelanggan terpadu</th>
                   <th>Cutoff</th>
-                  <th>Retained revenue (IDR)</th>
-                  <th>Lifecycle</th>
+                  <th>Transaksi &amp; Retained revenue</th>
+                  <th>Lifecycle &amp; RFM</th>
                   <th>Status identitas</th>
                   <th>Provenance</th>
                 </tr>
@@ -174,21 +251,30 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
                           {copiedId === row.golden_customer_id ? 'Tersalin' : 'Salin'}
                         </button>
                       </span>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                        {row.crm_customer_name ?? 'Nama pelanggan belum terhubung'}
+                      </div>
                     </td>
-                    <td>{new Date(row.cutoff_at).toLocaleDateString('id-ID')}</td>
-                    <td>{currency.format(row.retained_revenue)}</td>
-                    <td>{row.lifecycle ?? 'Belum tersedia'}</td>
+                    <td className="customer-date-cell">{formatSnapshotDate(row.cutoff_at)}</td>
+                    <td>
+                      <b>{currency.format(row.retained_revenue)}</b>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                        {row.transaction_count.toLocaleString('id-ID')} trx · {row.visit_count} kunjungan · {row.renewal_count} renewal
+                      </div>
+                    </td>
+                    <td>
+                      <span className="segment-chip">{row.lifecycle ?? 'Belum tersedia'}</span>
+                      <div style={{ fontSize: 11, color: 'var(--text-muted)', marginTop: 2 }}>
+                        RFM: <code>{row.rfm_code ?? 'Belum tersedia'}</code>
+                      </div>
+                    </td>
                     <td>
                       <span
                         className={`status-badge status-${row.identity_status === 'APPROVED' ? 'approved' : 'pending'}`}
                         title={`Status aktual: ${row.identity_status}`}
                       >
                         <i />
-                        {row.identity_status === 'PROVISIONAL'
-                          ? 'SEMENTARA'
-                          : row.identity_status === 'APPROVED'
-                            ? 'DISETUJUI'
-                            : row.identity_status}
+                        {row.identity_status}
                       </span>
                     </td>
                     <td>
@@ -243,16 +329,25 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
           <b>Provenance: {selected}</b>
           <div className="nba-kv" style={{ marginTop: 8 }}>
             <span>
-              Registry version: <b>{String((provenance.snapshot as ApiGoldenCustomer | undefined)?.identity_registry_version ?? '—')}</b>
+              Registry version:{' '}
+              <b>{String((provenance.snapshot as ApiGoldenCustomer | undefined)?.identity_registry_version ?? '—')}</b>
             </span>
             <span>
-              Source batch: <b>{String((provenance.snapshot as ApiGoldenCustomer | undefined)?.source_batch_id ?? '—')}</b>
+              Rule version:{' '}
+              <b>{String((provenance.snapshot as ApiGoldenCustomer | undefined)?.rule_version ?? '—')}</b>
+            </span>
+            <span>
+              Source batch:{' '}
+              <b>{String((provenance.snapshot as ApiGoldenCustomer | undefined)?.source_batch_id ?? '—')}</b>
             </span>
             <span>
               Source mappings: <b>{Array.isArray(provenance.mapping) ? provenance.mapping.length : 0}</b>
             </span>
             <span>
               Review audit entries: <b>{Array.isArray(provenance.review_audit) ? provenance.review_audit.length : 0}</b>
+            </span>
+            <span>
+              Audit events: <b>{Array.isArray(provenance.audit) ? provenance.audit.length : 0}</b>
             </span>
           </div>
         </div>
