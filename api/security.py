@@ -6,7 +6,7 @@ import bcrypt
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload
 
 from api.config import ACCESS_TOKEN_TTL, JWT_ALGORITHM, JWT_SECRET
 from api.database import get_db
@@ -72,7 +72,7 @@ def get_current_user(
         raise unauthorized from None
     user = (
         db.query(User)
-        .options(selectinload(User.roles))
+        .options(joinedload(User.roles))
         .filter(User.id == user_id)
         .first()
     )

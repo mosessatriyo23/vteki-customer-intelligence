@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, EmailStr, Field
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import Session, selectinload
+from sqlalchemy.orm import Session, joinedload
 from starlette.requests import Request
 
 from api.audit import record_audit_event
@@ -177,7 +177,7 @@ def login(
     try:
         user = (
             db.query(User)
-            .options(selectinload(User.roles))
+            .options(joinedload(User.roles))
             .filter(User.email == normalized_email)
             .first()
         )

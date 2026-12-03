@@ -36,8 +36,7 @@ if _is_serverless and not DATABASE_URL.startswith("sqlite"):
         DATABASE_URL,
         pool_size=2,
         max_overflow=2,
-        pool_pre_ping=True,
-        pool_recycle=300,
+        pool_recycle=60,
     )
     SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 else:

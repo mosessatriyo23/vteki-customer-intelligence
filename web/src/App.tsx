@@ -3664,13 +3664,20 @@ function LoginScreen({
   const [submitting, setSubmitting] = useState(false)
   const [loginError, setLoginError] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const emailInputRef = useRef<HTMLInputElement | null>(null)
+  const passwordInputRef = useRef<HTMLInputElement | null>(null)
 
   async function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (submitting) return
+    const resolvedEmail = (emailInputRef.current?.value ?? email).trim()
+    const resolvedPassword = passwordInputRef.current?.value ?? password
+    if (resolvedEmail !== email) setEmail(resolvedEmail)
+    if (resolvedPassword !== password) setPassword(resolvedPassword)
     setSubmitting(true)
     setLoginError('')
     try {
-      await onLogin(email, password)
+      await onLogin(resolvedEmail, resolvedPassword)
     } catch (loginFailure) {
       setLoginError(loginFailure instanceof Error ? loginFailure.message : 'Login gagal.')
     } finally {
@@ -3703,13 +3710,18 @@ function LoginScreen({
             <h2>Masuk ke platform</h2>
             <p>Gunakan akun yang dibuat administrator untuk melanjutkan.</p>
           </div>
-          <form onSubmit={submit}>
+          <form name="login" method="post" action="/api/auth/login" autoComplete="on" onSubmit={submit}>
             <div className="field-label">
               <label htmlFor="login-email">Email</label>
               <input
+                ref={emailInputRef}
                 id="login-email"
+                name="username"
                 type="email"
                 autoComplete="username"
+                autoCapitalize="none"
+                autoCorrect="off"
+                spellCheck={false}
                 required
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
@@ -3720,7 +3732,9 @@ function LoginScreen({
               <label htmlFor="login-password">Kata sandi</label>
               <div className="password-control">
                 <input
+                  ref={passwordInputRef}
                   id="login-password"
+                  name="password"
                   type={showPassword ? 'text' : 'password'}
                   autoComplete="current-password"
                   required
