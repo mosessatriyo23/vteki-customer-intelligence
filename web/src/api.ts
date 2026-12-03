@@ -234,7 +234,20 @@ export const api = {
   },
   createCustomer: (token: string, payload: { customer_code: string; full_name: string; email: string; segment: string }) => request<ApiCustomer>('/customers', token, { method: 'POST', body: JSON.stringify(payload) }),
   linkGoldenIdentity: (token: string, customerId: number, goldenCustomerId: string) => request<{ customer_id: number; golden_customer_id: string; status: string }>(`/customers/${customerId}/golden-identity`, token, { method: 'PUT', body: JSON.stringify({ golden_customer_id: goldenCustomerId }) }),
-  goldenCustomers: (token: string) => request<ApiGoldenCustomer[]>('/customers/golden?limit=200', token),
+  goldenCustomers: (
+    token: string,
+    opts: { limit?: number; source_batch_id?: string; identity_status?: string } = {},
+  ) => {
+    const params = new URLSearchParams()
+    params.set('limit', String(opts.limit ?? 200))
+    if (opts.source_batch_id && opts.source_batch_id !== 'all') {
+      params.set('source_batch_id', opts.source_batch_id)
+    }
+    if (opts.identity_status && opts.identity_status !== 'all') {
+      params.set('identity_status', opts.identity_status)
+    }
+    return request<ApiGoldenCustomer[]>(`/customers/golden?${params.toString()}`, token)
+  },
   goldenProvenance: (token: string, goldenId: string) => request<Record<string, unknown>>(`/customers/golden/${encodeURIComponent(goldenId)}/provenance`, token),
   customerProvenance: (token: string, id: number) => request<Record<string, unknown>>(`/customers/${id}/provenance`, token),
   campaigns: (token: string) => request<ApiCampaign[]>('/campaigns', token),

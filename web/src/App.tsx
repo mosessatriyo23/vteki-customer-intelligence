@@ -43,6 +43,7 @@ import type {
   ApiCampaign,
   ApiCustomer,
   ApiDecision,
+  ApiGoldenCustomer,
   ApiModelPredictionRecord,
   ApiModelPredictionRun,
   ApiReview,
@@ -86,6 +87,8 @@ type Customer = {
   branchCode?: string | null
   status?: string | null
   isFixtureSample?: boolean
+  isGoldenSnapshot?: boolean
+  goldenSnapshot?: ApiGoldenCustomer | null
 }
 
 type Campaign = {
@@ -172,6 +175,37 @@ function mapCustomer(row: ApiCustomer): Customer {
     since: formatCustomerDate(row.created_at, 'monthYear'),
     nextBest: row.next_best_action ?? 'Belum ada rekomendasi',
     color: colors[row.id % colors.length],
+  }
+}
+
+function formatIdr(amount: number | null | undefined): string {
+  if (amount === null || amount === undefined || typeof amount !== 'number' || Number.isNaN(amount)) {
+    return 'Belum tersedia'
+  }
+  return new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(amount)
+}
+
+function mapGoldenSnapshotToCustomer(snapshot: ApiGoldenCustomer, index: number): Customer {
+  const colors = ['dark', 'accent'] as const
+  const shortId = snapshot.golden_customer_id.slice(0, 8)
+  return {
+    apiId: -(10000 + index),
+    id: snapshot.golden_customer_id,
+    name: `Golden ${shortId}`,
+    initials: shortId.slice(0, 2).toUpperCase(),
+    segment: snapshot.lifecycle || 'Belum tersedia',
+    value: 'Nilai pelanggan: belum dihitung',
+    ltv: null,
+    churnRisk: null,
+    goldenCustomerId: snapshot.golden_customer_id,
+    lastSeen: formatCustomerDate(snapshot.cutoff_at, 'date'),
+    email: '',
+    since: formatCustomerDate(snapshot.cutoff_at, 'monthYear'),
+    nextBest: 'Belum ada rekomendasi',
+    color: colors[index % colors.length],
+    status: snapshot.identity_status,
+    isGoldenSnapshot: true,
+    goldenSnapshot: snapshot,
   }
 }
 
@@ -429,6 +463,8 @@ function App() {
   const [apiError, setApiError] = useState('')
   const [customerRows, setCustomerRows] = useState<Customer[]>([])
   const [dbCustomers, setDbCustomers] = useState<Customer[]>([])
+  const [goldenSnapshots, setGoldenSnapshots] = useState<ApiGoldenCustomer[]>([])
+  const [preferredCustomerSource, setPreferredCustomerSource] = useState<'database' | 'golden' | 'fixture'>('database')
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
   const [search, setSearch] = useState('')
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
@@ -497,27 +533,53 @@ function App() {
         })
       : Promise.resolve([] as Awaited<ReturnType<typeof api.reviews>>)
 
-    const [customerData, campaignData, reviewData, decisionData, monitoring] = await Promise.all([
+    const [customerData, goldenData, campaignData, reviewData, decisionData, monitoring] = await Promise.all([
       api.customers(sessionToken).catch(() => [] as ApiCustomer[]),
+      api.goldenCustomers(sessionToken, { limit: 200 }).catch(() => [] as ApiGoldenCustomer[]),
       api.campaigns(sessionToken),
       reviewRequest,
       api.decisions(sessionToken),
       api.monitoring(sessionToken),
     ])
 
-    const mappedDbCustomers = customerData.map(mapCustomer)
+    const goldenById = new Map(goldenData.map((snap) => [snap.golden_customer_id, snap]))
+    const mappedDbCustomers = customerData.map((row) => {
+      const mapped = mapCustomer(row)
+      if (mapped.goldenCustomerId && goldenById.has(mapped.goldenCustomerId)) {
+        mapped.goldenSnapshot = goldenById.get(mapped.goldenCustomerId) ?? null
+      }
+      return mapped
+    })
+    setGoldenSnapshots(goldenData)
     setDbCustomers(mappedDbCustomers)
     setCustomerRows(mappedDbCustomers)
 
     const activeCustomer =
-      mappedDbCustomers.find((customer) => customer.id === selectedCustomer?.id) ?? mappedDbCustomers[0] ?? null
+      mappedDbCustomers.find((customer) => customer.id === selectedCustomer?.id) ??
+      mappedDbCustomers[0] ??
+      (goldenData[0] ? mapGoldenSnapshotToCustomer(goldenData[0], 0) : null)
 
     setSelectedCustomer(activeCustomer)
     if (activeCustomer && !activeCustomer.isFixtureSample && activeCustomer.apiId > 0) {
+      const reqId = ++provenanceRequestRef.current
       void api
         .customerProvenance(sessionToken, activeCustomer.apiId)
-        .then(setProvenance)
-        .catch(() => setProvenance(null))
+        .then((res) => {
+          if (provenanceRequestRef.current === reqId) setProvenance(res)
+        })
+        .catch(() => {
+          if (provenanceRequestRef.current === reqId) setProvenance(null)
+        })
+    } else if (activeCustomer?.isGoldenSnapshot && activeCustomer.goldenCustomerId && roles.some((r) => ['admin', 'analyst'].includes(r))) {
+      const reqId = ++provenanceRequestRef.current
+      void api
+        .goldenProvenance(sessionToken, activeCustomer.goldenCustomerId)
+        .then((res) => {
+          if (provenanceRequestRef.current === reqId) setProvenance(res)
+        })
+        .catch(() => {
+          if (provenanceRequestRef.current === reqId) setProvenance(null)
+        })
     } else {
       setProvenance(null)
     }
@@ -652,7 +714,22 @@ function App() {
     const reqId = ++provenanceRequestRef.current
     setSelectedCustomer(customer)
     setProvenance(null)
-    if (!token || customer.isFixtureSample || customer.apiId <= 0) return
+    if (!token || customer.isFixtureSample) return
+    if (customer.isGoldenSnapshot && customer.goldenCustomerId) {
+      if (!canAccessModels) return
+      try {
+        const nextProvenance = await api.goldenProvenance(token, customer.goldenCustomerId)
+        if (provenanceRequestRef.current === reqId) {
+          setProvenance(nextProvenance)
+        }
+      } catch {
+        if (provenanceRequestRef.current === reqId) {
+          setProvenance(null)
+        }
+      }
+      return
+    }
+    if (customer.apiId <= 0) return
     try {
       const nextProvenance = await api.customerProvenance(token, customer.apiId)
       if (provenanceRequestRef.current === reqId) {
@@ -920,12 +997,23 @@ function App() {
             <Dashboard
               campaigns={campaigns}
               customers={customerRows}
+              goldenSnapshots={goldenSnapshots}
               reviews={reviews}
               decisions={decisions}
               monitoring={monitoringData}
               canManageCampaigns={canManageCampaigns}
               canReadReviews={canReviewIdentity}
-              onOpenCustomers={() => setPage('customers')}
+              onOpenCustomers={() => {
+                setPreferredCustomerSource('database')
+                setPage('customers')
+              }}
+              onOpenGoldenCustomers={() => {
+                setPreferredCustomerSource('golden')
+                if (goldenSnapshots[0]) {
+                  void selectCustomer(mapGoldenSnapshotToCustomer(goldenSnapshots[0], 0))
+                }
+                setPage('customers')
+              }}
               onSelectCustomer={(customer) => {
                 void selectCustomer(customer)
                 setPage('customers')
@@ -942,6 +1030,8 @@ function App() {
               <CustomerPage
                 token={token}
                 customers={customerRows}
+                goldenSnapshots={goldenSnapshots}
+                initialSource={preferredCustomerSource}
                 selected={selectedCustomer}
                 provenance={provenance}
                 onSelect={selectCustomer}
@@ -1175,18 +1265,21 @@ function PageHeading({
 function Dashboard({
   campaigns,
   customers: customerRows,
+  goldenSnapshots,
   reviews,
   decisions,
   monitoring,
   canManageCampaigns,
   canReadReviews,
   onOpenCustomers,
+  onOpenGoldenCustomers,
   onSelectCustomer,
   onNewCampaign,
   onNavigate,
 }: {
   campaigns: Campaign[]
   customers: Customer[]
+  goldenSnapshots: ApiGoldenCustomer[]
   reviews: IdentityReview[]
   decisions: Decision[]
   monitoring: {
@@ -1198,6 +1291,7 @@ function Dashboard({
   canManageCampaigns: boolean
   canReadReviews: boolean
   onOpenCustomers: () => void
+  onOpenGoldenCustomers: () => void
   onSelectCustomer: (customer: Customer) => void
   onNewCampaign: () => void
   onNavigate: (p: Page) => void
@@ -1209,6 +1303,32 @@ function Dashboard({
   const pipelineLabel = pipelineRun ? String(pipelineRun.status) : 'Belum pernah'
   const pendingReviews = reviews.filter((r) => r.status === 'Pending')
   const pendingCampaigns = campaigns.filter((c) => ['Draft', 'Pending approval', 'Approved'].includes(c.status))
+
+  const goldenCount = goldenSnapshots.length
+  const totalTransactions = goldenSnapshots.reduce((sum, s) => sum + (s.transaction_count ?? 0), 0)
+  const totalRetainedRevenue = goldenSnapshots.reduce((sum, s) => sum + (s.retained_revenue ?? 0), 0)
+  const totalVisits = goldenSnapshots.reduce((sum, s) => sum + (s.visit_count ?? 0), 0)
+  const totalRenewals = goldenSnapshots.reduce((sum, s) => sum + (s.renewal_count ?? 0), 0)
+  const primarySnapshot = goldenSnapshots[0] ?? null
+  const statusCounts = goldenSnapshots.reduce<Record<string, number>>((acc, s) => {
+    const key = s.identity_status || 'Belum tersedia'
+    acc[key] = (acc[key] ?? 0) + 1
+    return acc
+  }, {})
+  const lifecycleCounts = Object.entries(
+    goldenSnapshots.reduce<Record<string, number>>((acc, s) => {
+      const key = s.lifecycle || 'Belum tersedia'
+      acc[key] = (acc[key] ?? 0) + 1
+      return acc
+    }, {}),
+  ).sort((a, b) => b[1] - a[1])
+  const rfmCounts = Object.entries(
+    goldenSnapshots.reduce<Record<string, number>>((acc, s) => {
+      const key = s.rfm_code || 'Belum tersedia'
+      acc[key] = (acc[key] ?? 0) + 1
+      return acc
+    }, {}),
+  ).sort((a, b) => b[1] - a[1])
 
   return (
     <>
@@ -1234,10 +1354,10 @@ function Dashboard({
 
       <section className="metric-grid" aria-label="Ringkasan data">
         <Metric
-          label="Pelanggan"
-          value={customerRows.length.toLocaleString('id-ID')}
-          change="Dari server"
-          detail="Profil tersimpan"
+          label="Pelanggan Golden"
+          value={goldenCount > 0 ? goldenCount.toLocaleString('id-ID') : customerRows.length.toLocaleString('id-ID')}
+          change={goldenCount > 0 ? `${statusCounts.PROVISIONAL ?? 0} PROVISIONAL` : 'Data sistem dasar'}
+          detail={goldenCount > 0 ? 'Snapshot hasil ingest' : `${customerRows.length} profil aplikasi`}
           icon={<UsersRound size={16} />}
         />
         <Metric
@@ -1262,6 +1382,109 @@ function Dashboard({
           icon={<Clock3 size={16} />}
         />
       </section>
+
+      <article className="panel golden-dashboard-panel" aria-label="Ringkasan Golden Snapshot">
+        <div className="panel-heading">
+          <div>
+            <span className="panel-kicker">GOLDEN SNAPSHOT · HASIL INGEST SCHEMA-V2</span>
+            <h2>Ringkasan Pelanggan Terpadu ({goldenCount.toLocaleString('id-ID')})</h2>
+          </div>
+          <button className="button button-secondary" onClick={onOpenGoldenCustomers}>
+            Buka Golden 360 <ArrowRight size={14} />
+          </button>
+        </div>
+
+        {goldenCount > 0 && primarySnapshot ? (
+          <>
+            <div className="provenance-strip" role="status">
+              <span className="provenance-pill provenance-pill-synthetic">SINTETIS — hasil generator</span>
+              <span className="provenance-pill provenance-pill-provisional">
+                Status: {Object.entries(statusCounts).map(([st, cnt]) => `${st} (${cnt})`).join(' · ')}
+              </span>
+              <span className="provenance-pill" title={primarySnapshot.source_batch_id}>
+                Batch: <code>{primarySnapshot.source_batch_id.slice(0, 12)}…</code>
+              </span>
+              <span className="provenance-pill">
+                Registry: <code>{primarySnapshot.identity_registry_version}</code>
+              </span>
+              <span className="provenance-pill">
+                Rule: <code>{primarySnapshot.rule_version}</code>
+              </span>
+              <span className="provenance-pill">
+                Cutoff: {formatCustomerDate(primarySnapshot.cutoff_at, 'date')}
+              </span>
+            </div>
+
+            <div className="golden-kpi-grid">
+              <div className="golden-kpi-card">
+                <small>Pelanggan Golden</small>
+                <b>{goldenCount.toLocaleString('id-ID')}</b>
+                <span>Snapshot aktif per Golden ID</span>
+              </div>
+              <div className="golden-kpi-card">
+                <small>Total transaksi</small>
+                <b>{totalTransactions.toLocaleString('id-ID')}</b>
+                <span>Kunjungan: {totalVisits.toLocaleString('id-ID')} · Renewal: {totalRenewals.toLocaleString('id-ID')}</span>
+              </div>
+              <div className="golden-kpi-card">
+                <small>Retained revenue</small>
+                <b>{formatIdr(totalRetainedRevenue)}</b>
+                <span>Akumulasi snapshot cutoff</span>
+              </div>
+              <div className="golden-kpi-card">
+                <small>Nilai pelanggan (CLV) &amp; Churn</small>
+                <b className="profile-stat-muted">Nilai pelanggan: belum dihitung</b>
+                <span>Risiko churn: Belum dihitung</span>
+              </div>
+            </div>
+
+            <div className="golden-dist-grid">
+              <div>
+                <div className="profile-section-title">DISTRIBUSI LIFECYCLE</div>
+                <div className="insight-list">
+                  {lifecycleCounts.slice(0, 6).map(([label, count]) => {
+                    const pct = Math.round((count / goldenCount) * 100)
+                    return (
+                      <div className="bar-stat-row" key={`lc-${label}`}>
+                        <div className="bar-stat-head">
+                          <b>{label}</b>
+                          <span>{count.toLocaleString('id-ID')} ({pct}%)</span>
+                        </div>
+                        <div className="progress-track">
+                          <div className="progress-fill" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+              <div>
+                <div className="profile-section-title">TOP KODE RFM</div>
+                <div className="insight-list">
+                  {rfmCounts.slice(0, 6).map(([code, count]) => {
+                    const pct = Math.round((count / goldenCount) * 100)
+                    return (
+                      <div className="bar-stat-row" key={`rfm-${code}`}>
+                        <div className="bar-stat-head">
+                          <b>RFM {code}</b>
+                          <span>{count.toLocaleString('id-ID')} ({pct}%)</span>
+                        </div>
+                        <div className="progress-track">
+                          <div className="progress-fill" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </div>
+            </div>
+          </>
+        ) : (
+          <div className="empty-state">
+            Belum ada Golden snapshot hasil ingest schema-v2 di database aplikasi (0 snapshot). Data ringkasan, transaksi, retained revenue, lifecycle, dan RFM akan tampil otomatis setelah paket schema-v2 dipublish melalui jalur ingest resmi.
+          </div>
+        )}
+      </article>
 
       <section className="insight-grid">
         <article className="panel">
@@ -1449,6 +1672,8 @@ function Metric({
 function CustomerPage({
   token,
   customers: initialRows,
+  goldenSnapshots,
+  initialSource = 'database',
   selected,
   provenance,
   onSelect,
@@ -1457,14 +1682,18 @@ function CustomerPage({
 }: {
   token: string
   customers: Customer[]
+  goldenSnapshots: ApiGoldenCustomer[]
+  initialSource?: 'database' | 'golden' | 'fixture'
   selected: Customer | null
   provenance: Record<string, unknown> | null
   onSelect: (customer: Customer) => void
   search: string
   onSearch: (value: string) => void
 }) {
-  const [dataSource, setDataSource] = useState<'database' | 'fixture'>('database')
+  const [dataSource, setDataSource] = useState<'database' | 'golden' | 'fixture'>(initialSource)
   const [segmentFilter, setSegmentFilter] = useState('all')
+  const [batchFilter, setBatchFilter] = useState('all')
+  const [statusFilter, setStatusFilter] = useState('all')
   const [appliedSearch, setAppliedSearch] = useState(search.trim())
   const [rows, setRows] = useState<Customer[]>(initialRows)
   const [searchLoading, setSearchLoading] = useState(false)
@@ -1473,6 +1702,12 @@ function CustomerPage({
   const [refreshTick, setRefreshTick] = useState(0)
   const pageSize = 10
   const usingFixtureCatalog = dataSource === 'fixture'
+  const usingGoldenCatalog = dataSource === 'golden'
+
+  useEffect(() => {
+    setDataSource(initialSource)
+    setPageIndex(0)
+  }, [initialSource])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1483,6 +1718,56 @@ function CustomerPage({
   }, [search])
 
   useEffect(() => {
+    if (usingGoldenCatalog) {
+      let active = true
+      const applyGoldenFilter = (snaps: ApiGoldenCustomer[]) => {
+        const q = appliedSearch.toLowerCase()
+        const filtered = snaps.filter((s) => {
+          if (segmentFilter !== 'all' && (s.lifecycle || 'Belum tersedia') !== segmentFilter) return false
+          if (!q) return true
+          return (
+            s.golden_customer_id.toLowerCase().includes(q) ||
+            (s.lifecycle ?? '').toLowerCase().includes(q) ||
+            (s.rfm_code ?? '').toLowerCase().includes(q) ||
+            s.source_batch_id.toLowerCase().includes(q) ||
+            s.identity_status.toLowerCase().includes(q)
+          )
+        })
+        return filtered.map(mapGoldenSnapshotToCustomer)
+      }
+
+      if (batchFilter === 'all' && statusFilter === 'all' && refreshTick === 0) {
+        setRows(applyGoldenFilter(goldenSnapshots))
+        setSearchError('')
+        setSearchLoading(false)
+        return
+      }
+
+      setSearchLoading(true)
+      setSearchError('')
+      void api
+        .goldenCustomers(token, {
+          limit: 200,
+          source_batch_id: batchFilter === 'all' ? undefined : batchFilter,
+          identity_status: statusFilter === 'all' ? undefined : statusFilter,
+        })
+        .then((snaps) => {
+          if (!active) return
+          setRows(applyGoldenFilter(snaps))
+        })
+        .catch((failure: unknown) => {
+          if (!active) return
+          setRows([])
+          setSearchError(failure instanceof Error ? failure.message : 'Gagal memuat Golden snapshot dari API.')
+        })
+        .finally(() => {
+          if (active) setSearchLoading(false)
+        })
+      return () => {
+        active = false
+      }
+    }
+
     if (!usingFixtureCatalog && !appliedSearch && segmentFilter === 'all' && refreshTick === 0) {
       setRows(initialRows)
       setSearchError('')
@@ -1492,6 +1777,7 @@ function CustomerPage({
     let active = true
     setSearchLoading(true)
     setSearchError('')
+    const goldenById = new Map(goldenSnapshots.map((s) => [s.golden_customer_id, s]))
     const requestPromise = usingFixtureCatalog
       ? api
           .fixtureCustomers(token, {
@@ -1507,7 +1793,15 @@ function CustomerPage({
             segment: segmentFilter === 'all' ? undefined : segmentFilter,
             limit: 200,
           })
-          .then((apiRows) => apiRows.map(mapCustomer))
+          .then((apiRows) =>
+            apiRows.map((row) => {
+              const mapped = mapCustomer(row)
+              if (mapped.goldenCustomerId && goldenById.has(mapped.goldenCustomerId)) {
+                mapped.goldenSnapshot = goldenById.get(mapped.goldenCustomerId) ?? null
+              }
+              return mapped
+            }),
+          )
 
     void requestPromise
       .then((mapped) => {
@@ -1525,9 +1819,28 @@ function CustomerPage({
     return () => {
       active = false
     }
-  }, [token, appliedSearch, segmentFilter, initialRows, refreshTick, usingFixtureCatalog])
+  }, [
+    token,
+    appliedSearch,
+    segmentFilter,
+    batchFilter,
+    statusFilter,
+    initialRows,
+    goldenSnapshots,
+    refreshTick,
+    usingFixtureCatalog,
+    usingGoldenCatalog,
+  ])
 
-  const segments = [...new Set([...initialRows, ...rows].map((customer) => customer.segment).filter(Boolean))].sort()
+  const goldenBatches = [...new Set(goldenSnapshots.map((s) => s.source_batch_id).filter(Boolean))].sort()
+  const goldenStatuses = [...new Set(goldenSnapshots.map((s) => s.identity_status).filter(Boolean))].sort()
+  const segments = usingGoldenCatalog
+    ? [...new Set(goldenSnapshots.map((s) => s.lifecycle || 'Belum tersedia'))].sort()
+    : [...new Set([...initialRows, ...rows].map((customer) => customer.segment).filter(Boolean))].sort()
+  const goldenByIdMap = new Map(goldenSnapshots.map((s) => [s.golden_customer_id, s]))
+  const selectedGoldenSnapshot =
+    selected?.goldenSnapshot ??
+    (selected?.goldenCustomerId ? goldenByIdMap.get(selected.goldenCustomerId) ?? null : null)
   const visibleRows = rows
   const totalPages = Math.max(1, Math.ceil(visibleRows.length / pageSize))
   const safePage = Math.min(pageIndex, totalPages - 1)
@@ -1606,15 +1919,30 @@ function CustomerPage({
           <button
             type="button"
             role="tab"
-            aria-selected={!usingFixtureCatalog}
-            className={!usingFixtureCatalog ? 'selected' : ''}
+            aria-selected={dataSource === 'database'}
+            className={dataSource === 'database' ? 'selected' : ''}
             onClick={() => {
               setDataSource('database')
               setSegmentFilter('all')
+              setBatchFilter('all')
+              setStatusFilter('all')
               setPageIndex(0)
             }}
           >
             Data Sistem ({initialRows.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={usingGoldenCatalog}
+            className={usingGoldenCatalog ? 'selected' : ''}
+            onClick={() => {
+              setDataSource('golden')
+              setSegmentFilter('all')
+              setPageIndex(0)
+            }}
+          >
+            Golden Snapshot ({goldenSnapshots.length})
           </button>
           <button
             type="button"
@@ -1624,6 +1952,8 @@ function CustomerPage({
             onClick={() => {
               setDataSource('fixture')
               setSegmentFilter('all')
+              setBatchFilter('all')
+              setStatusFilter('all')
               setPageIndex(0)
             }}
           >
@@ -1631,6 +1961,24 @@ function CustomerPage({
           </button>
         </div>
       </div>
+
+      {usingGoldenCatalog && goldenSnapshots[0] && (
+        <div className="provenance-strip" role="status" style={{ marginBottom: 14 }}>
+          <span className="provenance-pill provenance-pill-synthetic">SINTETIS — hasil generator</span>
+          <span className="provenance-pill provenance-pill-provisional">
+            Status: {goldenSnapshots[0].identity_status}
+          </span>
+          <span className="provenance-pill" title={goldenSnapshots[0].source_batch_id}>
+            Batch: <code>{goldenSnapshots[0].source_batch_id.slice(0, 12)}…</code>
+          </span>
+          <span className="provenance-pill">
+            Registry: <code>{goldenSnapshots[0].identity_registry_version}</code>
+          </span>
+          <span className="provenance-pill">
+            Cutoff: {formatCustomerDate(goldenSnapshots[0].cutoff_at, 'date')}
+          </span>
+        </div>
+      )}
 
       {usingFixtureCatalog && (
         <div className="notice-banner" role="status" style={{ marginBottom: 14 }}>
@@ -1685,7 +2033,9 @@ function CustomerPage({
                 }}
               >
                 <option value="all">
-                  Semua segmen ({usingFixtureCatalog ? rows.length : initialRows.length})
+                  {usingGoldenCatalog
+                    ? `Semua lifecycle (${goldenSnapshots.length})`
+                    : `Semua segmen (${usingFixtureCatalog ? rows.length : initialRows.length})`}
                 </option>
                 {segments.map((segment) => (
                   <option key={segment} value={segment}>
@@ -1694,6 +2044,40 @@ function CustomerPage({
                 ))}
               </select>
             </label>
+            {usingGoldenCatalog && (
+              <>
+                <select
+                  aria-label="Filter source batch"
+                  value={batchFilter}
+                  onChange={(event) => {
+                    setBatchFilter(event.target.value)
+                    setPageIndex(0)
+                  }}
+                >
+                  <option value="all">Semua batch ({goldenBatches.length})</option>
+                  {goldenBatches.map((batchId) => (
+                    <option key={batchId} value={batchId}>
+                      Batch {batchId.slice(0, 12)}…
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Filter status identitas"
+                  value={statusFilter}
+                  onChange={(event) => {
+                    setStatusFilter(event.target.value)
+                    setPageIndex(0)
+                  }}
+                >
+                  <option value="all">Semua status</option>
+                  {goldenStatuses.map((st) => (
+                    <option key={st} value={st}>
+                      {st}
+                    </option>
+                  ))}
+                </select>
+              </>
+            )}
           </div>
 
           {searchLoading && (
@@ -1766,7 +2150,13 @@ function CustomerPage({
           </div>
         </section>
 
-        {selected && <CustomerProfile customer={selected} provenance={provenance} />}
+        {selected && (
+          <CustomerProfile
+            customer={selected}
+            provenance={provenance}
+            goldenSnapshot={selectedGoldenSnapshot}
+          />
+        )}
       </div>
     </>
   )
@@ -1857,11 +2247,20 @@ function CustomerTable({
   )
 }
 
-function CustomerProfile({ customer, provenance }: { customer: Customer; provenance: Record<string, unknown> | null }) {
+function CustomerProfile({
+  customer,
+  provenance,
+  goldenSnapshot,
+}: {
+  customer: Customer
+  provenance: Record<string, unknown> | null
+  goldenSnapshot?: ApiGoldenCustomer | null
+}) {
   const [copiedGolden, setCopiedGolden] = useState(false)
   const features = (provenance?.features as Array<Record<string, unknown>> | undefined) ?? []
   const audit = (provenance?.audit as Array<Record<string, unknown>> | undefined) ?? []
   const traces = (provenance?.decision_traces as Array<Record<string, unknown>> | undefined) ?? []
+  const activeGolden = goldenSnapshot ?? customer.goldenSnapshot ?? null
 
   useEffect(() => {
     setCopiedGolden(false)
@@ -1905,13 +2304,73 @@ function CustomerProfile({ customer, provenance }: { customer: Customer; provena
           </div>
           <div>
             <small>Risiko churn</small>
-            <b>{customer.churnRisk ?? 'Belum tersedia'}</b>
+            <b className={!customer.churnRisk ? 'profile-stat-muted' : ''}>
+              {customer.churnRisk ?? 'Belum dihitung'}
+            </b>
           </div>
           <div>
             <small>Status identitas</small>
-            <b>{customer.goldenCustomerId ? 'Terpetakan' : 'Belum tersedia'}</b>
+            <b>
+              {activeGolden
+                ? activeGolden.identity_status
+                : customer.goldenCustomerId
+                  ? 'Terpetakan'
+                  : 'Belum tersedia'}
+            </b>
           </div>
         </div>
+
+        {activeGolden && (
+          <>
+            <div className="profile-section-title">RINGKASAN GOLDEN SNAPSHOT (SCHEMA-V2)</div>
+            <div className="provenance-strip" style={{ marginBottom: 10 }}>
+              <span className="provenance-pill provenance-pill-synthetic">SINTETIS — hasil generator</span>
+              <span className="provenance-pill provenance-pill-provisional">
+                {activeGolden.identity_status}
+              </span>
+            </div>
+            <div className="profile-meta-list" style={{ marginBottom: 12 }}>
+              <div className="profile-meta-row">
+                <span className="profile-meta-label">Cutoff data</span>
+                <span className="customer-date-cell">{formatCustomerDate(activeGolden.cutoff_at, 'date')}</span>
+              </div>
+              <div className="profile-meta-row">
+                <span className="profile-meta-label">Jumlah transaksi</span>
+                <b>{activeGolden.transaction_count.toLocaleString('id-ID')}</b>
+              </div>
+              <div className="profile-meta-row">
+                <span className="profile-meta-label">Retained revenue</span>
+                <b>{formatIdr(activeGolden.retained_revenue)}</b>
+              </div>
+              <div className="profile-meta-row">
+                <span className="profile-meta-label">Jumlah kunjungan</span>
+                <b>{activeGolden.visit_count.toLocaleString('id-ID')}</b>
+              </div>
+              <div className="profile-meta-row">
+                <span className="profile-meta-label">Renewal</span>
+                <b>{activeGolden.renewal_count.toLocaleString('id-ID')}</b>
+              </div>
+              <div className="profile-meta-row">
+                <span className="profile-meta-label">Lifecycle</span>
+                <span className="segment-chip">{activeGolden.lifecycle || 'Belum tersedia'}</span>
+              </div>
+              <div className="profile-meta-row">
+                <span className="profile-meta-label">Kode RFM</span>
+                <code>{activeGolden.rfm_code || 'Belum tersedia'}</code>
+              </div>
+              <div className="profile-meta-row">
+                <span className="profile-meta-label">Source batch</span>
+                <code title={activeGolden.source_batch_id}>{activeGolden.source_batch_id.slice(0, 12)}…</code>
+              </div>
+              <div className="profile-meta-row">
+                <span className="profile-meta-label">Versi registry / rule</span>
+                <code>
+                  {activeGolden.identity_registry_version} · {activeGolden.rule_version}
+                </code>
+              </div>
+            </div>
+          </>
+        )}
 
         <div className="profile-section-title">IDENTITAS PELANGGAN</div>
         <div className="profile-meta-list">

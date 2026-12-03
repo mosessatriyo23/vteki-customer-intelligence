@@ -80,11 +80,22 @@ def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
 @router.get("", response_model=list[GoldenCustomerResponse])
 def list_golden_customers(
     limit: int = Query(default=50, ge=1, le=200),
+    source_batch_id: str | None = Query(default=None, min_length=1, max_length=128),
+    identity_status: str | None = Query(
+        default=None, pattern=r"^(PROVISIONAL|APPROVED|REJECTED)$"
+    ),
     db: Session = Depends(get_db),
     _: User = Depends(require_roles(*READ_ROLES)),
 ) -> list[GoldenCustomerResponse]:
-    # Window function produces exactly one most recent snapshot per Golden ID.
-    ranked = select(
+    # Window function produces exactly one most recent snapshot per Golden ID
+    # within the optional source_batch_id / identity_status filter scope.
+    base_filters = []
+    if source_batch_id is not None:
+        base_filters.append(ProfileSnapshot.source_batch_id == source_batch_id)
+    if identity_status is not None:
+        base_filters.append(ProfileSnapshot.identity_status == identity_status)
+
+    ranked_stmt = select(
         ProfileSnapshot.id.label("snapshot_id"),
         func.row_number()
         .over(
@@ -96,7 +107,10 @@ def list_golden_customers(
             ),
         )
         .label("snapshot_rank"),
-    ).subquery()
+    )
+    if base_filters:
+        ranked_stmt = ranked_stmt.where(*base_filters)
+    ranked = ranked_stmt.subquery()
     profiles = db.scalars(
         select(ProfileSnapshot)
         .join(ranked, ranked.c.snapshot_id == ProfileSnapshot.id)
