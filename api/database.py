@@ -28,20 +28,26 @@ SQLITE_SCHEMA_TRANSLATE_MAP = {
 }
 
 
+def _build_engine(database_url: str, *, is_serverless: bool) -> Engine:
+    if is_serverless and not database_url.startswith("sqlite"):
+        pool_size = max(5, int(os.getenv("DB_POOL_SIZE", "5")))
+        max_overflow = max(10, int(os.getenv("DB_MAX_OVERFLOW", "10")))
+        return create_engine(
+            database_url,
+            pool_size=pool_size,
+            max_overflow=max_overflow,
+            pool_timeout=15,
+            pool_recycle=60,
+            pool_pre_ping=True,
+        )
+    return create_engine(database_url, pool_pre_ping=True)
+
+
 _is_serverless = os.getenv("VERCEL") == "1" or os.getenv("SERVERLESS") == "1"
-engine: Engine
-SessionLocal: sessionmaker[Session]
-if _is_serverless and not DATABASE_URL.startswith("sqlite"):
-    engine = create_engine(
-        DATABASE_URL,
-        pool_size=2,
-        max_overflow=2,
-        pool_recycle=60,
-    )
-    SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
-else:
-    engine = create_engine(DATABASE_URL, pool_pre_ping=True)
-    SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
+engine: Engine = _build_engine(DATABASE_URL, is_serverless=_is_serverless)
+SessionLocal: sessionmaker[Session] = sessionmaker(
+    bind=engine, autoflush=False, expire_on_commit=False
+)
 
 
 def get_db() -> Generator[Session, None, None]:
