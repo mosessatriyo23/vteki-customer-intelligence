@@ -143,7 +143,12 @@ def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
 @router.get("", response_model=list[GoldenCustomerResponse])
 def list_golden_customers(
     limit: int = Query(default=50, ge=1, le=200),
-    source_batch_id: str | None = Query(default=None, min_length=1, max_length=128),
+    source_batch_id: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9._-]+$",
+    ),
     identity_status: str | None = Query(
         default=None, pattern=r"^(PROVISIONAL|APPROVED|REJECTED)$"
     ),

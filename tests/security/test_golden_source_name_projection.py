@@ -272,3 +272,49 @@ def test_golden_source_name_projection_read_only_and_rbac(
     # Must NEVER silently copy snapshots into core.customers
     with session_factory() as db:
         assert db.scalars(select(Customer)).all() == []
+
+
+@pytest.mark.parametrize(
+    "raw_batch_param",
+    [
+        "%00",
+        "batch-demo100%00suffix",
+        "%00prefix",
+        "batch%0d%0ainjected",
+    ],
+)
+def test_golden_source_batch_id_rejects_null_byte_with_422_no_500_no_write(
+    golden_projection_client,
+    raw_batch_param: str,
+) -> None:
+    """P0 regression: source_batch_id containing NUL (%00) or control chars must
+    return HTTP 422 validation error, never HTTP 500, and never write to DB.
+    """
+    client, session_factory = golden_projection_client
+
+    login = client.post(
+        "/auth/login",
+        json={
+            "email": "golden.analyst@example.com",
+            "password": "GoldenTestPass#2026",
+        },
+    )
+    assert login.status_code == 200
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    with session_factory() as db:
+        before_profiles = len(db.scalars(select(ProfileSnapshot)).all())
+        before_customers = len(db.scalars(select(Customer)).all())
+
+    resp = client.get(
+        f"/customers/golden?source_batch_id={raw_batch_param}",
+        headers=headers,
+    )
+    assert resp.status_code == 422
+    assert resp.status_code != 500
+    detail = resp.json().get("detail")
+    assert isinstance(detail, list) and len(detail) >= 1
+
+    with session_factory() as db:
+        assert len(db.scalars(select(ProfileSnapshot)).all()) == before_profiles
+        assert len(db.scalars(select(Customer)).all()) == before_customers
