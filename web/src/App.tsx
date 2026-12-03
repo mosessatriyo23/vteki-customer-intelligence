@@ -7,6 +7,7 @@ import {
   Check,
   ClipboardCheck,
   Clock3,
+  Copy,
   Database,
   Download,
   Eye,
@@ -37,6 +38,7 @@ import { api, ApiError, getStoredToken, storeToken } from './api'
 import type { ApiFixtureCustomer } from './api'
 import { GoldenSnapshotsPanel } from './GoldenSnapshotsPanel'
 import { GovernancePage, type GovernanceTab } from './components/GovernancePage'
+import { describeAuditEvent, formatActualTimestamp } from './auditDescriptions'
 import type {
   ApiCampaign,
   ApiCustomer,
@@ -287,11 +289,18 @@ function mapDecision(row: ApiDecision): Decision {
   const scoreUnavailableReason = row.rationale.score_unavailable_reason
   const servingReady = row.serving_ready ?? row.rationale.serving_ready
 
+  const trimmedName = (row.customer_name || '').trim()
+  const trimmedCode = (row.customer_code || '').trim()
+  const customerLabel =
+    !trimmedCode || trimmedName.toLowerCase() === trimmedCode.toLowerCase()
+      ? trimmedName || trimmedCode || `Pelanggan #${row.customer_id}`
+      : `${trimmedName} · ${trimmedCode}`
+
   return {
     apiId: row.id,
     id: `NBA-${row.id}`,
     customerApiId: row.customer_id,
-    customer: `${row.customer_name} · ${row.customer_code}`,
+    customer: customerLabel,
     goldenCustomerId: row.golden_customer_id ?? null,
     recommendation: row.recommended_action,
     rationale: typeof explanation === 'string' && explanation.trim() ? explanation : 'Alasan belum tersedia',
@@ -342,6 +351,65 @@ function scoreServingStatus(
   return 'Status skor belum tersedia'
 }
 
+function formatModelReviewStatus(status: string | null): string {
+  if (status === 'reviewed') return 'Sudah diperiksa'
+  if (status === 'pending_review') return 'Menunggu pemeriksaan'
+  if (status === 'rejected') return 'Ditolak'
+  return 'Belum tersedia'
+}
+
+const UNAVAILABLE_SOURCE_LABELS: Record<string, string> = {
+  consent: 'izin kontak',
+  complaint_history: 'riwayat keluhan',
+  eligibility: 'kelayakan pelanggan',
+  product_suitability: 'kesesuaian produk',
+  model_scores: 'skor model',
+}
+
+function describeNbaReason(decision: Decision): string {
+  if (decision.status !== 'Evaluated') {
+    return decision.rationale
+  }
+  if (decision.scoreUnavailableReason === 'SCORE_ROW_MISSING') {
+    return 'Skor model belum tersedia.'
+  }
+  if (decision.scoreUnavailableReason === 'MODEL_RUN_NOT_REVIEWED') {
+    return 'Skor model menunggu pemeriksaan reviewer.'
+  }
+  if (decision.scoreUnavailableReason === 'MODEL_USAGE_NOT_APPROVED') {
+    return 'Skor model sudah diperiksa, tetapi belum diizinkan admin untuk dipakai.'
+  }
+  if (decision.scoreUnavailableReason === 'SCORE_FIELDS_INCOMPLETE') {
+    return 'Data skor model belum lengkap.'
+  }
+  if (decision.scoreUnavailableReason === 'SCORE_EXPIRED') {
+    return 'Skor model sudah kedaluwarsa.'
+  }
+  if (decision.scoreUnavailableReason === 'SCORE_VALUES_INVALID') {
+    return 'Nilai skor model tidak valid.'
+  }
+  if (decision.scoreUnavailableReason === 'SCORE_CUSTOMER_MISMATCH') {
+    return 'Identitas skor model tidak cocok dengan pelanggan.'
+  }
+  if (decision.scoreUnavailableReason === 'SCORE_CONTRACT_NOT_SERVING') {
+    return 'Format skor model belum memenuhi kontrak serving.'
+  }
+  if (decision.scoreUnavailableReason === 'MODEL_RUN_REVIEWED_BY_SUBMITTER') {
+    return 'Pemeriksaan model tidak sah karena reviewer sama dengan pengirim.'
+  }
+  if (decision.noActionReason === 'INPUT_SOURCE_UNAVAILABLE' && decision.unavailableSources.length > 0) {
+    const readable = decision.unavailableSources.map((source) => UNAVAILABLE_SOURCE_LABELS[source] ?? source)
+    return `Data pelanggan belum lengkap (${readable.join(', ')} belum tersedia).`
+  }
+  if (
+    decision.noActionReason &&
+    ['NOT_ELIGIBLE', 'NO_CONSENT', 'CONTACT_CAP_REACHED', 'OPEN_COMPLAINT'].includes(decision.noActionReason)
+  ) {
+    return decision.rationale || 'Pelanggan tidak memenuhi syarat.'
+  }
+  return decision.rationale || 'Tidak ada tindakan yang direkomendasikan oleh hasil evaluasi.'
+}
+
 function formatMeasurementValue(value: unknown, status?: unknown): string {
   if (String(status ?? '').toUpperCase() === 'AWAITING_OUTCOMES' || value === null || value === undefined) return 'Kosong'
   return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('id-ID') : String(value)
@@ -362,10 +430,12 @@ function App() {
   const [dataLoading, setDataLoading] = useState(false)
   const [apiError, setApiError] = useState('')
   const [customerRows, setCustomerRows] = useState<Customer[]>([])
+  const [dbCustomers, setDbCustomers] = useState<Customer[]>([])
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
   const [search, setSearch] = useState('')
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
   const [reviews, setReviews] = useState<IdentityReview[]>([])
+  const [reviewsError, setReviewsError] = useState('')
   const [decisions, setDecisions] = useState<Decision[]>([])
   const [monitoringData, setMonitoringData] = useState<{
     drift: Array<Record<string, unknown>>
@@ -420,8 +490,12 @@ function App() {
 
   async function refreshWorkspace(sessionToken: string, roles: string[]) {
     const canLoadReviews = roles.some((role) => ['admin', 'operator'].includes(role))
+    setReviewsError('')
     const reviewRequest = canLoadReviews
-      ? api.reviews(sessionToken)
+      ? api.reviews(sessionToken).catch((err: unknown) => {
+          setReviewsError(err instanceof Error ? err.message : 'Gagal memuat antrean cek kecocokan identitas.')
+          return [] as Awaited<ReturnType<typeof api.reviews>>
+        })
       : Promise.resolve([] as Awaited<ReturnType<typeof api.reviews>>)
 
     const fixtureRequest = api
@@ -437,10 +511,13 @@ function App() {
       api.monitoring(sessionToken),
     ])
 
+    const mappedDbCustomers = customerData.map(mapCustomer)
+    setDbCustomers(mappedDbCustomers)
+
     const mappedCustomers =
       fixtureData && fixtureData.items.length > 0
         ? fixtureData.items.map(mapFixtureCustomer)
-        : customerData.map(mapCustomer)
+        : mappedDbCustomers
     setCustomerRows(mappedCustomers)
 
     const activeCustomer =
@@ -585,7 +662,7 @@ function App() {
   async function selectCustomer(customer: Customer) {
     setSelectedCustomer(customer)
     setProvenance(null)
-    if (!token) return
+    if (!token || customer.isFixtureSample || customer.apiId <= 0) return
     try {
       setProvenance(await api.customerProvenance(token, customer.apiId))
     } catch (error) {
@@ -642,11 +719,11 @@ function App() {
       await refreshWorkspace(token, user?.roles ?? [])
       const explanation =
         result.selected_action === 'NO_ACTION'
-          ? `NBA memilih NO_ACTION karena data consent, skor serving, atau input kelayakan belum tersedia. Engine ${result.engine_version}.`
-          : `NBA menghasilkan ${result.selected_action} dengan engine ${result.engine_version}.`
+          ? `Evaluasi selesai: Tidak ada tindakan (${result.reason || 'data pelanggan atau skor model belum lengkap'}). Engine ${result.engine_version}.`
+          : `Evaluasi selesai: ${result.selected_action} (Engine ${result.engine_version}).`
       setNotice(explanation)
     } catch (error) {
-      setApiError(error instanceof Error ? error.message : 'Gagal menjalankan evaluasi NBA.')
+      setApiError(error instanceof Error ? error.message : 'Gagal menjalankan evaluasi rekomendasi.')
     }
   }
 
@@ -728,12 +805,22 @@ function App() {
           <NavItem
             active={page === 'reviews'}
             icon={<ClipboardCheck size={18} />}
-            label="Manual Review Identitas"
+            label="Cek Kecocokan Identitas"
             onClick={() => setPage('reviews')}
             count={pendingReviewCount ? `${pendingReviewCount}` : undefined}
           />
-          <NavItem active={page === 'decisions'} icon={<Sparkles size={18} />} label="Proposal Tindakan" onClick={() => setPage('decisions')} />
-          <NavItem active={page === 'monitoring'} icon={<ChartNoAxesCombined size={18} />} label="Pemantauan & Audit" onClick={() => setPage('monitoring')} />
+          <NavItem
+            active={page === 'decisions'}
+            icon={<Sparkles size={18} />}
+            label="Rekomendasi Tindakan Berikutnya"
+            onClick={() => setPage('decisions')}
+          />
+          <NavItem
+            active={page === 'monitoring'}
+            icon={<ChartNoAxesCombined size={18} />}
+            label="Pemantauan & Riwayat Aktivitas"
+            onClick={() => setPage('monitoring')}
+          />
           {canAccessModels && (
             <NavItem active={page === 'models'} icon={<Sliders size={18} />} label="Tinjau Hasil Model" onClick={() => setPage('models')} />
           )}
@@ -883,13 +970,17 @@ function App() {
               onResolve={resolveIdentityReview}
               onCreate={createIdentityReview}
               canResolve={canReviewIdentity}
+              userRoles={user.roles}
+              loading={dataLoading}
+              error={reviewsError}
+              onRetry={() => token && void refreshWorkspace(token, user.roles)}
             />
           )}
           {page === 'decisions' && (
             <DecisionPage
               decisions={decisions}
               onOverride={applyHumanOverride}
-              customers={customerRows}
+              customers={dbCustomers}
               onEvaluate={evaluateNBA}
               onCreateCampaignFromDecision={(decisionId) => {
                 setBuilderPresetDecisionId(decisionId)
@@ -955,9 +1046,9 @@ function pageTitle(page: Page) {
     dashboard: 'Ringkasan operasional',
     customers: 'Customer 360 & Data Provenance',
     campaigns: 'Campaign Studio & Approval Workflow',
-    reviews: 'Antrean Manual Review Identitas',
-    decisions: 'Layar Eksekusi NBA & Human Override',
-    monitoring: 'Dashboard Monitoring, Drift & Audit Trace',
+    reviews: 'Cek Kecocokan Identitas',
+    decisions: 'Rekomendasi Tindakan Berikutnya',
+    monitoring: 'Pemantauan & Riwayat Aktivitas',
     governance: 'Akses & Riwayat',
     models: 'Tinjau Hasil Model',
   }[page]
@@ -1245,8 +1336,8 @@ function Dashboard({
             {!pendingReviews.length && (
               <div className="empty-state">
                 {canReadReviews
-                  ? 'Tidak ada review identitas yang menunggu.'
-                  : 'Antrean review identitas hanya ditampilkan untuk peran admin atau operator.'}
+                  ? 'Tidak ada kecocokan yang perlu dicek saat ini.'
+                  : 'Antrean ini hanya bisa dibuka admin atau operator.'}
               </div>
             )}
           </div>
@@ -1940,11 +2031,19 @@ function IdentityReviewPage({
   onResolve,
   onCreate,
   canResolve,
+  userRoles,
+  loading,
+  error,
+  onRetry,
 }: {
   reviews: IdentityReview[]
   onResolve: (id: string, approved: boolean) => void
   onCreate: (subject: string, candidates: string[], confidence: number, reason: string) => void
   canResolve: boolean
+  userRoles: string[]
+  loading: boolean
+  error: string
+  onRetry: () => void
 }) {
   const [createOpen, setCreateOpen] = useState(false)
   const [statusFilter, setStatusFilter] = useState<'All' | 'Pending' | 'Approved' | 'Rejected'>('All')
@@ -1955,6 +2054,13 @@ function IdentityReviewPage({
   const [formError, setFormError] = useState('')
 
   const visible = statusFilter === 'All' ? reviews : reviews.filter((r) => r.status === statusFilter)
+  const roleDisplay = userRoles.length ? userRoles.join(', ') : 'tidak diketahui'
+  const statusLabels: Record<'All' | 'Pending' | 'Approved' | 'Rejected', string> = {
+    All: 'Semua',
+    Pending: 'Menunggu',
+    Approved: 'Disetujui',
+    Rejected: 'Ditolak',
+  }
 
   function submit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -1977,9 +2083,9 @@ function IdentityReviewPage({
   return (
     <>
       <PageHeading
-        eyebrow="IDENTITY GOVERNANCE"
-        title="Antrean Manual Review Identitas"
-        subtitle="Peninjauan resolusi identitas pelanggan (Identity Matching) dengan tingkat kepercayaan sedang/rendah."
+        eyebrow="CEK KECOCOKAN IDENTITAS"
+        title="Cek Kecocokan Identitas"
+        subtitle="Cek manual untuk pelanggan yang datanya mungkin sama, tapi sistem belum yakin."
         action={
           canResolve && (
             <button className="button button-primary" onClick={() => setCreateOpen((open) => !open)}>
@@ -1989,155 +2095,169 @@ function IdentityReviewPage({
         }
       />
 
-      {createOpen && (
-        <form className="panel inline-form-panel" onSubmit={submit}>
-          <div className="form-grid-2">
-            <label className="field-label">
-              Referensi utama
-              <input required value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="CRM-883104" />
-            </label>
-            <label className="field-label">
-              Kandidat, pisahkan dengan koma
-              <input
-                required
-                value={candidates}
-                onChange={(event) => setCandidates(event.target.value)}
-                placeholder="POS-440218, APP-103338"
-              />
-            </label>
-            <label className="field-label">
-              Confidence (0–1)
-              <input
-                required
-                type="number"
-                min="0"
-                max="1"
-                step="0.01"
-                value={confidence}
-                onChange={(event) => setConfidence(event.target.value)}
-              />
-            </label>
-            <label className="field-label">
-              Alasan flagging
-              <input
-                required
-                minLength={5}
-                value={reason}
-                onChange={(event) => setReason(event.target.value)}
-                placeholder="Contoh: nomor sama, kode member berbeda"
-              />
-            </label>
-          </div>
-          {formError && (
-            <p className="field-error" style={{ marginTop: 12 }}>
-              {formError}
-            </p>
-          )}
-          <div className="form-actions-end">
-            <button className="button button-secondary" type="button" onClick={() => setCreateOpen(false)}>
-              Batal
-            </button>
-            <button className="button button-primary" type="submit">
-              Masukkan ke antrean
-            </button>
-          </div>
-        </form>
-      )}
-
-      <div className="campaign-toolbar">
-        <div className="filter-tabs">
-          {(['All', 'Pending', 'Approved', 'Rejected'] as const).map((status) => (
-            <button
-              key={status}
-              type="button"
-              className={statusFilter === status ? 'selected' : ''}
-              onClick={() => setStatusFilter(status)}
-            >
-              {status === 'All' ? 'Semua' : status} (
-              {status === 'All' ? reviews.length : reviews.filter((r) => r.status === status).length})
-            </button>
-          ))}
-        </div>
-      </div>
-
-      {!canResolve && (
-        <div className="notice-banner">
+      {!canResolve ? (
+        <div className="notice-banner" role="status">
           <ShieldCheck size={18} />
           <div>
-            <b>Akses baca terbatas</b>
-            <p>Antrean review identitas hanya dimuat untuk peran admin atau operator.</p>
+            <b>Akses terbatas</b>
+            <p>Antrean ini hanya bisa dibuka admin atau operator. Peran Anda: {roleDisplay}.</p>
           </div>
         </div>
-      )}
-
-      <div className="card-grid">
-        {visible.map((r) => (
-          <article className="panel review-card" key={r.id}>
-            <div className="card-top-row">
-              <div>
-                <small>{r.id}</small>
-                <h3>{r.subject}</h3>
+      ) : (
+        <>
+          {createOpen && (
+            <form className="panel inline-form-panel" onSubmit={submit}>
+              <div className="form-grid-2">
+                <label className="field-label">
+                  Referensi utama
+                  <input required value={subject} onChange={(event) => setSubject(event.target.value)} placeholder="CRM-883104" />
+                </label>
+                <label className="field-label">
+                  Kandidat, pisahkan dengan koma
+                  <input
+                    required
+                    value={candidates}
+                    onChange={(event) => setCandidates(event.target.value)}
+                    placeholder="POS-440218, APP-103338"
+                  />
+                </label>
+                <label className="field-label">
+                  Confidence (0–1)
+                  <input
+                    required
+                    type="number"
+                    min="0"
+                    max="1"
+                    step="0.01"
+                    value={confidence}
+                    onChange={(event) => setConfidence(event.target.value)}
+                  />
+                </label>
+                <label className="field-label">
+                  Alasan flagging
+                  <input
+                    required
+                    minLength={5}
+                    value={reason}
+                    onChange={(event) => setReason(event.target.value)}
+                    placeholder="Contoh: nomor sama, kode member berbeda"
+                  />
+                </label>
               </div>
-              <span className={`status-badge status-${r.status.toLowerCase()}`}>
-                <i />
-                {r.status}
-              </span>
-            </div>
-
-            <div>
-              <div className="bar-stat-head" style={{ marginBottom: 6 }}>
-                <span>Match Confidence</span>
-                <b>{Math.round(r.confidence * 100)}%</b>
-              </div>
-              <div className="progress-track">
-                <div className="progress-fill" style={{ width: `${Math.round(r.confidence * 100)}%` }} />
-              </div>
-            </div>
-
-            <div className="reason-callout">
-              <AlertTriangle size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-              <b>Penyebab Flagging:</b> {r.reason}
-            </div>
-
-            <div>
-              <div className="panel-kicker" style={{ marginBottom: 6 }}>
-                KANDIDAT PROFIL COCOK
-              </div>
-              <div className="chip-row">
-                {r.candidates.map((c, i) => (
-                  <span className="tag-chip" key={i}>
-                    <GitBranch size={12} style={{ marginRight: 5 }} />
-                    {c}
-                  </span>
-                ))}
-              </div>
-            </div>
-
-            <div className="card-footer-actions">
-              {r.status === 'Pending' && canResolve ? (
-                <>
-                  <button className="button button-secondary" onClick={() => onResolve(r.id, false)}>
-                    <X size={15} /> Tolak Gabung Identitas
-                  </button>
-                  <button className="button button-primary" onClick={() => onResolve(r.id, true)}>
-                    <Check size={15} /> Setujui Digabungkan (Merge)
-                  </button>
-                </>
-              ) : r.status !== 'Pending' ? (
-                <span className="profile-readonly">
-                  <Check size={14} /> Resolusi Identitas Telah Diselesaikan
-                </span>
-              ) : (
-                <span className="profile-readonly">Role aktif hanya dapat melihat antrean.</span>
+              {formError && (
+                <p className="field-error" style={{ marginTop: 12 }}>
+                  {formError}
+                </p>
               )}
+              <div className="form-actions-end">
+                <button className="button button-secondary" type="button" onClick={() => setCreateOpen(false)}>
+                  Batal
+                </button>
+                <button className="button button-primary" type="submit">
+                  Masukkan ke antrean
+                </button>
+              </div>
+            </form>
+          )}
+
+          <div className="campaign-toolbar">
+            <div className="filter-tabs" role="tablist" aria-label="Filter status cek kecocokan identitas">
+              {(['All', 'Pending', 'Approved', 'Rejected'] as const).map((status) => (
+                <button
+                  key={status}
+                  type="button"
+                  role="tab"
+                  aria-selected={statusFilter === status}
+                  className={statusFilter === status ? 'selected' : ''}
+                  onClick={() => setStatusFilter(status)}
+                >
+                  {statusLabels[status]} (
+                  {status === 'All' ? reviews.length : reviews.filter((r) => r.status === status).length})
+                </button>
+              ))}
             </div>
-          </article>
-        ))}
-      </div>
-      {!visible.length && (
-        <div className="empty-state" style={{ marginTop: 14 }}>
-          {reviews.length ? 'Tidak ada kasus pada filter status ini.' : 'Antrean review dari API masih kosong.'}
-        </div>
+          </div>
+
+          {loading ? (
+            <div className="empty-state" role="status" style={{ marginTop: 14 }}>
+              Memuat antrean cek kecocokan identitas…
+            </div>
+          ) : error ? (
+            <div className="api-alert" role="alert" style={{ marginTop: 14 }}>
+              <span>{error}</span>
+              <button type="button" className="button button-secondary" onClick={onRetry}>
+                Coba lagi
+              </button>
+            </div>
+          ) : visible.length > 0 ? (
+            <div className="card-grid">
+              {visible.map((r) => (
+                <article className="panel review-card" key={r.id}>
+                  <div className="card-top-row">
+                    <div>
+                      <small>{r.id}</small>
+                      <h3>{r.subject}</h3>
+                    </div>
+                    <span className={`status-badge status-${r.status.toLowerCase()}`}>
+                      <i />
+                      {statusLabels[r.status]}
+                    </span>
+                  </div>
+
+                  <div>
+                    <div className="bar-stat-head" style={{ marginBottom: 6 }}>
+                      <span>Tingkat Kecocokan</span>
+                      <b>{Math.round(r.confidence * 100)}%</b>
+                    </div>
+                    <div className="progress-track">
+                      <div className="progress-fill" style={{ width: `${Math.round(r.confidence * 100)}%` }} />
+                    </div>
+                  </div>
+
+                  <div className="reason-callout">
+                    <AlertTriangle size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                    <b>Alasan dicek:</b> {r.reason}
+                  </div>
+
+                  <div>
+                    <div className="panel-kicker" style={{ marginBottom: 6 }}>
+                      KANDIDAT PROFIL COCOK
+                    </div>
+                    <div className="chip-row">
+                      {r.candidates.map((c, i) => (
+                        <span className="tag-chip" key={i}>
+                          <GitBranch size={12} style={{ marginRight: 5 }} />
+                          {c}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="card-footer-actions">
+                    {r.status === 'Pending' ? (
+                      <>
+                        <button className="button button-secondary" onClick={() => onResolve(r.id, false)}>
+                          <X size={15} /> Tolak Gabung Identitas
+                        </button>
+                        <button className="button button-primary" onClick={() => onResolve(r.id, true)}>
+                          <Check size={15} /> Setujui Digabungkan
+                        </button>
+                      </>
+                    ) : (
+                      <span className="profile-readonly">
+                        <Check size={14} /> Pemeriksaan identitas telah diselesaikan
+                      </span>
+                    )}
+                  </div>
+                </article>
+              ))}
+            </div>
+          ) : (
+            <div className="empty-state" style={{ marginTop: 14 }}>
+              {reviews.length ? 'Tidak ada kasus pada filter status ini.' : 'Tidak ada kecocokan yang perlu dicek saat ini.'}
+            </div>
+          )}
+        </>
       )}
     </>
   )
@@ -2166,6 +2286,8 @@ function DecisionPage({
   const [customAction, setCustomAction] = useState('')
   const [reason, setReason] = useState('')
   const [evaluationCustomerId, setEvaluationCustomerId] = useState('')
+  const [evaluating, setEvaluating] = useState(false)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<'All' | 'Proposed' | 'Overridden' | 'Evaluated'>('All')
 
   useEffect(() => {
@@ -2178,6 +2300,24 @@ function DecisionPage({
   }, [selectedDecision])
 
   const visible = statusFilter === 'All' ? decisions : decisions.filter((d) => d.status === statusFilter)
+  const tabLabels: Record<'All' | 'Proposed' | 'Overridden' | 'Evaluated', string> = {
+    All: 'Semua',
+    Proposed: 'Diusulkan',
+    Overridden: 'Diubah manual',
+    Evaluated: 'Tidak ada tindakan',
+  }
+
+  async function copyGoldenId(decisionId: string, fullGoldenId: string) {
+    try {
+      await navigator.clipboard.writeText(fullGoldenId)
+      setCopiedId(decisionId)
+      window.setTimeout(() => {
+        setCopiedId((current) => (current === decisionId ? null : current))
+      }, 2000)
+    } catch {
+      setCopiedId(null)
+    }
+  }
 
   function handleOverrideSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -2191,45 +2331,54 @@ function DecisionPage({
   return (
     <>
       <PageHeading
-        eyebrow="NEXT-BEST-ACTION & HUMAN OVERRIDE"
-        title="Layar Eksekusi NBA & Interface Human Override"
-        subtitle="Hasil evaluasi NBA tersimpan, alasan keputusan, dan fasilitas Human Override dengan pencatatan audit."
+        eyebrow="REKOMENDASI TINDAKAN BERIKUTNYA (NBA)"
+        title="Rekomendasi Tindakan Berikutnya"
+        subtitle="Saran tindakan terbaik untuk tiap pelanggan (NBA, Next Best Action). Anda bisa menyetujui atau mengubahnya, dan semua perubahan tercatat."
       />
 
       {canCreate && (
         <form
           className="panel inline-form-panel"
-          onSubmit={(event) => {
+          onSubmit={async (event) => {
             event.preventDefault()
+            if (evaluating) return
             const customerId = Number(evaluationCustomerId)
-            if (!customerId) return
-            onEvaluate(customerId)
+            if (!customerId || customerId < 1) return
+            setEvaluating(true)
+            try {
+              await onEvaluate(customerId)
+            } finally {
+              setEvaluating(false)
+            }
           }}
         >
           <div className="panel-heading" style={{ marginBottom: 10 }}>
             <div>
               <span className="panel-kicker">EVALUASI PERSISTEN · NBA ENGINE</span>
-              <h2>Jalankan Evaluasi Pelanggan</h2>
+              <h2>Cek rekomendasi pelanggan</h2>
             </div>
           </div>
           <p className="data-note" style={{ marginTop: 0, marginBottom: 12 }}>
-            Input yang belum tersedia akan diblokir dan dicatat secara eksplisit (NO_ACTION), bukan diisi angka contoh.
+            Jika data pelanggan belum lengkap, sistem tidak membuat saran dan mencatat alasannya.
           </p>
           <div className="form-grid-2" style={{ alignItems: 'end' }}>
             <label className="field-label">
               Pelanggan
               <select required value={evaluationCustomerId} onChange={(event) => setEvaluationCustomerId(event.target.value)}>
-                <option value="">Pilih customer</option>
-                {customerRows.map((customer) => (
-                  <option key={customer.apiId} value={customer.apiId}>
-                    {customer.name} · {customer.id}
-                  </option>
-                ))}
+                <option value="">Pilih pelanggan</option>
+                {customerRows.map((customer) => {
+                  const sameNameCode = customer.name.trim().toLowerCase() === customer.id.trim().toLowerCase()
+                  return (
+                    <option key={customer.apiId} value={customer.apiId}>
+                      {sameNameCode ? customer.name : `${customer.name} · ${customer.id}`}
+                    </option>
+                  )
+                })}
               </select>
             </label>
             <div>
-              <button className="button button-primary" type="submit" disabled={!customerRows.length}>
-                Jalankan evaluasi NBA
+              <button className="button button-primary" type="submit" disabled={evaluating || !customerRows.length}>
+                {evaluating ? 'Memeriksa…' : 'Cek rekomendasi'}
               </button>
             </div>
           </div>
@@ -2237,15 +2386,17 @@ function DecisionPage({
       )}
 
       <div className="campaign-toolbar">
-        <div className="filter-tabs">
+        <div className="filter-tabs" role="tablist" aria-label="Filter status rekomendasi tindakan">
           {(['All', 'Proposed', 'Overridden', 'Evaluated'] as const).map((status) => (
             <button
               key={status}
               type="button"
+              role="tab"
+              aria-selected={statusFilter === status}
               className={statusFilter === status ? 'selected' : ''}
               onClick={() => setStatusFilter(status)}
             >
-              {status === 'All' ? 'Semua' : status === 'Evaluated' ? 'NO_ACTION' : status} (
+              {tabLabels[status]} (
               {status === 'All' ? decisions.length : decisions.filter((d) => d.status === status).length})
             </button>
           ))}
@@ -2253,73 +2404,92 @@ function DecisionPage({
       </div>
 
       <div className="card-grid">
-        {visible.map((d) => (
-          <article className="panel decision-card" key={d.id}>
-            <div className="card-top-row">
-              <div>
-                <small>{d.id}</small>
-                <h3>{d.customer}</h3>
+        {visible.map((d) => {
+          const reasonSummary = describeNbaReason(d)
+          return (
+            <article className="panel decision-card" key={d.id}>
+              <div className="card-top-row">
+                <div>
+                  <small>{d.id}</small>
+                  <h3>{d.customer}</h3>
+                </div>
+                <span
+                  className={`status-badge ${d.status === 'Overridden' ? 'status-overridden' : d.status === 'Evaluated' ? 'status-rejected' : 'status-proposed'}`}
+                >
+                  <i />
+                  {d.status === 'Evaluated' ? 'Tidak ada tindakan' : d.status === 'Overridden' ? 'Diubah manual' : 'Diusulkan'}
+                </span>
               </div>
-              <span
-                className={`status-badge ${d.status === 'Overridden' ? 'status-overridden' : d.status === 'Evaluated' ? 'status-rejected' : 'status-proposed'}`}
-              >
-                <i />
-                {d.status === 'Evaluated' ? 'Dievaluasi · NO_ACTION' : d.status}
-              </span>
-            </div>
 
-            <div className="nba-box">
-              <span className="panel-kicker">{d.status === 'Evaluated' ? 'HASIL ENGINE' : 'PROPOSAL NEXT-BEST-ACTION'}</span>
-              <div className="nba-text">
-                <Sparkles size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-                {d.recommendation}
+              <div className="nba-box">
+                <span className="panel-kicker">{d.status === 'Evaluated' ? 'Hasil evaluasi' : 'Saran tindakan'}</span>
+                <div className="nba-text">
+                  <Sparkles size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
+                  {d.recommendation === 'NO_ACTION' ? 'Tidak ada tindakan' : d.recommendation}
+                </div>
+                <div className="nba-kv">
+                  <span className="golden-id-kv">
+                    ID pelanggan terpadu:{' '}
+                    {d.goldenCustomerId ? (
+                      <>
+                        <code title={d.goldenCustomerId}>{d.goldenCustomerId.slice(0, 8)}</code>
+                        <button
+                          type="button"
+                          className="copy-inline-btn"
+                          aria-label={`Salin ID pelanggan terpadu lengkap untuk ${d.customer}`}
+                          onClick={() => void copyGoldenId(d.id, d.goldenCustomerId!)}
+                        >
+                          {copiedId === d.id ? <Check size={12} /> : <Copy size={12} />}
+                          {copiedId === d.id ? 'Tersalin' : 'Salin'}
+                        </button>
+                      </>
+                    ) : (
+                      <b>Belum dipetakan</b>
+                    )}
+                  </span>
+                  <span>
+                    Perkiraan nilai: <b>{d.expectedValue === null ? 'belum ada' : d.expectedValue.toLocaleString('id-ID')}</b>
+                  </span>
+                  <span>
+                    Versi model: <b>{d.modelVersion ?? 'belum dipilih'}</b>
+                  </span>
+                  <span>
+                    Status pemeriksaan: <b>{formatModelReviewStatus(d.modelReviewStatus)}</b>
+                  </span>
+                </div>
+                <small>
+                  <b>Alasan:</b> {reasonSummary}
+                </small>
+                <small>
+                  <b>Status skor:</b> {scoreServingStatus(d)}
+                </small>
+                {d.unavailableSources.length > 0 && <small>Sumber belum tersedia: {d.unavailableSources.join(', ')}</small>}
+                {d.engineVersion && <small>Engine {d.engineVersion}</small>}
               </div>
-              <div className="nba-kv">
-                <span>
-                  Golden ID: <b>{d.goldenCustomerId ?? 'Belum dipetakan'}</b>
-                </span>
-                <span>
-                  Nilai harapan: <b>{d.expectedValue === null ? 'Kosong' : d.expectedValue.toLocaleString('id-ID')}</b>
-                </span>
-                <span>
-                  Versi model: <b>{d.modelVersion ?? 'Belum tersedia'}</b>
-                </span>
-                <span>
-                  Status review: <b>{d.modelReviewStatus ?? 'Belum tersedia'}</b>
-                </span>
-              </div>
-              <small>
-                <b>Alasan:</b> {d.rationale}
-              </small>
-              <small>
-                <b>Status skor:</b> {scoreServingStatus(d)}
-              </small>
-              {d.unavailableSources.length > 0 && <small>Sumber belum tersedia: {d.unavailableSources.join(', ')}</small>}
-              {d.engineVersion && <small>Engine {d.engineVersion}</small>}
-            </div>
 
-            {d.status === 'Overridden' && (
-              <div className="override-box">
-                <span className="panel-kicker">HUMAN OVERRIDE</span>
-                <b style={{ display: 'block', marginTop: 4 }}>{d.selected}</b>
-                <small>Alasan: {d.reason}</small>
-              </div>
-            )}
-
-            <div className="card-footer-actions">
-              {canOverride && d.status === 'Proposed' && (
-                <button className="button button-secondary" onClick={() => setSelectedDecision(d)}>
-                  <RotateCcw size={14} /> Human Override Manual
-                </button>
+              {d.status === 'Overridden' && (
+                <div className="override-box">
+                  <span className="panel-kicker">PERUBAHAN MANUAL</span>
+                  <b style={{ display: 'block', marginTop: 4 }}>{d.selected}</b>
+                  <small>Alasan: {d.reason}</small>
+                </div>
               )}
-              {canManageCampaigns && ['Proposed', 'Overridden'].includes(d.status) && (
-                <button className="button button-primary" onClick={() => onCreateCampaignFromDecision(d.apiId)}>
-                  <Plus size={14} /> Buat Kampanye
-                </button>
-              )}
-            </div>
-          </article>
-        ))}
+
+              <div className="card-footer-actions">
+                {canOverride && d.status === 'Proposed' && (
+                  <button className="button button-secondary" onClick={() => setSelectedDecision(d)}>
+                    <RotateCcw size={14} /> Ubah Manual (Override)
+                  </button>
+                )}
+                {canManageCampaigns && ['Proposed', 'Overridden'].includes(d.status) && (
+                  <button className="button button-primary" onClick={() => onCreateCampaignFromDecision(d.apiId)}>
+                    <Plus size={14} /> Buat Kampanye
+                  </button>
+                )}
+              </div>
+            </article>
+          )
+        })}
       </div>
 
       {!visible.length && (
@@ -2447,9 +2617,9 @@ function MonitoringPage({
   return (
     <>
       <PageHeading
-        eyebrow="MANAGEMENT DASHBOARD & AUDIT TRACE"
-        title="Monitoring Drift, Lift & Audit Trace"
-        subtitle="Visualisasi hasil teramati vs inkremental, monitoring pergeseran model (drift), dan penelusuran balik keputusan."
+        eyebrow="PEMANTAUAN & RIWAYAT AKTIVITAS"
+        title="Pemantauan & Riwayat Aktivitas"
+        subtitle="Pantau stabilitas model, hasil simulasi kampanye, catatan aktivitas terbaru, dan penelusuran jejak keputusan."
         action={
           <button
             type="button"
@@ -2628,62 +2798,88 @@ function MonitoringPage({
               </table>
             </div>
           ) : (
-            <div className="empty-state monitoring-empty">Belum ada hasil pengukuran campaign dari API.</div>
+            <div className="empty-state monitoring-empty">
+              Belum ada hasil kampanye untuk ditampilkan. Hasil muncul setelah simulasi kampanye selesai.
+            </div>
           )}
         </article>
 
         <article className="panel">
           <div className="panel-heading">
             <div>
-              <span className="panel-kicker">GOVERNANCE EVENT LOG</span>
-              <h2>Audit dan pipeline terbaru</h2>
+              <span className="panel-kicker">Catatan aktivitas</span>
+              <h2>Aktivitas terbaru</h2>
             </div>
           </div>
           {data.audit.length || data.pipeline_runs.length ? (
             <div className="data-table-wrap">
               <div className="audit-table">
                 <div className="audit-table-head">
-                  <span>EVENT / RUN</span>
-                  <span>STATUS</span>
-                  <span>CORRELATION / RUN ID</span>
-                  <span>TRACE</span>
+                  <span>Aktivitas</span>
+                  <span>Hasil</span>
+                  <span>ID jejak</span>
+                  <span>Jejak</span>
                 </div>
-                {data.audit.map((event, index) => (
-                  <div className="audit-table-row" key={`audit-${index}`}>
-                    <b>{String(event.event_type)}</b>
-                    <span>{String(event.status_code)}</span>
-                    <code>{String(event.correlation_id)}</code>
-                    {canTrace ? (
-                      <button
-                        type="button"
-                        className="button button-secondary"
-                        aria-label={`Gunakan trace ${String(event.correlation_id)}`}
-                        onClick={() => {
-                          const cid = String(event.correlation_id)
-                          setTraceId(cid)
-                          void executeTrace(cid)
-                          window.scrollTo({ top: 0, behavior: 'smooth' })
-                        }}
-                      >
-                        Trace
-                      </button>
-                    ) : (
-                      <span className="profile-readonly">Restricted</span>
-                    )}
-                  </div>
-                ))}
+                {data.audit.map((event, index) => {
+                  const summary = describeAuditEvent(event)
+                  const rawMethod = typeof event.method === 'string' ? event.method : ''
+                  const rawPath = typeof event.path === 'string' ? event.path : ''
+                  const rawType = typeof event.event_type === 'string' ? event.event_type : ''
+                  const statusCode = event.status_code != null ? String(event.status_code) : '—'
+                  const correlationId = event.correlation_id != null ? String(event.correlation_id) : '—'
+                  return (
+                    <div className="audit-table-row" key={`audit-${index}`}>
+                      <div className="audit-activity-cell">
+                        <b>{summary.label}</b>
+                        <small>
+                          {rawMethod && rawPath ? `${rawMethod} ${rawPath}` : rawType || 'event'} · {formatActualTimestamp(event.occurred_at)}
+                        </small>
+                      </div>
+                      <div className="audit-outcome-cell">
+                        <span className={`audit-status-badge ${summary.succeeded ? 'ok' : 'fail'}`}>
+                          {summary.outcomeLabel}
+                        </span>
+                        <small>{statusCode}</small>
+                      </div>
+                      <code title={correlationId}>{correlationId}</code>
+                      {canTrace ? (
+                        <button
+                          type="button"
+                          className="button button-secondary"
+                          aria-label={`Gunakan trace ${correlationId}`}
+                          onClick={() => {
+                            setTraceId(correlationId)
+                            void executeTrace(correlationId)
+                            window.scrollTo({ top: 0, behavior: 'smooth' })
+                          }}
+                        >
+                          Trace
+                        </button>
+                      ) : (
+                        <span className="profile-readonly">Akses terbatas</span>
+                      )}
+                    </div>
+                  )
+                })}
                 {data.pipeline_runs.map((run, index) => (
                   <div className="audit-table-row" key={`pipeline-${index}`}>
-                    <b>pipeline run</b>
-                    <span>{String(run.status)}</span>
-                    <code>{String(run.id)}</code>
-                    <small>{String(run.started_at)}</small>
+                    <div className="audit-activity-cell">
+                      <b>Eksekusi pipeline data</b>
+                      <small>{formatActualTimestamp(run.started_at)}</small>
+                    </div>
+                    <div className="audit-outcome-cell">
+                      <span className={`audit-status-badge ${String(run.status).toLowerCase() === 'failed' ? 'fail' : 'ok'}`}>
+                        {String(run.status ?? '—')}
+                      </span>
+                    </div>
+                    <code>{String(run.id ?? '—')}</code>
+                    <small>{formatActualTimestamp(run.started_at)}</small>
                   </div>
                 ))}
               </div>
             </div>
           ) : (
-            <div className="empty-state">Belum ada audit event atau pipeline run.</div>
+            <div className="empty-state">Belum ada catatan aktivitas atau pipeline terbaru.</div>
           )}
         </article>
       </section>
@@ -3062,16 +3258,16 @@ function ModelPredictionReviewPage({
             </div>
             {runsLoading && (
               <div className="empty-state" role="status">
-                Memuat daftar artefak Moses…
+                Memuat daftar hasil model…
               </div>
             )}
             {!runsLoading && runsLoadFailed && (
               <div className="empty-state" role="alert">
-                Daftar artefak gagal dimuat. Coba muat ulang halaman.
+                Daftar hasil model gagal dimuat. Coba muat ulang halaman.
               </div>
             )}
             {!runsLoading && !runsLoadFailed && !runs.length && (
-              <div className="empty-state">Belum ada artefak Moses yang diimpor.</div>
+              <div className="empty-state">Belum ada hasil model yang diunggah.</div>
             )}
             <div className="model-run-list">
               {runs.map((run) => (

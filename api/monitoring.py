@@ -165,9 +165,14 @@ def dashboard(
         ],
         "audit": [
             {
+                "request_id": item.request_id,
                 "correlation_id": item.correlation_id,
                 "event_type": item.event_type,
                 "actor_id": item.actor_id,
+                "entity_type": item.entity_type,
+                "entity_id": item.entity_id,
+                "method": item.method,
+                "path": item.path,
                 "status_code": item.status_code,
                 "occurred_at": item.occurred_at,
             }

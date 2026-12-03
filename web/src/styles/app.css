@@ -2645,6 +2645,64 @@ code {
   border: 1px solid var(--status-danger-border);
 }
 
+.audit-activity-cell {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.audit-activity-cell small {
+  color: var(--text-muted);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+
+.audit-outcome-cell {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.audit-outcome-cell small {
+  color: var(--text-muted);
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+
+.golden-id-kv {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.copy-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.copy-inline-btn:hover {
+  background: var(--surface-subtle);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+
+.copy-inline-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
 .governance-event-time {
   color: var(--text-secondary);
   font-size: 12px;

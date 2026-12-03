@@ -18,19 +18,33 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
   const [query, setQuery] = useState('')
   const [pageIndex, setPageIndex] = useState(0)
 
+  async function loadSnapshots(activeToken: string) {
+    setLoading(true)
+    setError('')
+    try {
+      setSnapshots(await api.goldenCustomers(activeToken))
+    } catch (problem: unknown) {
+      setError(problem instanceof Error ? problem.message : 'Gagal memuat snapshot pelanggan terpadu.')
+    } finally {
+      setLoading(false)
+    }
+  }
+
   useEffect(() => {
     if (!token) {
       setLoading(false)
       return
     }
     let active = true
+    setLoading(true)
+    setError('')
     void api
       .goldenCustomers(token)
       .then((rows) => {
         if (active) setSnapshots(rows)
       })
       .catch((problem: unknown) => {
-        if (active) setError(problem instanceof Error ? problem.message : 'Gagal memuat snapshot')
+        if (active) setError(problem instanceof Error ? problem.message : 'Gagal memuat snapshot pelanggan terpadu.')
       })
       .finally(() => {
         if (active) setLoading(false)
@@ -72,10 +86,10 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
     <section className="panel golden-panel" aria-label="Golden Customer snapshots">
       <div className="panel-heading">
         <div>
-          <span className="panel-kicker">EXACT GOLDEN ID · D4</span>
-          <h2>Golden Customer — Snapshot PostgreSQL</h2>
+          <span className="panel-kicker">ID PELANGGAN TERPADU · D4</span>
+          <h2>Golden Customer Snapshot</h2>
           <p className="data-note">
-            Data historis hasil identity resolution dan Customer 360; status PROVISIONAL bukan identitas yang sudah disetujui. Tidak memakai data demo core.customers.
+            Data hasil pencocokan identitas pelanggan. Status SEMENTARA berarti belum disetujui.
           </p>
         </div>
         {snapshots.length > 0 && (
@@ -101,13 +115,18 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
         </div>
       )}
       {error && (
-        <p className="field-error" role="alert">
-          {error}
-        </p>
+        <div className="api-alert" role="alert" style={{ marginBottom: 12 }}>
+          <span>{error}</span>
+          {token && (
+            <button type="button" className="button button-secondary" onClick={() => void loadSnapshots(token)}>
+              Coba lagi
+            </button>
+          )}
+        </div>
       )}
       {token && !loading && !error && snapshots.length === 0 && (
         <div className="empty-state">
-          Belum ada snapshot terpublikasi. Jalankan pipeline serving setelah ingestion dan identity registry siap.
+          Data pelanggan terpadu belum tersedia. Data muncul setelah impor data dan pencocokan identitas selesai. Hubungi admin data jika belum berjalan.
         </div>
       )}
 
@@ -137,9 +156,14 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
                     <td>
                       <span
                         className={`status-badge status-${row.identity_status === 'APPROVED' ? 'approved' : 'pending'}`}
+                        title={`Status aktual: ${row.identity_status}`}
                       >
                         <i />
-                        {row.identity_status}
+                        {row.identity_status === 'PROVISIONAL'
+                          ? 'SEMENTARA'
+                          : row.identity_status === 'APPROVED'
+                            ? 'DISETUJUI'
+                            : row.identity_status}
                       </span>
                     </td>
                     <td>

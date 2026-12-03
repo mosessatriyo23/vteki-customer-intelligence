@@ -105,9 +105,11 @@ test.describe('Customer search & Monitoring states', () => {
     await expect(page.getByText('SINTETIS-B').first()).toBeVisible()
 
     // Monitoring cards: error state + retry -> clean empty state
-    await page.locator('button.nav-item[title="Pemantauan & Audit"]').click()
+    await page.locator('button.nav-item[title="Pemantauan & Riwayat Aktivitas"]').click()
     await page.getByRole('button', { name: 'Muat ulang' }).click()
     await expect(page.getByText('Belum ada metrik model drift dari API.')).toBeVisible()
-    await expect(page.getByText('Belum ada hasil pengukuran campaign dari API.')).toBeVisible()
+    await expect(
+      page.getByText('Belum ada hasil kampanye untuk ditampilkan. Hasil muncul setelah simulasi kampanye selesai.'),
+    ).toBeVisible()
   })
 })

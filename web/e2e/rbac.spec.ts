@@ -115,17 +115,17 @@ test.describe('Frontend RBAC - empat role', () => {
       page.getByRole('button', { name: 'Kampanye Baru' }),
     ).toBeVisible()
 
-    await openPage(page, 'Manual Review Identitas')
+    await openPage(page, 'Cek Kecocokan Identitas')
     await expect(
       page.getByRole('button', { name: 'Tambah kasus' }),
     ).toBeVisible()
 
-    await openPage(page, 'Proposal Tindakan')
+    await openPage(page, 'Rekomendasi Tindakan Berikutnya')
     await expect(
-      page.getByRole('button', { name: 'Jalankan evaluasi NBA' }),
+      page.getByRole('button', { name: 'Cek rekomendasi' }),
     ).toBeVisible()
 
-    await openPage(page, 'Pemantauan & Audit')
+    await openPage(page, 'Pemantauan & Riwayat Aktivitas')
     await expect(
       page.getByText('Jalankan Penelusuran Trace'),
     ).toBeVisible()
@@ -139,21 +139,24 @@ test.describe('Frontend RBAC - empat role', () => {
       page.getByRole('button', { name: 'Kampanye Baru' }),
     ).toHaveCount(0)
 
-    await openPage(page, 'Manual Review Identitas')
+    await openPage(page, 'Cek Kecocokan Identitas')
     await expect(
       page.getByRole('button', { name: 'Tambah kasus' }),
     ).toHaveCount(0)
-
-    await openPage(page, 'Proposal Tindakan')
     await expect(
-      page.getByRole('button', { name: 'Jalankan evaluasi NBA' }),
+      page.getByText('Antrean ini hanya bisa dibuka admin atau operator. Peran Anda: analyst.'),
+    ).toBeVisible()
+
+    await openPage(page, 'Rekomendasi Tindakan Berikutnya')
+    await expect(
+      page.getByRole('button', { name: 'Cek rekomendasi' }),
     ).toBeVisible()
 
     await expect(
-      page.getByRole('button', { name: 'Human Override Manual' }),
+      page.getByRole('button', { name: 'Ubah Manual (Override)' }),
     ).toHaveCount(0)
 
-    await openPage(page, 'Pemantauan & Audit')
+    await openPage(page, 'Pemantauan & Riwayat Aktivitas')
     await expect(
       page.getByText('Jalankan Penelusuran Trace'),
     ).toBeVisible()
@@ -167,21 +170,21 @@ test.describe('Frontend RBAC - empat role', () => {
       page.getByRole('button', { name: 'Kampanye Baru' }),
     ).toHaveCount(0)
 
-    await openPage(page, 'Manual Review Identitas')
+    await openPage(page, 'Cek Kecocokan Identitas')
     await expect(
       page.getByRole('button', { name: 'Tambah kasus' }),
     ).toBeVisible()
 
-    await openPage(page, 'Proposal Tindakan')
+    await openPage(page, 'Rekomendasi Tindakan Berikutnya')
     await expect(
-      page.getByRole('button', { name: 'Jalankan evaluasi NBA' }),
+      page.getByRole('button', { name: 'Cek rekomendasi' }),
     ).toHaveCount(0)
 
     await expect(
-      page.getByRole('button', { name: 'Human Override Manual' }),
+      page.getByRole('button', { name: 'Ubah Manual (Override)' }),
     ).toHaveCount(0)
 
-    await openPage(page, 'Pemantauan & Audit')
+    await openPage(page, 'Pemantauan & Riwayat Aktivitas')
     await expect(
       page.getByText('Jalankan Penelusuran Trace'),
     ).toHaveCount(0)
@@ -194,17 +197,17 @@ test.describe('Frontend RBAC - empat role', () => {
     const decision = await createDecision(request)
 
     await login(page, accounts.campaign)
-    await openPage(page, 'Proposal Tindakan')
+    await openPage(page, 'Rekomendasi Tindakan Berikutnya')
 
     const card = page.locator('.decision-card').filter({
       has: page.locator('.nba-text', {
-        hasText: decision.action,
+        hasText: decision.action === 'NO_ACTION' ? 'Tidak ada tindakan' : decision.action,
       }),
     })
 
     await expect(card).toBeVisible({ timeout: 15000 })
     await expect(
-      card.getByRole('button', { name: 'Human Override Manual' }),
+      card.getByRole('button', { name: 'Ubah Manual (Override)' }),
     ).toHaveCount(0)
 
     const token = await getToken(request, accounts.campaign)
@@ -289,7 +292,7 @@ test.describe('Frontend RBAC - empat role', () => {
 
     await page.getByRole('button', { name: 'Keluar' }).click()
     await login(page, accounts.admin)
-    await openPage(page, 'Pemantauan & Audit')
+    await openPage(page, 'Pemantauan & Riwayat Aktivitas')
     await page
       .getByPlaceholder('Masukkan correlation_id workflow...')
       .fill(correlationId)
@@ -306,7 +309,7 @@ test.describe('Frontend RBAC - empat role', () => {
   test('Operator membuat dan menyelesaikan identity review', async ({ page }) => {
     const subject = `E2E Identity ${Date.now()}`
     await login(page, accounts.operator)
-    await openPage(page, 'Manual Review Identitas')
+    await openPage(page, 'Cek Kecocokan Identitas')
     await page.getByRole('button', { name: 'Tambah kasus' }).click()
     await page.getByLabel('Referensi utama').fill(subject)
     await page

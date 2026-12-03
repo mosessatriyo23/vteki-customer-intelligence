@@ -79,7 +79,7 @@ def list_identity_reviews(
         default="pending", pattern="^(pending|resolved|all)$"
     ),
     db: Session = Depends(get_db),
-    _: User = Depends(require_roles("admin", "operator", "analyst")),
+    _: User = Depends(require_roles("admin", "operator")),
 ) -> list[IdentityReview]:
     query = db.query(IdentityReview)
     if status_filter and status_filter != "all":
