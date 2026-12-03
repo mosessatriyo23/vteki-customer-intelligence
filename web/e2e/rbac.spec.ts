@@ -288,7 +288,7 @@ test.describe('Frontend RBAC - empat role', () => {
       .getByRole('button', { name: 'Ajukan Approval' })
       .click()
     await campaignRow.getByRole('button', { name: 'Setujui' }).click()
-    await expect(campaignRow.getByText('Approved')).toBeVisible()
+    await expect(campaignRow.getByText('Disetujui')).toBeVisible()
 
     await page.getByRole('button', { name: 'Keluar' }).click()
     await login(page, accounts.admin)

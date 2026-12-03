@@ -149,7 +149,7 @@ function mapCustomer(row: ApiCustomer): Customer {
     segment: row.segment,
     value:
       row.ltv === null
-        ? 'Belum tersedia'
+        ? 'Nilai pelanggan: belum dihitung'
         : new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(row.ltv),
     ltv: row.ltv,
     churnRisk: row.churn_risk,
@@ -193,7 +193,7 @@ function mapFixtureCustomer(row: ApiFixtureCustomer, index: number): Customer {
     segment: row.segment,
     value:
       row.ltv === null
-        ? 'Belum tersedia'
+        ? 'Nilai pelanggan: belum dihitung'
         : new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(row.ltv),
     ltv: row.ltv,
     churnRisk: row.churn_risk,
@@ -1044,11 +1044,36 @@ function App() {
   )
 }
 
+function formatShortIndonesianDateTime(value: unknown): string {
+  if (typeof value !== 'string' || !value.trim()) return ''
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return value
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(parsed)
+}
+
+const CAMPAIGN_STATUS_LABELS: Record<Campaign['status'], string> = {
+  Scheduled: 'Terjadwal',
+  Running: 'Berjalan',
+  'Pending approval': 'Menunggu persetujuan',
+  Draft: 'Draf',
+  Approved: 'Disetujui',
+  Rejected: 'Ditolak',
+  Completed: 'Selesai',
+  Failed: 'Gagal',
+  Unknown: 'Tidak diketahui',
+}
+
 function pageTitle(page: Page) {
   return {
     dashboard: 'Ringkasan operasional',
-    customers: 'Customer 360 & Data Provenance',
-    campaigns: 'Campaign Studio & Approval Workflow',
+    customers: 'Profil Pelanggan 360',
+    campaigns: 'Studio Kampanye & Persetujuan',
     reviews: 'Cek Kecocokan Identitas',
     decisions: 'Rekomendasi Tindakan Berikutnya',
     monitoring: 'Pemantauan & Riwayat Aktivitas',
@@ -1124,7 +1149,7 @@ function NavItem({
     >
       {icon}
       <span>{label}</span>
-      {count && <small>{count}</small>}
+      {count && <small title={`${count} data aktual`}>{count}</small>}
     </button>
   )
 }
@@ -1186,7 +1211,7 @@ function Dashboard({
   const driftMetrics = monitoring.drift
   const pipelineRun = monitoring.pipeline_runs[0]
   const driftValue = driftMetrics.length ? Math.max(...driftMetrics.map((item) => Number(item.value ?? 0))) : null
-  const pipelineLabel = pipelineRun ? String(pipelineRun.status) : 'Belum ada run'
+  const pipelineLabel = pipelineRun ? String(pipelineRun.status) : 'Belum pernah'
   const pendingReviews = reviews.filter((r) => r.status === 'Pending')
   const pendingCampaigns = campaigns.filter((c) => ['Draft', 'Pending approval', 'Approved'].includes(c.status))
 
@@ -1202,7 +1227,7 @@ function Dashboard({
         </div>
         <div className="heading-action">
           <button className="button button-secondary" onClick={() => onNavigate('monitoring')}>
-            <FileSearch size={15} /> Lihat aktivitas
+            <FileSearch size={15} /> Lihat riwayat aktivitas
           </button>
           {canManageCampaigns && (
             <button className="button button-primary" onClick={onNewCampaign}>
@@ -1224,20 +1249,20 @@ function Dashboard({
           label="Perlu tinjauan"
           value={canReadReviews ? `${pendingReviews.length}` : 'Terbatas'}
           change={canReadReviews ? 'Antrean aktif' : 'Khusus admin/operator'}
-          detail="Review identitas"
+          detail="Cek kecocokan identitas"
           icon={<UserCheck size={16} />}
         />
         <Metric
-          label="Proposal tindakan"
+          label="Rekomendasi"
           value={`${decisions.length}`}
           change="Tersimpan"
-          detail="Riwayat keputusan NBA"
+          detail="Riwayat evaluasi NBA"
           icon={<Sparkles size={16} />}
         />
         <Metric
-          label="Pembaruan data"
+          label="Pembaruan data terakhir"
           value={pipelineLabel}
-          change={pipelineRun ? 'Tercatat' : 'Belum berjalan'}
+          change={pipelineRun ? 'Tercatat' : 'Belum dijalankan'}
           detail="Status pipeline"
           icon={<Clock3 size={16} />}
         />
@@ -1257,7 +1282,7 @@ function Dashboard({
                 <div className="bar-stat-row" key={`${item.campaign_id}-${index}`}>
                   <div className="bar-stat-head">
                     <b>
-                      Campaign #{String(item.campaign_id)} · {String(item.metric ?? 'Metrik')}
+                      Kampanye #{String(item.campaign_id)} · {String(item.metric ?? 'Metrik')}
                     </b>
                     <span>{item.source_mode === 'simulated' ? 'Simulasi' : 'API'}</span>
                   </div>
@@ -1269,7 +1294,9 @@ function Dashboard({
               ))}
             </div>
           ) : (
-            <div className="empty-state">Belum ada hasil observed-vs-incremental yang tercatat di API.</div>
+            <div className="empty-state">
+              Belum ada hasil kampanye untuk ditampilkan. Hasil muncul setelah simulasi kampanye selesai.
+            </div>
           )}
         </article>
 
@@ -1280,7 +1307,7 @@ function Dashboard({
               <h2>Pergeseran data {driftValue !== null ? `(Maks PSI ${driftValue.toFixed(2)})` : ''}</h2>
             </div>
             <button className="button button-secondary" onClick={() => onNavigate('monitoring')}>
-              Detail <ArrowRight size={14} />
+              Lihat detail <ArrowRight size={14} />
             </button>
           </div>
           {driftMetrics.length ? (
@@ -1305,7 +1332,7 @@ function Dashboard({
               })}
             </div>
           ) : (
-            <div className="empty-state">Belum ada metrik drift model di API.</div>
+            <div className="empty-state">Belum ada data pergeseran akurasi model. Data muncul setelah model dipakai.</div>
           )}
         </article>
       </section>
@@ -1314,11 +1341,11 @@ function Dashboard({
         <article className="panel">
           <div className="panel-heading">
             <div>
-              <span className="panel-kicker">TINJAUAN IDENTITAS</span>
+              <span className="panel-kicker">CEK KECOCOKAN IDENTITAS</span>
               <h2>Menunggu pemeriksaan</h2>
             </div>
             <button className="button button-secondary" onClick={() => onNavigate('reviews')}>
-              Lihat semua <ArrowRight size={14} />
+              Lihat detail <ArrowRight size={14} />
             </button>
           </div>
           <div className="mini-list">
@@ -1332,7 +1359,7 @@ function Dashboard({
                 </div>
                 <span className={`status-badge status-${r.status.toLowerCase()}`}>
                   <i />
-                  {r.status}
+                  {r.status === 'Pending' ? 'Menunggu' : r.status === 'Approved' ? 'Disetujui' : 'Ditolak'}
                 </span>
               </button>
             ))}
@@ -1353,7 +1380,7 @@ function Dashboard({
               <h2>Menunggu persetujuan</h2>
             </div>
             <button className="button button-secondary" onClick={() => onNavigate('campaigns')}>
-              Studio Kampanye <ArrowRight size={14} />
+              Buka Studio Kampanye <ArrowRight size={14} />
             </button>
           </div>
           <div className="mini-list">
@@ -1366,7 +1393,7 @@ function Dashboard({
                 <StatusBadge status={campaign.status} />
               </button>
             ))}
-            {!pendingCampaigns.length && <div className="empty-state">Belum ada campaign yang menunggu workflow.</div>}
+            {!pendingCampaigns.length && <div className="empty-state">Belum ada kampanye yang menunggu persetujuan.</div>}
           </div>
         </article>
       </section>
@@ -1374,23 +1401,23 @@ function Dashboard({
       <article className="panel">
         <div className="panel-heading">
           <div>
-            <span className="panel-kicker">CUSTOMER 360</span>
+            <span className="panel-kicker">PROFIL PELANGGAN 360</span>
             <h2>Pelanggan terbaru</h2>
           </div>
           <button className="button button-secondary" onClick={onOpenCustomers}>
-            Buka Customer 360 <ArrowRight size={14} />
+            Buka semua pelanggan <ArrowRight size={14} />
           </button>
         </div>
         {customerRows.length ? (
           <CustomerTable rows={customerRows.slice(0, 5)} onSelect={onSelectCustomer} />
         ) : (
-          <div className="empty-state">Belum ada customer di core.customers.</div>
+          <div className="empty-state">Belum ada data pelanggan di sistem.</div>
         )}
       </article>
 
       <p className="data-note">
         <ShieldCheck size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} />
-        Pengiriman kampanye memakai simulator · seluruh aktivitas tercatat pada audit trail PostgreSQL.
+        Kampanye hanya uji coba. Semua aktivitas tercatat di riwayat.
       </p>
     </>
   )
@@ -1554,9 +1581,9 @@ function CustomerPage({
   return (
     <>
       <PageHeading
-        eyebrow="CUSTOMER DATA PLATFORM"
-        title="Customer 360 & Provenance"
-        subtitle="Tampilan profil pelanggan, identitas Golden Customer (D4), dan riwayat provenance langsung dari API."
+        eyebrow="PROFIL PELANGGAN 360"
+        title="Profil Pelanggan 360"
+        subtitle="Tampilan profil pelanggan, identitas pelanggan terpadu (D4), dan riwayat asal data langsung dari sistem."
         action={
           <button className="button button-primary" onClick={exportCustomers} disabled={visibleRows.length === 0}>
             <Download size={15} /> Ekspor CSV
@@ -1706,7 +1733,7 @@ function CustomerTable({
           <tr>
             <th>Pelanggan</th>
             <th>Segmen</th>
-            <th>Nilai seumur hidup</th>
+            <th>Nilai pelanggan</th>
             <th>Tercatat</th>
           </tr>
         </thead>
@@ -1764,22 +1791,22 @@ function CustomerProfile({ customer, provenance }: { customer: Customer; provena
 
         <div className="profile-stats">
           <div>
-            <small>LTV</small>
+            <small>Nilai pelanggan</small>
             <b>{customer.value}</b>
           </div>
           <div>
-            <small>Churn Risk</small>
+            <small>Risiko churn</small>
             <b>{customer.churnRisk ?? 'Belum tersedia'}</b>
           </div>
           <div>
-            <small>Golden ID</small>
+            <small>ID terpadu</small>
             <b>{customer.goldenCustomerId ? 'Terpetakan' : 'Belum'}</b>
           </div>
         </div>
 
         <div className="profile-section-title">IDENTITAS PELANGGAN</div>
         <div className="contact-line">
-          <span>ID:</span> <code>{customer.id}</code>
+          <span>ID:</span> <code title={customer.id}>{customer.id}</code>
         </div>
         {customer.city && (
           <div className="contact-line">
@@ -1794,54 +1821,84 @@ function CustomerProfile({ customer, provenance }: { customer: Customer; provena
         )}
         {customer.goldenCustomerId && (
           <div className="contact-line">
-            <GitBranch size={13} /> <code>{customer.goldenCustomerId}</code>
+            <GitBranch size={13} /> <code title={customer.goldenCustomerId}>{customer.goldenCustomerId}</code>
           </div>
         )}
 
         <div className="profile-section-title">REKOMENDASI TERSIMPAN</div>
         <div className="next-action">
           <b>{customer.nextBest}</b>
-          <p>Hanya simulator; tidak ada pengiriman eksternal.</p>
+          <p>Mode uji coba; tidak ada pengiriman pesan eksternal.</p>
         </div>
 
         <div className="profile-section-title">RIWAYAT PROVENANCE DATA</div>
         <div className="provenance-list">
           <div className="provenance-item">
-            <b>{String(provenance?.source ?? 'core.customers')}</b>
-            <span>{customer.id}</span>
+            <b title={String(provenance?.source ?? 'core.customers')}>
+              {!provenance?.source || provenance.source === 'core.customers'
+                ? 'Data pelanggan utama'
+                : String(provenance.source)}
+            </b>
+            <span title={customer.id}>{customer.id}</span>
           </div>
           {features.map((feature, index) => (
             <div className="provenance-item" key={`feature-${index}`}>
               <div>
-                <b>feat · {String(feature.feature)}</b>
+                <b>Fitur · {String(feature.feature)}</b>
                 <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{JSON.stringify(feature.value)}</div>
               </div>
-              <small>{String(feature.computed_at ?? '')}</small>
+              <small>{formatShortIndonesianDateTime(feature.computed_at) || String(feature.computed_at ?? '')}</small>
             </div>
           ))}
-          {traces.map((trace, index) => (
-            <div className="provenance-item" key={`trace-${index}`}>
-              <div>
-                <b>dec · {String(trace.trigger_event)}</b>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{String(trace.decision_output)}</div>
+          {traces.map((trace, index) => {
+            const trigger = String(trace.trigger_event ?? '')
+            const output = String(trace.decision_output ?? '')
+            const isNba = trigger.toLowerCase().includes('nba')
+            const traceLabel = isNba
+              ? output === 'NO_ACTION'
+                ? 'Rekomendasi dievaluasi · hasil: tidak ada tindakan'
+                : `Rekomendasi dievaluasi · hasil: ${output}`
+              : trigger || 'Rekomendasi dievaluasi'
+            const traceTime = formatShortIndonesianDateTime(trace.created_at)
+            const cid = String(trace.correlation_id ?? '')
+            return (
+              <div className="provenance-item" key={`trace-${index}`}>
+                <div>
+                  <b>{traceLabel}</b>
+                  {traceTime && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{traceTime}</div>}
+                </div>
+                <code title={cid}>{cid.slice(0, 10)}…</code>
               </div>
-              <code>{String(trace.correlation_id).slice(0, 10)}…</code>
-            </div>
-          ))}
-          {audit.map((event, index) => (
-            <div className="provenance-item" key={`audit-${index}`}>
-              <b>{String(event.event_type)}</b>
-              <code>{String(event.correlation_id).slice(0, 10)}…</code>
-            </div>
-          ))}
+            )
+          })}
+          {audit.map((event, index) => {
+            const evType = String(event.event_type ?? '')
+            const evLabel =
+              evType === 'nba.engine_evaluated' || evType === 'nba.evaluated'
+                ? 'Rekomendasi dievaluasi'
+                : describeAuditEvent(event).label
+            const evTime = formatShortIndonesianDateTime(event.occurred_at)
+            const cid = String(event.correlation_id ?? '')
+            return (
+              <div className="provenance-item" key={`audit-${index}`}>
+                <div>
+                  <b>{evLabel}</b>
+                  {evTime && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{evTime}</div>}
+                </div>
+                <code title={cid}>{cid.slice(0, 10)}…</code>
+              </div>
+            )
+          })}
           {!features.length && !traces.length && !audit.length && (
-            <div className="empty-state">Belum ada feature, decision, atau audit event yang terkait.</div>
+            <div className="empty-state">Belum ada fitur, evaluasi rekomendasi, atau riwayat aktivitas terkait.</div>
           )}
         </div>
 
         <p className="data-note">
           <ShieldCheck size={14} style={{ verticalAlign: 'middle', marginRight: 5 }} />
-          Consent detail belum tersedia dari sumber data; channel customer tetap diblokir.
+          {provenance?.consent
+            ? `Status izin kontak (consent): ${String(provenance.consent)}`
+            : 'Detail izin kontak (consent) belum tersedia dari sumber data; saluran pengiriman tetap diblokir.'}
         </p>
       </div>
     </aside>
@@ -1870,12 +1927,24 @@ function CampaignPage({
   const runningCount = campaigns.filter((campaign) => ['Scheduled', 'Running'].includes(campaign.status)).length
   const pendingCount = campaigns.filter((campaign) => campaign.status === 'Pending approval').length
 
+  const filterTabs: Array<{ value: string; label: string }> = [
+    { value: 'All campaigns', label: 'Semua' },
+    { value: 'Scheduled', label: 'Terjadwal' },
+    { value: 'Running', label: 'Berjalan' },
+    { value: 'Pending approval', label: 'Menunggu persetujuan' },
+    { value: 'Draft', label: 'Draf' },
+    { value: 'Approved', label: 'Disetujui' },
+    { value: 'Completed', label: 'Selesai' },
+    { value: 'Failed', label: 'Gagal' },
+    { value: 'Unknown', label: 'Tidak diketahui' },
+  ]
+
   return (
     <>
       <PageHeading
-        eyebrow="ENGAGEMENT & APPROVAL WORKFLOW"
-        title="Campaign Studio & Persetujuan Draf"
-        subtitle="Pembuatan draf kampanye, peninjauan pesan, dan alur persetujuan manusia sebelum worker menjalankan simulasi."
+        eyebrow="STUDIO KAMPANYE & PERSETUJUAN"
+        title="Studio Kampanye & Persetujuan"
+        subtitle="Pembuatan draf kampanye, peninjauan pesan, dan alur persetujuan manajer sebelum simulasi dijalankan."
         action={
           canManage && (
             <button className="button button-primary" onClick={onNew}>
@@ -1885,41 +1954,46 @@ function CampaignPage({
         }
       />
 
-      <div className="notice-banner">
+      <div className="notice-banner" role="status">
         <ShieldCheck size={18} />
         <div>
-          <b>Simulator saja</b>
-          <p>Aplikasi tidak mengirim pesan sungguhan. Persetujuan manusia diwajibkan sebelum worker menjalankan simulasi.</p>
+          <b>Mode uji coba</b>
+          <p>Tidak ada pesan yang benar-benar terkirim. Simulasi berjalan setelah disetujui manajer.</p>
         </div>
       </div>
 
       <section className="campaign-summary">
         <article className="campaign-summary-card">
-          <span>Total campaign</span>
+          <span>Total kampanye</span>
           <b>{campaigns.length}</b>
-          <small>Data tersimpan pada act.campaigns</small>
+          <small>Data tersimpan di sistem</small>
         </article>
         <article className="campaign-summary-card">
           <span>Simulasi berjalan</span>
           <b>{runningCount}</b>
-          <small>Job worker aktif</small>
+          <small>Antrean simulasi aktif</small>
         </article>
         <article className="campaign-summary-card">
-          <span>Menunggu approval</span>
+          <span>Menunggu persetujuan</span>
           <b>{pendingCount}</b>
-          <small>Memerlukan persetujuan manager</small>
+          <small>Memerlukan persetujuan manajer</small>
         </article>
       </section>
 
       <div className="campaign-toolbar">
-        <div className="filter-tabs">
-          {['All campaigns', 'Scheduled', 'Running', 'Pending approval', 'Draft', 'Approved', 'Completed', 'Failed', 'Unknown'].map(
-            (filter) => (
-              <button className={activeFilter === filter ? 'selected' : ''} onClick={() => setActiveFilter(filter)} key={filter}>
-                {filter} ({filter === 'All campaigns' ? campaigns.length : campaigns.filter((c) => c.status === filter).length})
-              </button>
-            ),
-          )}
+        <div className="filter-tabs" role="tablist" aria-label="Filter status kampanye">
+          {filterTabs.map(({ value, label }) => (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeFilter === value}
+              className={activeFilter === value ? 'selected' : ''}
+              onClick={() => setActiveFilter(value)}
+              key={value}
+            >
+              {label} ({value === 'All campaigns' ? campaigns.length : campaigns.filter((c) => c.status === value).length})
+            </button>
+          ))}
         </div>
         <div className="search-box">
           <Search size={15} />
@@ -1927,7 +2001,7 @@ function CampaignPage({
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Cari nama atau segmen…"
+            placeholder="Cari nama kampanye atau segmen"
             aria-label="Cari kampanye"
           />
         </div>
@@ -1938,87 +2012,99 @@ function CampaignPage({
           <table className="campaign-table" style={{ minWidth: 780 }}>
             <thead>
               <tr>
-                <th>Kampanye &amp; Draf Pesan</th>
-                <th>Segmen Audiens</th>
-                <th>Channel</th>
-                <th>Jangkauan simulasi</th>
-                <th>Status Workflow</th>
-                <th>Aksi Persetujuan</th>
+                <th>Kampanye &amp; draf pesan</th>
+                <th>Segmen audiens</th>
+                <th>Saluran</th>
+                <th>Perkiraan jangkauan</th>
+                <th>Status</th>
+                <th>Persetujuan</th>
               </tr>
             </thead>
             <tbody>
-              {visible.map((campaign, index) => (
-                <tr key={`${campaign.name}-${index}`}>
-                  <td>
-                    <div className="campaign-cell">
-                      <Gift size={16} style={{ flex: 'none', color: 'var(--vteki-blue-500)' }} />
-                      <div>
-                        <b>{campaign.name}</b>
-                        <small>{campaign.messageDraft || 'Draf pesan kampanye belum diisi'}</small>
+              {visible.map((campaign, index) => {
+                const isUatProbe = /uat\s*probe/i.test(campaign.name)
+                return (
+                  <tr key={`${campaign.name}-${index}`}>
+                    <td>
+                      <div className="campaign-cell">
+                        <Gift size={16} style={{ flex: 'none', color: 'var(--vteki-blue-500)' }} />
+                        <div>
+                          <b>
+                            {campaign.name}{' '}
+                            {isUatProbe && (
+                              <span className="tag-chip" title="Data uji contoh non-production">
+                                Data contoh (non-production)
+                              </span>
+                            )}
+                          </b>
+                          <small>{campaign.messageDraft || 'Draf pesan kampanye belum diisi'}</small>
+                        </div>
                       </div>
-                    </div>
-                  </td>
-                  <td>
-                    {campaign.segment}
-                    {campaign.nbaDecisionId && (
-                      <small className="campaign-execution-note">Dari NBA-{campaign.nbaDecisionId} · target satu pelanggan</small>
-                    )}
-                  </td>
-                  <td>
-                    <span className="tag-chip">{campaign.channel}</span>
-                  </td>
-                  <td>{campaign.reach}</td>
-                  <td>
-                    <StatusBadge status={campaign.status} />
-                    {campaign.executionSummary && <small className="campaign-execution-note">{campaign.executionSummary}</small>}
-                    {campaign.latestMeasurement && (
-                      <small className="campaign-execution-note">
-                        Ukur: {campaign.latestMeasurement.metric_name} · teramati{' '}
-                        {formatMeasurementValue(
-                          campaign.latestMeasurement.observed_value,
-                          campaign.latestMeasurement.measurement_status ?? campaign.latestMeasurement.status,
-                        )}{' '}
-                        · inkremental{' '}
-                        {formatMeasurementValue(
-                          campaign.latestMeasurement.incremental_value,
-                          campaign.latestMeasurement.measurement_status ?? campaign.latestMeasurement.status,
-                        )}
-                      </small>
-                    )}
-                  </td>
-                  <td>
-                    <div className="action-cell">
-                      {!canManage ? (
-                        <span className="profile-readonly">Read only</span>
-                      ) : campaign.status === 'Draft' ? (
-                        <button
-                          className="button button-secondary"
-                          onClick={() => onTransition(campaign.apiId, 'Pending approval')}
-                        >
-                          <FileSearch size={14} /> Ajukan Approval
-                        </button>
-                      ) : campaign.status === 'Pending approval' ? (
-                        <>
-                          <button className="button button-primary" onClick={() => onTransition(campaign.apiId, 'Approved')}>
-                            <Check size={14} /> Setujui
-                          </button>
-                          <button className="button button-danger" onClick={() => onTransition(campaign.apiId, 'Rejected')}>
-                            <X size={14} /> Tolak
-                          </button>
-                        </>
-                      ) : campaign.status === 'Approved' ? (
-                        <button className="button button-primary" onClick={() => onTransition(campaign.apiId, 'Scheduled')}>
-                          <Send size={14} /> Peluncuran Sim
-                        </button>
-                      ) : (
-                        <span className="profile-readonly">
-                          {['Rejected', 'Completed', 'Failed'].includes(campaign.status) ? 'Aksi selesai' : 'Status tidak tersedia'}
-                        </span>
+                    </td>
+                    <td>
+                      {campaign.segment}
+                      {campaign.nbaDecisionId && (
+                        <small className="campaign-execution-note">Dari NBA-{campaign.nbaDecisionId} · target satu pelanggan</small>
                       )}
-                    </div>
-                  </td>
-                </tr>
-              ))}
+                    </td>
+                    <td>
+                      <span className="tag-chip">{campaign.channel}</span>
+                    </td>
+                    <td>{campaign.reach}</td>
+                    <td>
+                      <StatusBadge status={campaign.status} />
+                      {campaign.executionSummary && <small className="campaign-execution-note">{campaign.executionSummary}</small>}
+                      {campaign.latestMeasurement && (
+                        <small className="campaign-execution-note">
+                          Ukur: {campaign.latestMeasurement.metric_name} · teramati{' '}
+                          {formatMeasurementValue(
+                            campaign.latestMeasurement.observed_value,
+                            campaign.latestMeasurement.measurement_status ?? campaign.latestMeasurement.status,
+                          )}{' '}
+                          · inkremental{' '}
+                          {formatMeasurementValue(
+                            campaign.latestMeasurement.incremental_value,
+                            campaign.latestMeasurement.measurement_status ?? campaign.latestMeasurement.status,
+                          )}
+                        </small>
+                      )}
+                    </td>
+                    <td>
+                      <div className="action-cell">
+                        {!canManage ? (
+                          <span className="profile-readonly" title="Peran Anda tidak bisa menyetujui">
+                            Hanya baca
+                          </span>
+                        ) : campaign.status === 'Draft' ? (
+                          <button
+                            className="button button-secondary"
+                            onClick={() => onTransition(campaign.apiId, 'Pending approval')}
+                          >
+                            <FileSearch size={14} /> Ajukan Approval
+                          </button>
+                        ) : campaign.status === 'Pending approval' ? (
+                          <>
+                            <button className="button button-primary" onClick={() => onTransition(campaign.apiId, 'Approved')}>
+                              <Check size={14} /> Setujui
+                            </button>
+                            <button className="button button-danger" onClick={() => onTransition(campaign.apiId, 'Rejected')}>
+                              <X size={14} /> Tolak
+                            </button>
+                          </>
+                        ) : campaign.status === 'Approved' ? (
+                          <button className="button button-primary" onClick={() => onTransition(campaign.apiId, 'Scheduled')}>
+                            <Send size={14} /> Jalankan Simulasi
+                          </button>
+                        ) : (
+                          <span className="profile-readonly">
+                            {['Rejected', 'Completed', 'Failed'].includes(campaign.status) ? 'Aksi selesai' : 'Status tidak tersedia'}
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                )
+              })}
             </tbody>
           </table>
         </div>
@@ -3993,7 +4079,7 @@ function StatusBadge({ status }: { status: Campaign['status'] }) {
   return (
     <span className={`status-badge status-${status.toLowerCase().replace(' ', '-')}`}>
       <i />
-      {status}
+      {CAMPAIGN_STATUS_LABELS[status] ?? status}
     </span>
   )
 }
