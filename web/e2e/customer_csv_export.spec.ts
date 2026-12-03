@@ -34,6 +34,21 @@ async function setupExportApi(page: import('@playwright/test').Page, behavior: M
         body: JSON.stringify({ id: 1, email: 'admin@example.com', roles: ['admin'] }),
       })
     }
+    if (path === '/api/customers/fixture-sample') {
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          total: 0,
+          catalog_total: 100,
+          source_total: 2440,
+          offset: 0,
+          limit: 100,
+          segments: [],
+          items: [],
+        }),
+      })
+    }
     if (path === '/api/customers') {
       customerCalls += 1
       exportQueries.push(url.search)
@@ -112,6 +127,7 @@ test.describe('Customer CSV Export', () => {
   test('downloads header-only CSV and shows informative notice when data is empty', async ({ page }) => {
     await setupExportApi(page, { customers: [] })
     await loginAndOpenCustomers(page)
+    await page.getByRole('tab', { name: /Data Sistem/i }).click()
 
     const downloadPromise = page.waitForEvent('download')
     await page.getByRole('button', { name: /Ekspor CSV/i }).click()
@@ -130,6 +146,7 @@ test.describe('Customer CSV Export', () => {
       exportDetail: 'Insufficient role for customer export',
     })
     await loginAndOpenCustomers(page)
+    await page.getByRole('tab', { name: /Data Sistem/i }).click()
 
     await page.getByRole('button', { name: /Ekspor CSV/i }).click()
     await expect(page.getByRole('alert')).toContainText('Gagal mengekspor CSV: Insufficient role for customer export')
@@ -142,6 +159,7 @@ test.describe('Customer CSV Export', () => {
       exportDetail: 'Database unavailable',
     })
     await loginAndOpenCustomers(page)
+    await page.getByRole('tab', { name: /Data Sistem/i }).click()
 
     await page.getByRole('button', { name: /Ekspor CSV/i }).click()
     await expect(page.getByRole('alert')).toContainText('Gagal mengekspor CSV: Database unavailable')

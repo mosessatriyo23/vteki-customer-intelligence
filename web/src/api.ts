@@ -40,6 +40,7 @@ export type ApiFixtureCustomer = {
 export type ApiFixtureCustomerPage = {
   total: number
   catalog_total: number
+  source_total?: number
   offset: number
   limit: number
   segments: string[]

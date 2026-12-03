@@ -34,6 +34,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, ApiError, getStoredToken, storeToken } from './api'
+import type { ApiFixtureCustomer } from './api'
 import { GoldenSnapshotsPanel } from './GoldenSnapshotsPanel'
 import { GovernancePage, type GovernanceTab } from './components/GovernancePage'
 import { describeAuditEvent, formatActualTimestamp } from './auditDescriptions'
@@ -216,6 +217,36 @@ function mapGoldenSnapshotToCustomer(snapshot: ApiGoldenCustomer, index: number)
     status: snapshot.identity_status,
     isGoldenSnapshot: true,
     goldenSnapshot: snapshot,
+  }
+}
+
+function mapFixtureCustomer(row: ApiFixtureCustomer, index: number): Customer {
+  const colors = ['dark', 'accent'] as const
+  const safeName = (row.full_name || '').trim() || row.crm_customer_id || 'Pelanggan'
+  return {
+    apiId: -(index + 1),
+    id: row.crm_customer_id,
+    name: safeName,
+    initials: safeName
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0] ?? '')
+      .join('')
+      .toUpperCase(),
+    segment: row.segment || 'Belum tersedia',
+    value: 'Nilai pelanggan: belum dihitung',
+    ltv: null,
+    churnRisk: null,
+    goldenCustomerId: null,
+    lastSeen: formatCustomerDate(row.join_date, 'date'),
+    email: '',
+    since: formatCustomerDate(row.join_date, 'monthYear'),
+    nextBest: row.next_best_action ?? 'Belum ada rekomendasi',
+    color: colors[index % colors.length],
+    city: row.city,
+    branchCode: row.preferred_branch_code,
+    status: row.status,
+    isFixtureSample: true,
   }
 }
 
@@ -442,7 +473,7 @@ function App() {
   const [dbCustomers, setDbCustomers] = useState<Customer[]>([])
   const [goldenSnapshots, setGoldenSnapshots] = useState<ApiGoldenCustomer[]>([])
   const [modelRuns, setModelRuns] = useState<ApiModelPredictionRun[]>([])
-  const [preferredCustomerSource, setPreferredCustomerSource] = useState<'database' | 'golden'>('database')
+  const [preferredCustomerSource, setPreferredCustomerSource] = useState<'database' | 'golden' | 'fixture'>('database')
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
   const [search, setSearch] = useState('')
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
@@ -1017,6 +1048,7 @@ function App() {
                 token={token}
                 customers={customerRows}
                 goldenSnapshots={goldenSnapshots}
+                dataLoading={dataLoading}
                 initialSource={preferredCustomerSource}
                 selected={selectedCustomer}
                 provenance={provenance}
@@ -1716,6 +1748,7 @@ function CustomerPage({
   token,
   customers: initialRows,
   goldenSnapshots,
+  dataLoading = false,
   initialSource = 'database',
   selected,
   provenance,
@@ -1726,19 +1759,26 @@ function CustomerPage({
   token: string
   customers: Customer[]
   goldenSnapshots: ApiGoldenCustomer[]
-  initialSource?: 'database' | 'golden'
+  dataLoading?: boolean
+  initialSource?: 'database' | 'golden' | 'fixture'
   selected: Customer | null
   provenance: Record<string, unknown> | null
   onSelect: (customer: Customer) => void
   search: string
   onSearch: (value: string) => void
 }) {
-  const [dataSource, setDataSource] = useState<'database' | 'golden'>(initialSource)
+  const [dataSource, setDataSource] = useState<'database' | 'golden' | 'fixture'>(initialSource)
+  const [userChoseSource, setUserChoseSource] = useState(false)
   const [segmentFilter, setSegmentFilter] = useState('all')
   const [batchFilter, setBatchFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
   const [appliedSearch, setAppliedSearch] = useState(search.trim())
   const [rows, setRows] = useState<Customer[]>(initialRows)
+  const [fixtureMeta, setFixtureMeta] = useState<{
+    catalogTotal: number
+    sourceTotal: number
+    segments: string[]
+  }>({ catalogTotal: 100, sourceTotal: 2440, segments: [] })
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState('')
   const [exporting, setExporting] = useState(false)
@@ -1748,11 +1788,44 @@ function CustomerPage({
   const [refreshTick, setRefreshTick] = useState(0)
   const pageSize = 10
   const usingGoldenCatalog = dataSource === 'golden'
+  const usingFixtureCatalog = dataSource === 'fixture'
 
   useEffect(() => {
-    setDataSource(initialSource)
-    setPageIndex(0)
-  }, [initialSource])
+    if (initialSource !== 'database') {
+      setDataSource(initialSource)
+      setPageIndex(0)
+      return
+    }
+    if (userChoseSource || dataLoading) return
+    if (initialRows.length > 0) {
+      setDataSource('database')
+      return
+    }
+    if (goldenSnapshots.length > 0) {
+      setDataSource('golden')
+      return
+    }
+    let active = true
+    void api
+      .fixtureCustomers(token, { limit: 1, offset: 0 })
+      .then((res) => {
+        if (!active || userChoseSource) return
+        if (res && typeof res.catalog_total === 'number' && res.catalog_total > 0 && Array.isArray(res.items) && res.items.length > 0) {
+          setFixtureMeta({
+            catalogTotal: res.catalog_total,
+            sourceTotal: typeof res.source_total === 'number' ? res.source_total : 2440,
+            segments: Array.isArray(res.segments) ? res.segments : [],
+          })
+          setDataSource('fixture')
+        }
+      })
+      .catch(() => {
+        // Keep Data Sistem if fixture endpoint is unavailable
+      })
+    return () => {
+      active = false
+    }
+  }, [token, initialSource, initialRows.length, goldenSnapshots.length, dataLoading, userChoseSource])
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1804,6 +1877,41 @@ function CustomerPage({
           if (!active) return
           setRows([])
           setSearchError(failure instanceof Error ? failure.message : 'Gagal memuat Golden snapshot dari API.')
+        })
+        .finally(() => {
+          if (active) setSearchLoading(false)
+        })
+      return () => {
+        active = false
+      }
+    }
+
+    if (usingFixtureCatalog) {
+      let active = true
+      setSearchLoading(true)
+      setSearchError('')
+      void api
+        .fixtureCustomers(token, {
+          q: appliedSearch || undefined,
+          segment: segmentFilter === 'all' ? undefined : segmentFilter,
+          limit: 100,
+          offset: 0,
+        })
+        .then((res) => {
+          if (!active) return
+          const safeItems = Array.isArray(res?.items) ? res.items : []
+          const safeSegments = Array.isArray(res?.segments) ? res.segments : []
+          setFixtureMeta({
+            catalogTotal: typeof res?.catalog_total === 'number' ? res.catalog_total : safeItems.length,
+            sourceTotal: typeof res?.source_total === 'number' ? res.source_total : 2440,
+            segments: safeSegments,
+          })
+          setRows(safeItems.map(mapFixtureCustomer))
+        })
+        .catch((failure: unknown) => {
+          if (!active) return
+          setRows([])
+          setSearchError(failure instanceof Error ? failure.message : 'Gagal memuat subset 100 customer fixture dari API.')
         })
         .finally(() => {
           if (active) setSearchLoading(false)
@@ -1865,13 +1973,16 @@ function CustomerPage({
     goldenSnapshots,
     refreshTick,
     usingGoldenCatalog,
+    usingFixtureCatalog,
   ])
 
   const goldenBatches = [...new Set(goldenSnapshots.map((s) => s.source_batch_id).filter(Boolean))].sort()
   const goldenStatuses = [...new Set(goldenSnapshots.map((s) => s.identity_status).filter(Boolean))].sort()
   const segments = usingGoldenCatalog
     ? [...new Set(goldenSnapshots.map((s) => s.lifecycle || 'Belum tersedia'))].sort()
-    : [...new Set([...initialRows, ...rows].map((customer) => customer.segment).filter(Boolean))].sort()
+    : usingFixtureCatalog
+      ? fixtureMeta.segments
+      : [...new Set([...initialRows, ...rows].map((customer) => customer.segment).filter(Boolean))].sort()
   const goldenByIdMap = new Map(goldenSnapshots.map((s) => [s.golden_customer_id, s]))
   const selectedGoldenSnapshot =
     selected?.goldenSnapshot ??
@@ -1974,6 +2085,35 @@ function CustomerPage({
           s.source_batch_id,
         ])
         filename = 'vteki-golden-customers.csv'
+      } else if (usingFixtureCatalog) {
+        const res = await api.fixtureCustomers(token, {
+          q: appliedSearch || undefined,
+          segment: segmentFilter === 'all' ? undefined : segmentFilter,
+          limit: 100,
+          offset: 0,
+        })
+        const mapped = res.items.map(mapFixtureCustomer)
+        headers = [
+          'crm_customer_id',
+          'full_name',
+          'segment',
+          'nilai_pelanggan',
+          'city',
+          'preferred_branch_code',
+          'status',
+          'tercatat',
+        ]
+        dataLines = mapped.map((customer) => [
+          customer.id,
+          customer.name,
+          customer.segment,
+          customer.value,
+          customer.city ?? 'Belum tersedia',
+          customer.branchCode ?? 'Belum tersedia',
+          customer.status ?? 'Belum tersedia',
+          customer.lastSeen,
+        ])
+        filename = 'vteki-fixture-customers.csv'
       } else {
         const apiRows = await api.customers(token, {
           q: appliedSearch || undefined,
@@ -2067,6 +2207,7 @@ function CustomerPage({
             aria-selected={dataSource === 'database'}
             className={dataSource === 'database' ? 'selected' : ''}
             onClick={() => {
+              setUserChoseSource(true)
               setDataSource('database')
               setSegmentFilter('all')
               setBatchFilter('all')
@@ -2082,6 +2223,7 @@ function CustomerPage({
             aria-selected={usingGoldenCatalog}
             className={usingGoldenCatalog ? 'selected' : ''}
             onClick={() => {
+              setUserChoseSource(true)
               setDataSource('golden')
               setSegmentFilter('all')
               setPageIndex(0)
@@ -2089,8 +2231,39 @@ function CustomerPage({
           >
             Golden Snapshot ({goldenSnapshots.length})
           </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={usingFixtureCatalog}
+            className={usingFixtureCatalog ? 'selected' : ''}
+            onClick={() => {
+              setUserChoseSource(true)
+              setDataSource('fixture')
+              setSegmentFilter('all')
+              setBatchFilter('all')
+              setStatusFilter('all')
+              setPageIndex(0)
+            }}
+          >
+            Fixture Demo ({fixtureMeta.catalogTotal})
+          </button>
         </div>
       </div>
+
+      {usingFixtureCatalog && (
+        <div className="notice-banner" role="status" style={{ marginBottom: 14 }}>
+          <AlertTriangle size={18} />
+          <div>
+            <b>
+              Mode Fixture Demo — {fixtureMeta.catalogTotal.toLocaleString('id-ID')} customer ditampilkan dari{' '}
+              {fixtureMeta.sourceTotal.toLocaleString('id-ID')} record sumber
+            </b>
+            <p>
+              Sumber: <code>fixtures/intg_v1/crm_customers.csv</code> (subset konsisten maks. 100 customer valid untuk pencarian, filter, pagination, Customer 360, dan Ekspor CSV). Bukan data CRM pelanggan Production terverifikasi dan tidak ditulis ke database Production.
+            </p>
+          </div>
+        </div>
+      )}
 
       {usingGoldenCatalog && goldenSnapshots[0] && (
         <div className="provenance-strip" role="status" style={{ marginBottom: 14 }}>
@@ -2152,7 +2325,9 @@ function CustomerPage({
                 <option value="all">
                   {usingGoldenCatalog
                     ? `Semua lifecycle (${goldenSnapshots.length})`
-                    : `Semua segmen (${initialRows.length})`}
+                    : usingFixtureCatalog
+                      ? `Semua segmen (${fixtureMeta.catalogTotal})`
+                      : `Semua segmen (${initialRows.length})`}
                 </option>
                 {segments.map((segment) => (
                   <option key={segment} value={segment}>

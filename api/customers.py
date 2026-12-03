@@ -134,6 +134,7 @@ class FixtureCustomerItem(BaseModel):
 class FixtureCustomerPageResponse(BaseModel):
     total: int
     catalog_total: int
+    source_total: int = 0
     offset: int
     limit: int
     segments: list[str]
@@ -141,14 +142,18 @@ class FixtureCustomerPageResponse(BaseModel):
 
 
 @lru_cache(maxsize=1)
-def _load_fixture_customers_100() -> tuple[FixtureCustomerItem, ...]:
+def _load_fixture_customers_bundle() -> tuple[tuple[FixtureCustomerItem, ...], int]:
     if not FIXTURE_CUSTOMERS_PATH.is_file():
-        return ()
+        return (), 0
     seen_ids: set[str] = set()
     items: list[FixtureCustomerItem] = []
+    source_total = 0
     with FIXTURE_CUSTOMERS_PATH.open("r", encoding="utf-8", newline="") as handle:
         reader = csv.DictReader(handle)
         for row in reader:
+            source_total += 1
+            if len(items) >= FIXTURE_SAMPLE_LIMIT:
+                continue
             cid = (row.get("crm_customer_id") or "").strip()
             name = (row.get("full_name") or "").strip()
             if not cid or not name or cid in seen_ids:
@@ -172,9 +177,12 @@ def _load_fixture_customers_100() -> tuple[FixtureCustomerItem, ...]:
                     next_best_action=None,
                 )
             )
-            if len(items) >= FIXTURE_SAMPLE_LIMIT:
-                break
-    return tuple(items)
+    return tuple(items), source_total
+
+
+def _load_fixture_customers_100() -> tuple[FixtureCustomerItem, ...]:
+    catalog, _ = _load_fixture_customers_bundle()
+    return catalog
 
 
 @router.get("/fixture-sample", response_model=FixtureCustomerPageResponse)
@@ -187,7 +195,7 @@ def list_fixture_customers_sample(
         require_roles("admin", "analyst", "campaign_manager", "operator")
     ),
 ) -> FixtureCustomerPageResponse:
-    catalog = _load_fixture_customers_100()
+    catalog, source_total = _load_fixture_customers_bundle()
     segments = sorted({item.segment for item in catalog})
     filtered = list(catalog)
     cleaned_q = q.strip().lower() if q else ""
@@ -211,10 +219,28 @@ def list_fixture_customers_sample(
     return FixtureCustomerPageResponse(
         total=total,
         catalog_total=len(catalog),
+        source_total=source_total,
         offset=offset,
         limit=limit,
         segments=segments,
         items=page_items,
+    )
+
+
+@router.get("/fixture-sample/{crm_customer_id}", response_model=FixtureCustomerItem)
+def get_fixture_customer_detail(
+    crm_customer_id: str,
+    _: User = Depends(
+        require_roles("admin", "analyst", "campaign_manager", "operator")
+    ),
+) -> FixtureCustomerItem:
+    catalog = _load_fixture_customers_100()
+    target = crm_customer_id.strip()
+    for item in catalog:
+        if item.crm_customer_id == target:
+            return item
+    raise HTTPException(
+        status_code=404, detail="Customer not found in 100-customer fixture subset"
     )
 
 
