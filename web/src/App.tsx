@@ -498,12 +498,7 @@ function App() {
         })
       : Promise.resolve([] as Awaited<ReturnType<typeof api.reviews>>)
 
-    const fixtureRequest = api
-      .fixtureCustomers(sessionToken, { limit: 100, offset: 0 })
-      .catch(() => null)
-
-    const [fixtureData, customerData, campaignData, reviewData, decisionData, monitoring] = await Promise.all([
-      fixtureRequest,
+    const [customerData, campaignData, reviewData, decisionData, monitoring] = await Promise.all([
       api.customers(sessionToken).catch(() => [] as ApiCustomer[]),
       api.campaigns(sessionToken),
       reviewRequest,
@@ -513,15 +508,10 @@ function App() {
 
     const mappedDbCustomers = customerData.map(mapCustomer)
     setDbCustomers(mappedDbCustomers)
-
-    const mappedCustomers =
-      fixtureData && fixtureData.items.length > 0
-        ? fixtureData.items.map(mapFixtureCustomer)
-        : mappedDbCustomers
-    setCustomerRows(mappedCustomers)
+    setCustomerRows(mappedDbCustomers)
 
     const activeCustomer =
-      mappedCustomers.find((customer) => customer.id === selectedCustomer?.id) ?? mappedCustomers[0] ?? null
+      mappedDbCustomers.find((customer) => customer.id === selectedCustomer?.id) ?? mappedDbCustomers[0] ?? null
 
     setSelectedCustomer(activeCustomer)
     if (activeCustomer && !activeCustomer.isFixtureSample && activeCustomer.apiId > 0) {
@@ -1468,6 +1458,7 @@ function CustomerPage({
   search: string
   onSearch: (value: string) => void
 }) {
+  const [dataSource, setDataSource] = useState<'database' | 'fixture'>('database')
   const [segmentFilter, setSegmentFilter] = useState('all')
   const [appliedSearch, setAppliedSearch] = useState(search.trim())
   const [rows, setRows] = useState<Customer[]>(initialRows)
@@ -1476,7 +1467,7 @@ function CustomerPage({
   const [pageIndex, setPageIndex] = useState(0)
   const [refreshTick, setRefreshTick] = useState(0)
   const pageSize = 10
-  const usingFixtureCatalog = initialRows.some((customer) => customer.isFixtureSample)
+  const usingFixtureCatalog = dataSource === 'fixture'
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1487,7 +1478,7 @@ function CustomerPage({
   }, [search])
 
   useEffect(() => {
-    if (!appliedSearch && segmentFilter === 'all' && refreshTick === 0) {
+    if (!usingFixtureCatalog && !appliedSearch && segmentFilter === 'all' && refreshTick === 0) {
       setRows(initialRows)
       setSearchError('')
       setSearchLoading(false)
@@ -1583,13 +1574,56 @@ function CustomerPage({
       <PageHeading
         eyebrow="PROFIL PELANGGAN 360"
         title="Profil Pelanggan 360"
-        subtitle="Tampilan profil pelanggan, identitas pelanggan terpadu (D4), dan riwayat asal data langsung dari sistem."
+        subtitle="Tampilan profil pelanggan dari database sistem, identitas pelanggan terpadu (D4), dan riwayat asal data langsung dari API."
         action={
           <button className="button button-primary" onClick={exportCustomers} disabled={visibleRows.length === 0}>
             <Download size={15} /> Ekspor CSV
           </button>
         }
       />
+
+      <div className="campaign-toolbar" style={{ marginBottom: 14 }}>
+        <div className="filter-tabs" role="tablist" aria-label="Sumber data pelanggan">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!usingFixtureCatalog}
+            className={!usingFixtureCatalog ? 'selected' : ''}
+            onClick={() => {
+              setDataSource('database')
+              setSegmentFilter('all')
+              setPageIndex(0)
+            }}
+          >
+            Data Sistem ({initialRows.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={usingFixtureCatalog}
+            className={usingFixtureCatalog ? 'selected' : ''}
+            onClick={() => {
+              setDataSource('fixture')
+              setSegmentFilter('all')
+              setPageIndex(0)
+            }}
+          >
+            Sampel Sintetis (Fixture Legacy)
+          </button>
+        </div>
+      </div>
+
+      {usingFixtureCatalog && (
+        <div className="notice-banner" role="status" style={{ marginBottom: 14 }}>
+          <AlertTriangle size={18} />
+          <div>
+            <b>Sampel Sintetis (Fixture Legacy) — Bukan Data Pelanggan Aktual</b>
+            <p>
+              Daftar ini dibaca dari berkas statis <code>fixtures/intg_v1/crm_customers.csv</code> (maks. 100 baris), bukan data database sistem maupun hasil publish Golden Customer PR #94.
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="customer-layout">
         <section className="panel">
@@ -1767,9 +1801,20 @@ function CustomerTable({
 }
 
 function CustomerProfile({ customer, provenance }: { customer: Customer; provenance: Record<string, unknown> | null }) {
+  const [copiedGolden, setCopiedGolden] = useState(false)
   const features = (provenance?.features as Array<Record<string, unknown>> | undefined) ?? []
   const audit = (provenance?.audit as Array<Record<string, unknown>> | undefined) ?? []
   const traces = (provenance?.decision_traces as Array<Record<string, unknown>> | undefined) ?? []
+
+  async function copyProfileGoldenId(goldenId: string) {
+    try {
+      await navigator.clipboard.writeText(goldenId)
+      setCopiedGolden(true)
+      window.setTimeout(() => setCopiedGolden(false), 2000)
+    } catch {
+      setCopiedGolden(false)
+    }
+  }
 
   return (
     <aside className="panel profile-panel">
@@ -1821,7 +1866,19 @@ function CustomerProfile({ customer, provenance }: { customer: Customer; provena
         )}
         {customer.goldenCustomerId && (
           <div className="contact-line">
-            <GitBranch size={13} /> <code title={customer.goldenCustomerId}>{customer.goldenCustomerId}</code>
+            <GitBranch size={13} />
+            <span className="golden-id-kv">
+              <code title={customer.goldenCustomerId}>{customer.goldenCustomerId.slice(0, 8)}</code>
+              <button
+                type="button"
+                className="copy-inline-btn"
+                aria-label={`Salin ID pelanggan terpadu ${customer.goldenCustomerId}`}
+                onClick={() => void copyProfileGoldenId(customer.goldenCustomerId!)}
+              >
+                {copiedGolden ? <Check size={12} /> : <Copy size={12} />}
+                {copiedGolden ? 'Tersalin' : 'Salin'}
+              </button>
+            </span>
           </div>
         )}
 
