@@ -749,106 +749,109 @@ function App() {
         className={`sidebar ${sidebarCollapsed ? 'sidebar-collapsed' : ''} ${mobileNavOpen ? 'sidebar-open' : ''}`}
         aria-label="Navigasi aplikasi"
       >
-        <div className="sidebar-head">
-          <div className="brand-plate">
-            <img src="/brand/vteki-logo-light.png" alt="V-TEKI — IT & Business Consulting" />
+        <div className="sidebar-top">
+          <div className="sidebar-head">
+            <div className="brand-plate">
+              <img src="/brand/vteki-logo-light.png" alt="V-TEKI — IT & Business Consulting" />
+            </div>
+            <div className="brand-plate-compact">
+              <img src="/brand/vteki-logo-light.png" alt="V-TEKI" />
+            </div>
+            <button
+              className="sidebar-collapse"
+              aria-label={sidebarCollapsed ? 'Perluas navigasi' : 'Ciutkan navigasi'}
+              title={sidebarCollapsed ? 'Perluas navigasi' : 'Ciutkan navigasi'}
+              onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
+            >
+              <PanelLeftClose size={17} />
+            </button>
           </div>
-          <div className="brand-plate-compact">
-            <img src="/brand/vteki-logo-light.png" alt="V-TEKI" />
+
+          <div className="workspace-badge">
+            <span className="workspace-icon">V</span>
+            <span className="workspace-copy">
+              <b>Customer Intelligence</b>
+              <small>Enterprise AI Platform</small>
+            </span>
           </div>
-          <button
-            className="sidebar-collapse"
-            aria-label={sidebarCollapsed ? 'Perluas navigasi' : 'Ciutkan navigasi'}
-            title={sidebarCollapsed ? 'Perluas navigasi' : 'Ciutkan navigasi'}
-            onClick={() => setSidebarCollapsed((collapsed) => !collapsed)}
-          >
-            <PanelLeftClose size={17} />
-          </button>
+
+          <div className="persona-box">
+            <div className="persona-label">ROLE AKTIF DARI SERVER</div>
+            <div className="role-list">
+              {user.roles.map((role) => (
+                <span className="role-chip" key={role}>
+                  {role}
+                </span>
+              ))}
+            </div>
+          </div>
         </div>
 
-        <div className="workspace-badge">
-          <span className="workspace-icon">V</span>
-          <span className="workspace-copy">
-            <b>Customer Intelligence</b>
-            <small>Enterprise AI Platform</small>
-          </span>
+        <div className="sidebar-scroll">
+          <div className="nav-label">NAVIGASI UTAMA</div>
+          <nav className="main-nav" aria-label="Main navigation">
+            <NavItem active={page === 'dashboard'} icon={<LayoutDashboard size={18} />} label="Ringkasan" onClick={() => setPage('dashboard')} />
+            <NavItem
+              active={page === 'customers'}
+              icon={<UsersRound size={18} />}
+              label="Customer 360"
+              onClick={() => setPage('customers')}
+              count={customerRows.length ? `${customerRows.length}` : undefined}
+            />
+            <NavItem
+              active={page === 'campaigns'}
+              icon={<Send size={18} />}
+              label="Kampanye & Persetujuan"
+              onClick={() => setPage('campaigns')}
+              count={pendingCampaignCount ? `${pendingCampaignCount}` : undefined}
+            />
+            <NavItem
+              active={page === 'reviews'}
+              icon={<ClipboardCheck size={18} />}
+              label="Cek Kecocokan Identitas"
+              onClick={() => setPage('reviews')}
+              count={pendingReviewCount ? `${pendingReviewCount}` : undefined}
+            />
+            <NavItem
+              active={page === 'decisions'}
+              icon={<Sparkles size={18} />}
+              label="Rekomendasi Tindakan Berikutnya"
+              onClick={() => setPage('decisions')}
+            />
+            <NavItem
+              active={page === 'monitoring'}
+              icon={<ChartNoAxesCombined size={18} />}
+              label="Pemantauan & Riwayat Aktivitas"
+              onClick={() => setPage('monitoring')}
+            />
+            {canAccessModels && (
+              <NavItem active={page === 'models'} icon={<Sliders size={18} />} label="Tinjau Hasil Model" onClick={() => setPage('models')} />
+            )}
+          </nav>
+
+          <div className="nav-label">GOVERNANCE &amp; NFR</div>
+          <nav className="main-nav" aria-label="Governance">
+            <NavItem
+              active={page === 'governance' && governanceTab === 'rbac'}
+              icon={<ShieldCheck size={18} />}
+              label="Akses & Riwayat"
+              onClick={() => openGovernance('rbac')}
+            />
+            <NavItem
+              active={page === 'governance' && governanceTab === 'schema'}
+              icon={<Database size={18} />}
+              label="Struktur Data"
+              onClick={() => openGovernance('schema')}
+            />
+            <NavItem
+              active={page === 'governance' && governanceTab === 'security'}
+              icon={<Lock size={18} />}
+              label="Keamanan Sistem"
+              onClick={() => openGovernance('security')}
+            />
+          </nav>
         </div>
 
-        <div className="persona-box">
-          <div className="persona-label">ROLE AKTIF DARI SERVER</div>
-          <div className="role-list">
-            {user.roles.map((role) => (
-              <span className="role-chip" key={role}>
-                {role}
-              </span>
-            ))}
-          </div>
-        </div>
-
-        <div className="nav-label">NAVIGASI UTAMA</div>
-        <nav className="main-nav" aria-label="Main navigation">
-          <NavItem active={page === 'dashboard'} icon={<LayoutDashboard size={18} />} label="Ringkasan" onClick={() => setPage('dashboard')} />
-          <NavItem
-            active={page === 'customers'}
-            icon={<UsersRound size={18} />}
-            label="Customer 360"
-            onClick={() => setPage('customers')}
-            count={customerRows.length ? `${customerRows.length}` : undefined}
-          />
-          <NavItem
-            active={page === 'campaigns'}
-            icon={<Send size={18} />}
-            label="Kampanye & Persetujuan"
-            onClick={() => setPage('campaigns')}
-            count={pendingCampaignCount ? `${pendingCampaignCount}` : undefined}
-          />
-          <NavItem
-            active={page === 'reviews'}
-            icon={<ClipboardCheck size={18} />}
-            label="Cek Kecocokan Identitas"
-            onClick={() => setPage('reviews')}
-            count={pendingReviewCount ? `${pendingReviewCount}` : undefined}
-          />
-          <NavItem
-            active={page === 'decisions'}
-            icon={<Sparkles size={18} />}
-            label="Rekomendasi Tindakan Berikutnya"
-            onClick={() => setPage('decisions')}
-          />
-          <NavItem
-            active={page === 'monitoring'}
-            icon={<ChartNoAxesCombined size={18} />}
-            label="Pemantauan & Riwayat Aktivitas"
-            onClick={() => setPage('monitoring')}
-          />
-          {canAccessModels && (
-            <NavItem active={page === 'models'} icon={<Sliders size={18} />} label="Tinjau Hasil Model" onClick={() => setPage('models')} />
-          )}
-        </nav>
-
-        <div className="nav-label">GOVERNANCE &amp; NFR</div>
-        <nav className="main-nav" aria-label="Governance">
-          <NavItem
-            active={page === 'governance' && governanceTab === 'rbac'}
-            icon={<ShieldCheck size={18} />}
-            label="Akses & Riwayat"
-            onClick={() => openGovernance('rbac')}
-          />
-          <NavItem
-            active={page === 'governance' && governanceTab === 'schema'}
-            icon={<Database size={18} />}
-            label="Struktur Data"
-            onClick={() => openGovernance('schema')}
-          />
-          <NavItem
-            active={page === 'governance' && governanceTab === 'security'}
-            icon={<Lock size={18} />}
-            label="Keamanan Sistem"
-            onClick={() => openGovernance('security')}
-          />
-        </nav>
-
-        <div className="sidebar-spacer" />
         <div className="sidebar-bottom">
           <button className="plain-nav" onClick={logout}>
             <LogOut size={17} /> <span>Keluar</span>

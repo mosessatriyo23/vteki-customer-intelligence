@@ -104,6 +104,49 @@ test.describe('Customer search & Monitoring states', () => {
     await page.getByRole('button', { name: 'Coba lagi' }).click()
     await expect(page.getByText('SINTETIS-B').first()).toBeVisible()
 
+    // Sidebar navigation: no truncated menu labels, clean active state on Customer 360, no horizontal overflow
+    await page.locator('button.nav-item[title="Customer 360"]').click()
+    const sidebarMetrics = await page.evaluate(() => {
+      const aside = document.querySelector('aside.sidebar') as HTMLElement | null
+      const scrollArea = document.querySelector('.sidebar-scroll') as HTMLElement | null
+      const items = Array.from(document.querySelectorAll('aside.sidebar button.nav-item')) as HTMLElement[]
+      const itemChecks = items.map((btn) => {
+        const span = btn.querySelector('span') as HTMLElement | null
+        const svg = btn.querySelector('svg') as SVGElement | null
+        const btnRect = btn.getBoundingClientRect()
+        const spanRect = span?.getBoundingClientRect()
+        const svgRect = svg?.getBoundingClientRect()
+        return {
+          label: span?.textContent?.trim() ?? '',
+          active: btn.classList.contains('active'),
+          truncatedX: span ? span.scrollWidth > span.clientWidth + 1 : false,
+          overflowRight: spanRect && btnRect ? spanRect.right > btnRect.right + 1 : false,
+          svgWidth: svgRect ? Math.round(svgRect.width) : 0,
+          height: Math.round(btnRect.height),
+          top: Math.round(btnRect.top),
+          bottom: Math.round(btnRect.bottom),
+        }
+      })
+      const overlaps = itemChecks.slice(1).some((cur, idx) => cur.top < itemChecks[idx].bottom - 1)
+      return {
+        sidebarWidth: aside ? Math.round(aside.getBoundingClientRect().width) : 0,
+        scrollAreaOverflowX: scrollArea ? scrollArea.scrollWidth > scrollArea.clientWidth + 1 : false,
+        overlaps,
+        itemChecks,
+      }
+    })
+    expect(sidebarMetrics.sidebarWidth).toBeGreaterThanOrEqual(280)
+    expect(sidebarMetrics.scrollAreaOverflowX).toBe(false)
+    expect(sidebarMetrics.overlaps).toBe(false)
+    for (const item of sidebarMetrics.itemChecks) {
+      expect(item.truncatedX, `Label terpotong: ${item.label}`).toBe(false)
+      expect(item.overflowRight, `Label keluar container: ${item.label}`).toBe(false)
+      expect(item.svgWidth, `Ikon mengecil pada: ${item.label}`).toBeGreaterThanOrEqual(17)
+    }
+    expect(sidebarMetrics.itemChecks.some((i) => i.label === 'Rekomendasi Tindakan Berikutnya')).toBe(true)
+    expect(sidebarMetrics.itemChecks.some((i) => i.label === 'Pemantauan & Riwayat Aktivitas')).toBe(true)
+    expect(sidebarMetrics.itemChecks.some((i) => i.label === 'Customer 360' && i.active)).toBe(true)
+
     // Monitoring cards: error state + retry -> clean empty state
     await page.locator('button.nav-item[title="Pemantauan & Riwayat Aktivitas"]').click()
     await page.getByRole('button', { name: 'Muat ulang' }).click()
