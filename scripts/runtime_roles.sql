@@ -96,6 +96,11 @@ GRANT SELECT ON ALL TABLES IN SCHEMA
     identity, customer360, segmentation
 TO vteki_api_runtime;
 
+-- Minimal read-only name projection for Golden Customer 360 (no phone/email PII).
+GRANT USAGE ON SCHEMA source TO vteki_api_runtime;
+GRANT SELECT (crm_customer_id, full_name, source_batch_id)
+    ON source.crm_customers TO vteki_api_runtime;
+
 -- Worker schema access for campaign execution and Moses score reads.
 GRANT USAGE ON SCHEMA core, act, gov, ml, msr, stg TO vteki_worker_runtime;
 

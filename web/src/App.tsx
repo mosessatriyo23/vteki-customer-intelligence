@@ -1437,6 +1437,9 @@ function Dashboard({
               <span className="provenance-pill">
                 Cutoff: {formatCustomerDate(primarySnapshot.cutoff_at, 'date')}
               </span>
+              <span className="provenance-pill">
+                Cakupan baca API: {goldenCount.toLocaleString('id-ID')} snapshot (maks. 200/query, bukan total DB)
+              </span>
             </div>
 
             <div className="golden-kpi-grid">
@@ -1847,6 +1850,8 @@ function CustomerPage({
           if (!q) return true
           return (
             s.golden_customer_id.toLowerCase().includes(q) ||
+            (s.crm_customer_name ?? '').toLowerCase().includes(q) ||
+            (s.crm_customer_code ?? '').toLowerCase().includes(q) ||
             (s.lifecycle ?? '').toLowerCase().includes(q) ||
             (s.rfm_code ?? '').toLowerCase().includes(q) ||
             s.source_batch_id.toLowerCase().includes(q) ||

@@ -5,6 +5,7 @@ from datetime import datetime
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import func, or_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api.database import get_db
@@ -18,6 +19,7 @@ from api.models import (
     User,
 )
 from api.security import require_roles
+from services.data.ingestion.source_tables import SOURCE_TABLES
 
 router = APIRouter(prefix="/customers/golden", tags=["golden customer 360"])
 READ_ROLES = ("admin", "analyst", "campaign_manager", "operator")
@@ -43,6 +45,40 @@ class GoldenCustomerResponse(BaseModel):
     crm_customer_name: str | None = None
     crm_customer_code: str | None = None
     identity_mapping_status: str = "UNLINKED"
+
+
+def _lookup_source_crm_identity(
+    db: Session, profile: ProfileSnapshot
+) -> tuple[str, str] | None:
+    """Read-only minimal name projection from source.crm_customers via exact
+    persisted identity.source_identity_mapping (no phone/email PII projected).
+    """
+    source_crm = SOURCE_TABLES["crm_customers"]
+    try:
+        with db.begin_nested():
+            row = db.execute(
+                select(source_crm.c.crm_customer_id, source_crm.c.full_name)
+                .join(
+                    SourceIdentityMapping,
+                    SourceIdentityMapping.source_customer_id
+                    == source_crm.c.crm_customer_id,
+                )
+                .where(
+                    SourceIdentityMapping.golden_customer_id
+                    == profile.golden_customer_id,
+                    SourceIdentityMapping.source_batch_id == profile.source_batch_id,
+                    SourceIdentityMapping.registry_version
+                    == profile.identity_registry_version,
+                    source_crm.c.source_batch_id == profile.source_batch_id,
+                )
+                .order_by(SourceIdentityMapping.source_customer_id.asc())
+                .limit(1)
+            ).first()
+    except SQLAlchemyError:
+        return None
+    if row is None:
+        return None
+    return (str(row[0]), str(row[1]))
 
 
 def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
@@ -71,6 +107,18 @@ def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
         .order_by(Customer.id.asc())
         .limit(1)
     ).first()
+    crm_customer_name: str | None = None
+    crm_customer_code: str | None = None
+    identity_mapping_status = "UNLINKED"
+    if crm_customer is not None:
+        crm_customer_name = crm_customer.full_name
+        crm_customer_code = crm_customer.customer_code
+        identity_mapping_status = "MAPPED_CRM"
+    else:
+        source_identity = _lookup_source_crm_identity(db, profile)
+        if source_identity is not None:
+            crm_customer_code, crm_customer_name = source_identity
+            identity_mapping_status = "MAPPED_SOURCE"
     return GoldenCustomerResponse(
         golden_customer_id=profile.golden_customer_id,
         cutoff_at=profile.cutoff_at,
@@ -86,9 +134,9 @@ def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
         renewal_count=profile.renewal_count,
         lifecycle=segment.lifecycle if segment else None,
         rfm_code=segment.rfm_code if segment else None,
-        crm_customer_name=crm_customer.full_name if crm_customer else None,
-        crm_customer_code=crm_customer.customer_code if crm_customer else None,
-        identity_mapping_status="MAPPED_CRM" if crm_customer else "UNLINKED",
+        crm_customer_name=crm_customer_name,
+        crm_customer_code=crm_customer_code,
+        identity_mapping_status=identity_mapping_status,
     )
 
 
