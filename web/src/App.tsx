@@ -34,7 +34,6 @@ import {
   X,
 } from 'lucide-react'
 import { api, ApiError, getStoredToken, storeToken } from './api'
-import type { ApiFixtureCustomer } from './api'
 import { GoldenSnapshotsPanel } from './GoldenSnapshotsPanel'
 import { GovernancePage, type GovernanceTab } from './components/GovernancePage'
 import { describeAuditEvent, formatActualTimestamp } from './auditDescriptions'
@@ -217,39 +216,6 @@ function mapGoldenSnapshotToCustomer(snapshot: ApiGoldenCustomer, index: number)
     status: snapshot.identity_status,
     isGoldenSnapshot: true,
     goldenSnapshot: snapshot,
-  }
-}
-
-function mapFixtureCustomer(row: ApiFixtureCustomer, index: number): Customer {
-  const colors = ['dark', 'accent'] as const
-  const safeName = (row.full_name || '').trim() || row.crm_customer_id || 'Pelanggan'
-  return {
-    apiId: -(index + 1),
-    id: row.crm_customer_id,
-    name: safeName,
-    initials: safeName
-      .split(/\s+/)
-      .slice(0, 2)
-      .map((part) => part[0] ?? '')
-      .join('')
-      .toUpperCase(),
-    segment: row.segment || 'Belum tersedia',
-    value:
-      row.ltv === null || typeof row.ltv !== 'number' || Number.isNaN(row.ltv)
-        ? 'Nilai pelanggan: belum dihitung'
-        : new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(row.ltv),
-    ltv: row.ltv,
-    churnRisk: row.churn_risk,
-    goldenCustomerId: null,
-    lastSeen: formatCustomerDate(row.join_date, 'date'),
-    email: '',
-    since: formatCustomerDate(row.join_date, 'monthYear'),
-    nextBest: row.next_best_action ?? 'Belum ada rekomendasi',
-    color: colors[index % colors.length],
-    city: row.city,
-    branchCode: row.preferred_branch_code,
-    status: row.status,
-    isFixtureSample: true,
   }
 }
 
@@ -476,7 +442,7 @@ function App() {
   const [dbCustomers, setDbCustomers] = useState<Customer[]>([])
   const [goldenSnapshots, setGoldenSnapshots] = useState<ApiGoldenCustomer[]>([])
   const [modelRuns, setModelRuns] = useState<ApiModelPredictionRun[]>([])
-  const [preferredCustomerSource, setPreferredCustomerSource] = useState<'database' | 'golden' | 'fixture'>('database')
+  const [preferredCustomerSource, setPreferredCustomerSource] = useState<'database' | 'golden'>('database')
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
   const [search, setSearch] = useState('')
   const [campaigns, setCampaigns] = useState<Campaign[]>([])
@@ -1646,7 +1612,13 @@ function Dashboard({
         <div className="panel-heading">
           <div>
             <span className="panel-kicker">MODEL &amp; TATA KELOLA</span>
-            <h2>Ringkasan Model &amp; Status Approval ({canAccessModels ? modelRuns.length : 'Terbatas'})</h2>
+            <h2>
+              Ringkasan Model &amp; Status Approval (
+              {canAccessModels
+                ? modelRuns.filter((r) => !r.model_version.toUpperCase().startsWith('SINTETIS')).length
+                : 'Terbatas'}
+              )
+            </h2>
           </div>
           {canAccessModels && (
             <button className="button button-secondary" onClick={() => onNavigate('models')}>
@@ -1656,29 +1628,34 @@ function Dashboard({
         </div>
         {!canAccessModels ? (
           <div className="empty-state">Ringkasan model hanya dapat diakses oleh peran admin atau analyst.</div>
-        ) : modelRuns.length > 0 ? (
+        ) : modelRuns.filter((r) => !r.model_version.toUpperCase().startsWith('SINTETIS')).length > 0 ? (
           <div className="insight-list">
-            {modelRuns.slice(0, 4).map((run) => (
-              <div className="bar-stat-row" key={`model-run-${run.id}`}>
-                <div className="bar-stat-head">
-                  <b>
-                    {run.model_version} · {run.prediction_type}
-                  </b>
-                  <span>
-                    {run.serving_ready === true && run.usage_approved === true
-                      ? 'Disetujui & siap serving'
-                      : 'Model belum siap / belum disetujui'}
-                  </span>
+            {modelRuns
+              .filter((r) => !r.model_version.toUpperCase().startsWith('SINTETIS'))
+              .slice(0, 4)
+              .map((run) => (
+                <div className="bar-stat-row" key={`model-run-${run.id}`}>
+                  <div className="bar-stat-head">
+                    <b>
+                      {run.model_version} · {run.prediction_type}
+                    </b>
+                    <span>
+                      {run.serving_ready === true && run.usage_approved === true
+                        ? 'Disetujui & siap serving'
+                        : 'Model belum siap / belum disetujui'}
+                    </span>
+                  </div>
+                  <small style={{ color: 'var(--text-secondary)' }}>
+                    Baris: {run.record_count.toLocaleString('id-ID')} · Review: <b>{run.review_status}</b> · Izin pakai:{' '}
+                    <b>{run.usage_approved === true ? 'Disetujui' : 'Belum disetujui'}</b>
+                  </small>
                 </div>
-                <small style={{ color: 'var(--text-secondary)' }}>
-                  Baris: {run.record_count.toLocaleString('id-ID')} · Review: <b>{run.review_status}</b> · Izin pakai:{' '}
-                  <b>{run.usage_approved === true ? 'Disetujui' : 'Belum disetujui'}</b>
-                </small>
-              </div>
-            ))}
+              ))}
           </div>
         ) : (
-          <div className="empty-state">Belum ada prediction run model yang tercatat di sistem.</div>
+          <div className="empty-state">
+            Model belum siap: belum ada prediction run model produksi yang valid dan disetujui (run sintetis/demo tidak ditampilkan di ringkasan produksi).
+          </div>
         )}
       </article>
 
@@ -1749,14 +1726,14 @@ function CustomerPage({
   token: string
   customers: Customer[]
   goldenSnapshots: ApiGoldenCustomer[]
-  initialSource?: 'database' | 'golden' | 'fixture'
+  initialSource?: 'database' | 'golden'
   selected: Customer | null
   provenance: Record<string, unknown> | null
   onSelect: (customer: Customer) => void
   search: string
   onSearch: (value: string) => void
 }) {
-  const [dataSource, setDataSource] = useState<'database' | 'golden' | 'fixture'>(initialSource)
+  const [dataSource, setDataSource] = useState<'database' | 'golden'>(initialSource)
   const [segmentFilter, setSegmentFilter] = useState('all')
   const [batchFilter, setBatchFilter] = useState('all')
   const [statusFilter, setStatusFilter] = useState('all')
@@ -1767,7 +1744,6 @@ function CustomerPage({
   const [pageIndex, setPageIndex] = useState(0)
   const [refreshTick, setRefreshTick] = useState(0)
   const pageSize = 10
-  const usingFixtureCatalog = dataSource === 'fixture'
   const usingGoldenCatalog = dataSource === 'golden'
 
   useEffect(() => {
@@ -1834,7 +1810,7 @@ function CustomerPage({
       }
     }
 
-    if (!usingFixtureCatalog && !appliedSearch && segmentFilter === 'all' && refreshTick === 0) {
+    if (!appliedSearch && segmentFilter === 'all' && refreshTick === 0) {
       setRows(initialRows)
       setSearchError('')
       setSearchLoading(false)
@@ -1844,30 +1820,21 @@ function CustomerPage({
     setSearchLoading(true)
     setSearchError('')
     const goldenById = new Map(goldenSnapshots.map((s) => [s.golden_customer_id, s]))
-    const requestPromise = usingFixtureCatalog
-      ? api
-          .fixtureCustomers(token, {
-            q: appliedSearch || undefined,
-            segment: segmentFilter === 'all' ? undefined : segmentFilter,
-            limit: 100,
-            offset: 0,
-          })
-          .then((res) => res.items.map(mapFixtureCustomer))
-      : api
-          .customers(token, {
-            q: appliedSearch || undefined,
-            segment: segmentFilter === 'all' ? undefined : segmentFilter,
-            limit: 200,
-          })
-          .then((apiRows) =>
-            apiRows.map((row) => {
-              const mapped = mapCustomer(row)
-              if (mapped.goldenCustomerId && goldenById.has(mapped.goldenCustomerId)) {
-                mapped.goldenSnapshot = goldenById.get(mapped.goldenCustomerId) ?? null
-              }
-              return mapped
-            }),
-          )
+    const requestPromise = api
+      .customers(token, {
+        q: appliedSearch || undefined,
+        segment: segmentFilter === 'all' ? undefined : segmentFilter,
+        limit: 200,
+      })
+      .then((apiRows) =>
+        apiRows.map((row) => {
+          const mapped = mapCustomer(row)
+          if (mapped.goldenCustomerId && goldenById.has(mapped.goldenCustomerId)) {
+            mapped.goldenSnapshot = goldenById.get(mapped.goldenCustomerId) ?? null
+          }
+          return mapped
+        }),
+      )
 
     void requestPromise
       .then((mapped) => {
@@ -1894,7 +1861,6 @@ function CustomerPage({
     initialRows,
     goldenSnapshots,
     refreshTick,
-    usingFixtureCatalog,
     usingGoldenCatalog,
   ])
 
@@ -2010,27 +1976,11 @@ function CustomerPage({
           >
             Golden Snapshot ({goldenSnapshots.length})
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={usingFixtureCatalog}
-            className={usingFixtureCatalog ? 'selected' : ''}
-            onClick={() => {
-              setDataSource('fixture')
-              setSegmentFilter('all')
-              setBatchFilter('all')
-              setStatusFilter('all')
-              setPageIndex(0)
-            }}
-          >
-            Sampel Sintetis (Fixture Legacy)
-          </button>
         </div>
       </div>
 
       {usingGoldenCatalog && goldenSnapshots[0] && (
         <div className="provenance-strip" role="status" style={{ marginBottom: 14 }}>
-          <span className="provenance-pill provenance-pill-synthetic">SINTETIS — hasil generator</span>
           <span className="provenance-pill provenance-pill-provisional">
             Status: {goldenSnapshots[0].identity_status}
           </span>
@@ -2043,18 +1993,6 @@ function CustomerPage({
           <span className="provenance-pill">
             Cutoff: {formatCustomerDate(goldenSnapshots[0].cutoff_at, 'date')}
           </span>
-        </div>
-      )}
-
-      {usingFixtureCatalog && (
-        <div className="notice-banner" role="status" style={{ marginBottom: 14 }}>
-          <AlertTriangle size={18} />
-          <div>
-            <b>Sampel Sintetis (Fixture Legacy) — Bukan Data Pelanggan Aktual</b>
-            <p>
-              Daftar ini dibaca dari berkas statis <code>fixtures/intg_v1/crm_customers.csv</code> (maks. 100 baris), bukan data database sistem maupun hasil publish Golden Customer PR #94.
-            </p>
-          </div>
         </div>
       )}
 
@@ -2101,7 +2039,7 @@ function CustomerPage({
                 <option value="all">
                   {usingGoldenCatalog
                     ? `Semua lifecycle (${goldenSnapshots.length})`
-                    : `Semua segmen (${usingFixtureCatalog ? rows.length : initialRows.length})`}
+                    : `Semua segmen (${initialRows.length})`}
                 </option>
                 {segments.map((segment) => (
                   <option key={segment} value={segment}>
@@ -2169,7 +2107,9 @@ function CustomerPage({
             <div className="empty-state">
               {appliedSearch
                 ? `Tidak ada pelanggan dengan kata kunci “${appliedSearch}”.`
-                : 'Belum ada customer pada filter ini.'}
+                : usingGoldenCatalog
+                  ? 'Belum ada Golden Snapshot yang tersedia pada database aplikasi.'
+                  : 'Belum ada data pelanggan CRM asli pada database Production (data sintetis/demo disembunyikan). Hubungkan sumber CRM asli untuk menampilkan profil pelanggan.'}
               {(appliedSearch || segmentFilter !== 'all') && (
                 <div style={{ marginTop: 10 }}>
                   <button

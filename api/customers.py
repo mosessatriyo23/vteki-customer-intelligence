@@ -1,4 +1,5 @@
 import csv
+import os
 from datetime import datetime
 from functools import lru_cache
 from pathlib import Path
@@ -65,12 +66,26 @@ def list_customers(
     churn_risk: str | None = Query(default=None, max_length=32, pattern=r"^[^\x00]*$"),
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0, le=2_147_483_647),
+    exclude_synthetic: bool | None = Query(default=None),
     db: Session = Depends(get_db),
     _: User = Depends(
         require_roles("admin", "analyst", "campaign_manager", "operator")
     ),
 ) -> list[Customer]:
+    is_production = (
+        os.getenv("VERCEL") == "1"
+        or os.getenv("APP_ENV", "").strip().lower() == "production"
+    )
+    should_exclude_synthetic = (
+        is_production if exclude_synthetic is None else exclude_synthetic
+    )
     query = db.query(Customer).filter(Customer.is_demo.is_(False))
+    if should_exclude_synthetic:
+        query = query.filter(
+            ~Customer.customer_code.ilike("SINTETIS%"),
+            ~Customer.full_name.ilike("SINTETIS%"),
+            ~Customer.segment.ilike("SINTETIS%"),
+        )
     cleaned_q = q.strip() if q else ""
     if cleaned_q:
         search_pattern = f"%{_escape_like(cleaned_q)}%"
