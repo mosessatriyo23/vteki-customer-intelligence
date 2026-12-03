@@ -22,10 +22,10 @@ Pemeriksaan jaringan (baca saja): daftar run CI GitHub, `GET /api/health` produk
 
 ## Cara membedakan dua sumber di UI
 
-1. **Profil Pelanggan 360 (daftar CRM)** memakai data statis dari `fixtures/intg_v1/crm_customers.csv`, tanpa membaca DB. Ciri: kolom nilai berisi "Nilai pelanggan: belum dihitung", risiko churn kosong, rekomendasi "Belum ada rekomendasi", tidak ada Golden ID. Kunci utamanya CRM Customer ID. Provenance tidak dimuat.
+1. **Profil Pelanggan 360 (daftar CRM)** bersifat fixture-first dengan fallback DB: App memanggil endpoint fixture dan pelanggan DB, lalu memakai fixture jika tersedia; bila gagal/kosong dapat memakai pelanggan DB. Untuk baris dengan `isFixtureSample=true`, sumbernya `fixtures/intg_v1/crm_customers.csv`: nilai belum dihitung, churn/rekomendasi/Golden ID kosong, kunci CRM Customer ID dan tanpa provenance. Pastikan sumber runtime sebelum menjelaskan screenshot; kode wiring saja tidak membuktikan sumber baris yang tampil.
 2. **Panel "Golden Customer Snapshot"** memakai data DB lewat API. Ciri: kolom Golden ID, cutoff, retained revenue, lifecycle, lencana status identitas. `SEMENTARA` = PROVISIONAL, `DISETUJUI` = APPROVED. Tombol "Lihat" provenance hanya untuk peran yang berhak.
-3. **Bahaya salah baca:** kedua daftar sama-sama berisi sekitar 100 pelanggan sintetis. Jangan menyebut daftar CRM sebagai hasil Golden/model. **Saran perbaikan UI (tidak dikerjakan):** label eksplisit "Sampel fixture CRM, bukan Golden" di halaman Profil. Kode saat ini tidak punya label itu. Teksnya masih "profil ... langsung dari sistem".
-4. Ucapkan saat demo: "daftar ini dari berkas CRM sintetis; Golden tampil di panel terpisah dan masih SEMENTARA."
+3. **Bahaya salah baca:** fixture tersedia hingga 100 baris sintetis; paket Golden menghasilkan 100 baris offline, tetapi jumlah runtime panel DB belum terverifikasi. Jangan menyebut daftar CRM sebagai hasil Golden/model. **Saran perbaikan UI (tidak dikerjakan):** label eksplisit "Sampel fixture CRM, bukan Golden" di halaman Profil. Kode saat ini tidak punya label itu. Teksnya masih "profil ... langsung dari sistem".
+4. Jika runtime sudah memastikan mode fixture, ucapkan: "daftar ini dari berkas CRM sintetis". Jika memakai fallback DB, sebut sumber DB. Untuk panel Golden, hanya nyatakan jumlah dan status SEMENTARA sesuai hasil read-back yang benar-benar ditampilkan.
 
 ## Pemeriksaan freeze
 
