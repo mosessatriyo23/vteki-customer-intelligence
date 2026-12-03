@@ -1741,6 +1741,9 @@ function CustomerPage({
   const [rows, setRows] = useState<Customer[]>(initialRows)
   const [searchLoading, setSearchLoading] = useState(false)
   const [searchError, setSearchError] = useState('')
+  const [exporting, setExporting] = useState(false)
+  const [exportNotice, setExportNotice] = useState('')
+  const [exportError, setExportError] = useState('')
   const [pageIndex, setPageIndex] = useState(0)
   const [refreshTick, setRefreshTick] = useState(0)
   const pageSize = 10
@@ -1908,29 +1911,123 @@ function CustomerPage({
     setRefreshTick((tick) => tick + 1)
   }
 
-  function exportCustomers() {
-    const quote = (value: string | number | null | undefined) => `"${String(value ?? '').replaceAll('"', '""')}"`
-    const csv = [
-      ['crm_customer_id', 'full_name', 'segment', 'ltv_idr', 'churn_risk', 'city', 'preferred_branch_code', 'status'],
-      ...visibleRows.map((customer) => [
-        customer.id,
-        customer.name,
-        customer.segment,
-        customer.ltv ?? 'Belum tersedia',
-        customer.churnRisk ?? 'Belum tersedia',
-        customer.city ?? '',
-        customer.branchCode ?? '',
-        customer.status ?? '',
-      ]),
-    ]
-      .map((line) => line.map(quote).join(','))
-      .join('\r\n')
-    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8' }))
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'vteki-customers.csv'
-    link.click()
-    URL.revokeObjectURL(url)
+  async function exportCustomers() {
+    setExporting(true)
+    setExportError('')
+    setExportNotice('')
+    const sanitizeCsvCell = (value: string | number | null | undefined) => {
+      const raw = String(value ?? '')
+      const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw
+      return `"${neutralized.replaceAll('"', '""')}"`
+    }
+
+    try {
+      let headers: string[]
+      let dataLines: Array<Array<string | number | null | undefined>>
+      let filename: string
+
+      if (usingGoldenCatalog) {
+        const fetched = await api.goldenCustomers(token, {
+          limit: 200,
+          source_batch_id: batchFilter === 'all' ? undefined : batchFilter,
+          identity_status: statusFilter === 'all' ? undefined : statusFilter,
+        })
+        const q = appliedSearch.toLowerCase()
+        const filtered = fetched.filter((s) => {
+          if (segmentFilter !== 'all' && (s.lifecycle || 'Belum tersedia') !== segmentFilter) return false
+          if (!q) return true
+          return (
+            s.golden_customer_id.toLowerCase().includes(q) ||
+            (s.crm_customer_name ?? '').toLowerCase().includes(q) ||
+            (s.lifecycle ?? '').toLowerCase().includes(q) ||
+            (s.rfm_code ?? '').toLowerCase().includes(q) ||
+            s.source_batch_id.toLowerCase().includes(q) ||
+            s.identity_status.toLowerCase().includes(q)
+          )
+        })
+        headers = [
+          'golden_customer_id',
+          'crm_customer_name',
+          'crm_customer_code',
+          'identity_status',
+          'lifecycle',
+          'rfm_code',
+          'transaction_count',
+          'retained_revenue_idr',
+          'visit_count',
+          'renewal_count',
+          'cutoff_at',
+          'source_batch_id',
+        ]
+        dataLines = filtered.map((s) => [
+          s.golden_customer_id,
+          s.crm_customer_name ?? 'Nama pelanggan belum terhubung',
+          s.crm_customer_code ?? '',
+          s.identity_status,
+          s.lifecycle ?? 'Belum tersedia',
+          s.rfm_code ?? 'Belum tersedia',
+          s.transaction_count,
+          s.retained_revenue,
+          s.visit_count,
+          s.renewal_count,
+          s.cutoff_at,
+          s.source_batch_id,
+        ])
+        filename = 'vteki-golden-customers.csv'
+      } else {
+        const apiRows = await api.customers(token, {
+          q: appliedSearch || undefined,
+          segment: segmentFilter === 'all' ? undefined : segmentFilter,
+          limit: 200,
+        })
+        const mapped = apiRows.map(mapCustomer)
+        headers = [
+          'crm_customer_id',
+          'full_name',
+          'segment',
+          'nilai_pelanggan',
+          'golden_customer_id',
+          'tercatat',
+        ]
+        dataLines = mapped.map((customer) => [
+          customer.id,
+          customer.name,
+          customer.segment,
+          customer.value,
+          customer.goldenCustomerId ?? 'Belum tersedia',
+          customer.lastSeen,
+        ])
+        filename = 'vteki-customers.csv'
+      }
+
+      const csv = [headers, ...dataLines]
+        .map((line) => line.map(sanitizeCsvCell).join(','))
+        .join('\r\n')
+      const blob = new Blob([`\uFEFF${csv}\r\n`], { type: 'text/csv;charset=utf-8' })
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      link.style.display = 'none'
+      document.body.appendChild(link)
+      link.click()
+      document.body.removeChild(link)
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000)
+
+      setExportNotice(
+        dataLines.length === 0
+          ? `Ekspor CSV selesai (0 baris data — file ${filename} hanya berisi header sesuai filter aktif).`
+          : `Ekspor CSV berhasil: ${dataLines.length.toLocaleString('id-ID')} pelanggan diekspor ke ${filename}.`,
+      )
+    } catch (failure: unknown) {
+      setExportError(
+        failure instanceof Error
+          ? `Gagal mengekspor CSV: ${failure.message}`
+          : 'Gagal mengekspor CSV pelanggan dari API.',
+      )
+    } finally {
+      setExporting(false)
+    }
   }
 
   return (
@@ -1940,11 +2037,27 @@ function CustomerPage({
         title="Profil Pelanggan 360"
         subtitle="Tampilan profil pelanggan dari database sistem, identitas pelanggan terpadu (D4), dan riwayat asal data langsung dari API."
         action={
-          <button className="button button-primary" onClick={exportCustomers} disabled={visibleRows.length === 0}>
-            <Download size={15} /> Ekspor CSV
+          <button
+            type="button"
+            className="button button-primary"
+            onClick={() => void exportCustomers()}
+            disabled={exporting}
+          >
+            <Download size={15} /> {exporting ? 'Mengekspor…' : 'Ekspor CSV'}
           </button>
         }
       />
+
+      {exportError && (
+        <div className="api-alert" role="alert" style={{ marginBottom: 12 }}>
+          <span>{exportError}</span>
+        </div>
+      )}
+      {exportNotice && (
+        <div className="sync-note" role="status" style={{ marginBottom: 12 }}>
+          {exportNotice}
+        </div>
+      )}
 
       <div className="campaign-toolbar" style={{ marginBottom: 14 }}>
         <div className="filter-tabs" role="tablist" aria-label="Sumber data pelanggan">
