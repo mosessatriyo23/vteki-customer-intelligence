@@ -103,6 +103,82 @@ def _insert_audit_event(connection, correlation_id: str) -> int:
     ).scalar_one()
 
 
+def test_postgres_synthetic_preflight_rejects_changed_coverage(pg_engine: Engine):
+    """A privileged coverage rewrite is not the migration seed, even with valid dates."""
+    from scripts.run_synthetic_isolated_publish import run
+
+    with pg_engine.connect() as connection:
+        outer = connection.begin()
+        try:
+            # Simulate a privileged rewrite in this rollback-only CI transaction.
+            connection.execute(text("SET LOCAL session_replication_role = replica"))
+            connection.execute(
+                text(
+                    "UPDATE identity.identity_history_coverage "
+                    "SET coverage_started_at = coverage_started_at - interval '1 day'"
+                )
+            )
+            connection.execute(text("SET LOCAL session_replication_role = origin"))
+            with pytest.raises(ValueError, match="EMPTY.*identity_history_coverage"):
+                run(sessionmaker(bind=connection), isolated_database=True)
+        finally:
+            if outer.is_active:
+                outer.rollback()
+
+
+def test_postgres_synthetic_isolated_publish_and_repeat_rejection(pg_engine: Engine):
+    """Pinned PR94 package, real PG services; rollback only the test-owned transaction."""
+    from scripts.run_synthetic_isolated_publish import run
+
+    with pg_engine.connect() as connection:
+        outer = connection.begin()
+        try:
+            factory = sessionmaker(bind=connection)
+            evidence = run(factory, isolated_database=True)
+            assert evidence["readback_verified"] is True
+            assert evidence["governance_status"] == "PROVISIONAL"
+            assert evidence["mapped_sources"] == 100
+            assert evidence["profile_count"] == evidence["segmentation_count"] == 100
+            assert evidence["source_counts"] == {
+                "branches.csv": 20,
+                "catalogue_items.csv": 160,
+                "crm_customers.csv": 100,
+                "transactions.csv": 803,
+                "transaction_items.csv": 2045,
+                "app_events.csv": 131,
+                "service_cases.csv": 4,
+                "consent_events.csv": 400,
+                "membership_events.csv": 123,
+                "customer_visits.csv": 375,
+            }
+            before = (
+                connection.execute(
+                    text("SELECT row_to_json(b)::text FROM stg.ingestion_batches b")
+                )
+                .scalars()
+                .all()
+            )
+            with pytest.raises(ValueError, match="EMPTY isolated"):
+                run(factory, isolated_database=True)
+            after = (
+                connection.execute(
+                    text("SELECT row_to_json(b)::text FROM stg.ingestion_batches b")
+                )
+                .scalars()
+                .all()
+            )
+            assert after == before
+            assert (
+                connection.execute(
+                    text("SELECT count(*) FROM customer360.profile_snapshots")
+                ).scalar_one()
+                == 100
+            )
+        finally:
+            if outer.is_active:
+                outer.rollback()
+
+
 def test_postgres_schemas_indexes_and_contract_constraints(pg_engine: Engine):
     inspector = inspect(pg_engine)
     schemas = set(inspector.get_schema_names())

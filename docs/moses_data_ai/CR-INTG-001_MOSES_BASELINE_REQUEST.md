@@ -31,7 +31,7 @@ SHA-256 JSON kanonik dihitung ulang pada pengajuan ini dengan metode baseline (s
 
 ## K-12 bukan file JSON Schema
 
-K-12 saat ini adalah fixture legacy `fixtures/intg_v1/`, bukan `contracts/K-12*.json`. Manifestnya menyimpan checksum sembilan CSV sumber dan metadata ground truth; ground truth tidak boleh menjadi input serving atau dibagikan sebagai pemetaan identitas. SHA-256 byte manifest: `16cd9abdfb8a195ae98fb05649a39c6fbd75c020c4ef0e9f893dcdbbb11eed88` (metode berbeda dari hash kanonik schema; jangan dicampur).
+K-12 saat ini adalah fixture legacy `fixtures/intg_v1/`, bukan `contracts/K-12*.json`. Manifest `fixtures/intg_v1/generation_manifest.json` menyimpan checksum delapan CSV sumber dan metadata ground truth; ground truth tidak boleh menjadi input serving atau dibagikan sebagai pemetaan identitas. SHA-256 byte manifest: `16cd9abdfb8a195ae98fb05649a39c6fbd75c020c4ef0e9f893dcdbbb11eed88` (metode berbeda dari hash kanonik schema; jangan dicampur).
 
 Keputusan yang diminta: izinkan entri fixture terpisah (path, hash manifest, metode hash, versi) serta tes checksum CSV sumber, atau tetapkan format lain melalui CR ini. Jangan membuat schema K-12 kosong hanya demi jumlah dua belas. Paket demo schema-v2 PR #94 adalah turunan `inbound/2026-09-06`, **bukan** pengganti diam-diam fixture K-12 legacy. Format baru tidak ditambahkan ke manifest sebelum keputusan tertulis.
 
