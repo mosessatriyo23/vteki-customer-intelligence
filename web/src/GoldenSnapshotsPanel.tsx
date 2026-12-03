@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { Check, Copy } from 'lucide-react'
 import { api, type ApiGoldenCustomer } from './api'
 
 const currency = new Intl.NumberFormat('id-ID', {
@@ -15,8 +16,21 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
   const [error, setError] = useState('')
   const [provenance, setProvenance] = useState<Record<string, unknown> | null>(null)
   const [selected, setSelected] = useState('')
+  const [copiedId, setCopiedId] = useState('')
   const [query, setQuery] = useState('')
   const [pageIndex, setPageIndex] = useState(0)
+
+  async function copyFullGoldenId(goldenId: string) {
+    try {
+      await navigator.clipboard.writeText(goldenId)
+      setCopiedId(goldenId)
+      window.setTimeout(() => {
+        setCopiedId((current) => (current === goldenId ? '' : current))
+      }, 2000)
+    } catch {
+      setCopiedId('')
+    }
+  }
 
   async function loadSnapshots(activeToken: string) {
     setLoading(true)
@@ -87,7 +101,7 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
       <div className="panel-heading">
         <div>
           <span className="panel-kicker">ID PELANGGAN TERPADU · D4</span>
-          <h2>Golden Customer Snapshot</h2>
+          <h2>Golden Customer — Snapshot PostgreSQL</h2>
           <p className="data-note">
             Data hasil pencocokan identitas pelanggan. Status SEMENTARA berarti belum disetujui.
           </p>
@@ -136,7 +150,7 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
             <table className="customer-table">
               <thead>
                 <tr>
-                  <th>Golden ID</th>
+                  <th>ID pelanggan terpadu</th>
                   <th>Cutoff</th>
                   <th>Retained revenue (IDR)</th>
                   <th>Lifecycle</th>
@@ -148,7 +162,18 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
                 {paged.map((row) => (
                   <tr key={row.golden_customer_id}>
                     <td>
-                      <code>{row.golden_customer_id}</code>
+                      <span className="golden-id-kv">
+                        <code title={row.golden_customer_id}>{row.golden_customer_id.slice(0, 8)}</code>
+                        <button
+                          type="button"
+                          className="copy-inline-btn"
+                          aria-label={`Salin ID pelanggan terpadu ${row.golden_customer_id}`}
+                          onClick={() => void copyFullGoldenId(row.golden_customer_id)}
+                        >
+                          {copiedId === row.golden_customer_id ? <Check size={12} /> : <Copy size={12} />}
+                          {copiedId === row.golden_customer_id ? 'Tersalin' : 'Salin'}
+                        </button>
+                      </span>
                     </td>
                     <td>{new Date(row.cutoff_at).toLocaleDateString('id-ID')}</td>
                     <td>{currency.format(row.retained_revenue)}</td>
