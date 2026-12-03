@@ -3,6 +3,7 @@ import math
 import threading
 import time
 from collections import deque
+from functools import lru_cache
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -33,9 +34,11 @@ from api.validation import email_field
 router = APIRouter(prefix="/auth", tags=["auth"])
 logger = logging.getLogger("api.auth")
 
-# Constant-time fallback hash used when an account does not exist or is inactive
-# so response timing does not leak whether an email is registered.
-_DUMMY_PASSWORD_HASH = hash_password("vteki-dummy-constant-time-secret-check")
+
+@lru_cache(maxsize=1)
+def _get_dummy_password_hash() -> str:
+    """Lazy constant-time fallback hash (bcrypt 12 rounds) so cold-start imports stay fast."""
+    return hash_password("vteki-dummy-constant-time-secret-check")
 
 
 class LoginRateLimiter:
@@ -133,6 +136,7 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     expires_in: int
+    user: "UserResponse | None" = None
 
 
 class UserCreate(BaseModel, extra="ignore"):
@@ -147,6 +151,9 @@ class UserResponse(BaseModel):
     id: int
     email: EmailStr = email_field()
     roles: list[str]
+
+
+TokenResponse.model_rebuild()
 
 
 @router.post("/login", response_model=TokenResponse)
@@ -189,7 +196,7 @@ def login(
 
     if user is None or not user.is_active:
         try:
-            verify_password(payload.password, _DUMMY_PASSWORD_HASH)
+            verify_password(payload.password, _get_dummy_password_hash())
         except Exception:
             pass
         login_rate_limiter.record_failure(client_ip=client_ip, email=normalized_email)
@@ -224,6 +231,11 @@ def login(
         return TokenResponse(
             access_token=create_access_token(user),
             expires_in=int(ACCESS_TOKEN_TTL.total_seconds()),
+            user=UserResponse(
+                id=user.id,
+                email=user.email,
+                roles=sorted(role.name for role in user.roles),
+            ),
         )
     except Exception as error:
         log_safe_exception(logger, request=request, stage="jwt_creation", error=error)

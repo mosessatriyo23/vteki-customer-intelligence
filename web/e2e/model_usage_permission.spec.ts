@@ -118,7 +118,7 @@ function mockRun(options: MockOptions = {}) {
 async function openModelRun(page: Page) {
   await page.goto('/')
   await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible()
-  await page.getByRole('navigation', { name: 'Main navigation' }).getByText('Review model Moses').click()
+  await page.getByRole('navigation', { name: 'Main navigation' }).getByText('Review Model').click()
   await page.getByRole('button', { name: /SINTETIS-churn-demo-1/ }).click()
 }
 

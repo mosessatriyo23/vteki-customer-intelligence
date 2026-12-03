@@ -1,4 +1,7 @@
+import csv
 from datetime import datetime
+from functools import lru_cache
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
@@ -89,6 +92,115 @@ def list_customers(
     if cleaned_churn_risk:
         query = query.filter(Customer.churn_risk == cleaned_churn_risk)
     return query.order_by(Customer.id.desc()).offset(offset).limit(limit).all()
+
+
+FIXTURE_CUSTOMERS_PATH = (
+    Path(__file__).resolve().parent.parent
+    / "fixtures"
+    / "intg_v1"
+    / "crm_customers.csv"
+)
+FIXTURE_SAMPLE_LIMIT = 100
+
+
+class FixtureCustomerItem(BaseModel):
+    crm_customer_id: str
+    full_name: str
+    segment: str
+    city: str | None = None
+    preferred_branch_code: str | None = None
+    status: str | None = None
+    join_date: str | None = None
+    ltv: float | None = None
+    churn_risk: str | None = None
+    next_best_action: str | None = None
+
+
+class FixtureCustomerPageResponse(BaseModel):
+    total: int
+    catalog_total: int
+    offset: int
+    limit: int
+    segments: list[str]
+    items: list[FixtureCustomerItem]
+
+
+@lru_cache(maxsize=1)
+def _load_fixture_customers_100() -> tuple[FixtureCustomerItem, ...]:
+    if not FIXTURE_CUSTOMERS_PATH.is_file():
+        return ()
+    seen_ids: set[str] = set()
+    items: list[FixtureCustomerItem] = []
+    with FIXTURE_CUSTOMERS_PATH.open("r", encoding="utf-8", newline="") as handle:
+        reader = csv.DictReader(handle)
+        for row in reader:
+            cid = (row.get("crm_customer_id") or "").strip()
+            name = (row.get("full_name") or "").strip()
+            if not cid or not name or cid in seen_ids:
+                continue
+            seen_ids.add(cid)
+            tier = (row.get("membership_tier") or "").strip().upper() or "REGULAR"
+            items.append(
+                FixtureCustomerItem(
+                    crm_customer_id=cid,
+                    full_name=name,
+                    segment=tier,
+                    city=(row.get("city") or "").strip() or None,
+                    preferred_branch_code=(
+                        row.get("preferred_branch_code") or ""
+                    ).strip()
+                    or None,
+                    status=(row.get("status") or "").strip() or None,
+                    join_date=(row.get("join_date") or "").strip() or None,
+                    ltv=None,
+                    churn_risk=None,
+                    next_best_action=None,
+                )
+            )
+            if len(items) >= FIXTURE_SAMPLE_LIMIT:
+                break
+    return tuple(items)
+
+
+@router.get("/fixture-sample", response_model=FixtureCustomerPageResponse)
+def list_fixture_customers_sample(
+    q: str | None = Query(default=None, max_length=128, pattern=r"^[^\x00]*$"),
+    segment: str | None = Query(default=None, max_length=64, pattern=r"^[^\x00]*$"),
+    limit: int = Query(default=10, ge=1, le=100),
+    offset: int = Query(default=0, ge=0, le=100),
+    _: User = Depends(
+        require_roles("admin", "analyst", "campaign_manager", "operator")
+    ),
+) -> FixtureCustomerPageResponse:
+    catalog = _load_fixture_customers_100()
+    segments = sorted({item.segment for item in catalog})
+    filtered = list(catalog)
+    cleaned_q = q.strip().lower() if q else ""
+    if cleaned_q:
+        filtered = [
+            item
+            for item in filtered
+            if cleaned_q in item.full_name.lower()
+            or cleaned_q in item.crm_customer_id.lower()
+            or (item.city and cleaned_q in item.city.lower())
+            or (
+                item.preferred_branch_code
+                and cleaned_q in item.preferred_branch_code.lower()
+            )
+        ]
+    cleaned_segment = segment.strip().upper() if segment else ""
+    if cleaned_segment and cleaned_segment != "ALL":
+        filtered = [item for item in filtered if item.segment == cleaned_segment]
+    total = len(filtered)
+    page_items = filtered[offset : offset + limit]
+    return FixtureCustomerPageResponse(
+        total=total,
+        catalog_total=len(catalog),
+        offset=offset,
+        limit=limit,
+        segments=segments,
+        items=page_items,
+    )
 
 
 @router.get("/seed", include_in_schema=False)

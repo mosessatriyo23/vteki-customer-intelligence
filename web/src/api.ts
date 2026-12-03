@@ -25,6 +25,26 @@ export type ApiCustomer = {
   created_at: string
   golden_customer_id: string | null
 }
+export type ApiFixtureCustomer = {
+  crm_customer_id: string
+  full_name: string
+  segment: string
+  city: string | null
+  preferred_branch_code: string | null
+  status: string | null
+  join_date: string | null
+  ltv: number | null
+  churn_risk: string | null
+  next_best_action: string | null
+}
+export type ApiFixtureCustomerPage = {
+  total: number
+  catalog_total: number
+  offset: number
+  limit: number
+  segments: string[]
+  items: ApiFixtureCustomer[]
+}
 export type ApiGoldenCustomer = {
   golden_customer_id: string
   cutoff_at: string
@@ -187,8 +207,19 @@ async function request<T>(path: string, token?: string | null, init: RequestInit
 }
 
 export const api = {
-  login: (email: string, password: string) => request<{ access_token: string; token_type: string; expires_in: number }>('/auth/login', null, { method: 'POST', body: JSON.stringify({ email, password }) }),
+  login: (email: string, password: string) => request<{ access_token: string; token_type: string; expires_in: number; user?: ApiUser }>('/auth/login', null, { method: 'POST', body: JSON.stringify({ email, password }) }),
   me: (token: string) => request<ApiUser>('/auth/me', token),
+  fixtureCustomers: (
+    token: string,
+    opts: { q?: string; segment?: string; limit?: number; offset?: number } = {},
+  ) => {
+    const params = new URLSearchParams()
+    params.set('limit', String(opts.limit ?? 10))
+    if (opts.offset && opts.offset > 0) params.set('offset', String(opts.offset))
+    if (opts.q && opts.q.trim()) params.set('q', opts.q.trim())
+    if (opts.segment && opts.segment !== 'all') params.set('segment', opts.segment)
+    return request<ApiFixtureCustomerPage>(`/customers/fixture-sample?${params.toString()}`, token)
+  },
   customers: (
     token: string,
     queryOrOptions: string | { q?: string; segment?: string; limit?: number; offset?: number } = '',

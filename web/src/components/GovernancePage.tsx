@@ -5,10 +5,10 @@ import { api, type ApiAuditEvent, type ApiUser } from '../api'
 export type GovernanceTab = 'rbac' | 'schema' | 'security'
 
 const POSTGRES_SCHEMAS = [
-  { name: 'core', desc: 'Pengguna, peran RBAC, sesi autentikasi, dan master pelanggan aplikasi.' },
-  { name: 'gov', desc: 'Audit event append-only (gov.audit_event) dengan trigger penolak UPDATE/DELETE.' },
+  { name: 'core', desc: 'Pengguna, peran, dan data pelanggan utama' },
+  { name: 'gov', desc: 'Riwayat aktivitas yang tidak bisa diubah' },
   { name: 'source', desc: 'Rekaman sumber transaksi & event ingestion mentah.' },
-  { name: 'stg', desc: 'Staging & normalisasi data sebelum resolusi identitas.' },
+  { name: 'stg', desc: 'Data mentah yang dirapikan sebelum dicocokan' },
   { name: 'identity', desc: 'Golden Customer, source identity mapping, dan antrean manual review (D4).' },
   { name: 'customer360', desc: 'Snapshot Customer 360 dan retained revenue historis.' },
   { name: 'segmentation', desc: 'Definisi segmen pelanggan dan keanggotaan historis.' },
@@ -107,7 +107,7 @@ export function GovernancePage({
 
   const scopes = [
     { name: 'Baca data pelanggan, campaign, dan rekomendasi', roles: 'admin · analyst · campaign_manager · operator' },
-    { name: 'Tinjau model Moses dan baca audit detail', roles: 'admin · analyst' },
+    { name: 'Review Model dan baca audit detail', roles: 'admin · analyst' },
     { name: 'Putuskan manual review identitas', roles: 'admin · operator' },
     { name: 'Buat evaluasi NBA / proposal manual', roles: 'admin · analyst' },
     { name: 'Persetujuan campaign dan human override', roles: 'admin · campaign_manager' },
@@ -151,7 +151,7 @@ export function GovernancePage({
             className={activeTab === 'schema' ? 'selected' : ''}
             onClick={() => onTabChange('schema')}
           >
-            Skema Data
+            Struktur Data
           </button>
           <button
             type="button"
@@ -160,7 +160,7 @@ export function GovernancePage({
             className={activeTab === 'security' ? 'selected' : ''}
             onClick={() => onTabChange('security')}
           >
-            CI/CD &amp; Security
+            Keamanan Sistem
           </button>
         </div>
       </div>
@@ -316,13 +316,13 @@ export function GovernancePage({
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <span className="panel-kicker">ARSITEKTUR DATA POSTGRESQL</span>
-              <h2>12 Skema Terisolasi &amp; Tata Kelola Identitas</h2>
+              <span className="panel-kicker">STRUKTUR DATA</span>
+              <h2>Struktur Data</h2>
             </div>
             <Database size={20} />
           </div>
           <p className="data-note" style={{ marginTop: 0, marginBottom: 16 }}>
-            Dokumentasi arsitektur skema migrasi Alembic (head 0027). Data aktual pelanggan dan snapshot tetap diambil langsung melalui API.
+            Daftar kelompok data di sistem. Data pelanggan yang tampil di aplikasi tetap diambil langsung dari sistem.
           </p>
           <div className="schema-grid">
             {POSTGRES_SCHEMAS.map((schema) => (
@@ -339,18 +339,21 @@ export function GovernancePage({
         <section className="panel">
           <div className="panel-heading">
             <div>
-              <span className="panel-kicker">KEAMANAN &amp; KONTROL PIPELINE</span>
-              <h2>Kontrol Keamanan Platform &amp; CI/CD</h2>
+              <span className="panel-kicker">KEAMANAN SISTEM</span>
+              <h2>Pengamanan Sistem</h2>
             </div>
             <Lock size={20} />
           </div>
-          <p className="data-note" style={{ marginTop: 0, marginBottom: 16 }}>
-            Ringkasan kontrol keamanan yang diterapkan pada backend &amp; pipeline CI. Status live workflow GitHub Actions belum terhubung ke endpoint API.
+          <p className="data-note" style={{ marginTop: 0, marginBottom: 12 }}>
+            Ringkasan pengamanan yang sudah aktif
           </p>
+          <div className="notice-banner" role="status" style={{ marginBottom: 16 }}>
+            <span>Status proses pembaruan otomatis belum bisa ditampilkan</span>
+          </div>
           <div className="schema-grid">
             {SECURITY_CONTROLS.map((ctrl) => (
               <article className="schema-card" key={ctrl.title}>
-                <span className="panel-kicker">TERPASANG DI KODE</span>
+                <span className="panel-kicker">Aktif</span>
                 <h3 style={{ margin: '6px 0', fontSize: 15 }}>{ctrl.title}</h3>
                 <p>{ctrl.detail}</p>
               </article>

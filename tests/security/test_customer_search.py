@@ -160,3 +160,61 @@ def test_customer_search_filters_pagination_and_auth(search_env) -> None:
     assert page1.status_code == 200 and len(page1.json()) == 2
     assert page2.status_code == 200 and len(page2.json()) == 1
     assert {c["id"] for c in page1.json()}.isdisjoint({c["id"] for c in page2.json()})
+
+
+def test_fixture_customer_sample_returns_exact_100_unique_non_pii_records(
+    search_env,
+):
+    client, _ = search_env
+
+    # Requires authentication
+    assert client.get("/customers/fixture-sample").status_code == 401
+
+    login = client.post(
+        "/auth/login",
+        json={
+            "email": "search.analyst@example.com",
+            "password": "StrongSearchPassword#2026",
+        },
+    )
+    assert login.status_code == 200
+    assert login.json()["user"]["email"] == "search.analyst@example.com"
+    headers = {"Authorization": f"Bearer {login.json()['access_token']}"}
+
+    full = client.get("/customers/fixture-sample?limit=100&offset=0", headers=headers)
+    assert full.status_code == 200
+    body = full.json()
+    assert body["catalog_total"] == 100
+    assert body["total"] == 100
+    assert len(body["items"]) == 100
+
+    ids = [item["crm_customer_id"] for item in body["items"]]
+    assert len(set(ids)) == 100
+    for item in body["items"]:
+        assert not item["full_name"].upper().startswith("SINTETIS")
+        assert "phone_raw" not in item
+        assert "email_raw" not in item
+        assert "email" not in item
+        assert item["ltv"] is None
+
+    # Pagination 10 per page
+    p1 = client.get(
+        "/customers/fixture-sample?limit=10&offset=0", headers=headers
+    ).json()
+    p2 = client.get(
+        "/customers/fixture-sample?limit=10&offset=10", headers=headers
+    ).json()
+    assert len(p1["items"]) == 10 and len(p2["items"]) == 10
+    assert {x["crm_customer_id"] for x in p1["items"]}.isdisjoint(
+        {x["crm_customer_id"] for x in p2["items"]}
+    )
+
+    # Search by exact first customer name
+    first_name = body["items"][0]["full_name"]
+    matched = client.get(
+        "/customers/fixture-sample",
+        params={"q": first_name, "limit": 100},
+        headers=headers,
+    ).json()
+    assert matched["total"] >= 1
+    assert any(x["crm_customer_id"] == ids[0] for x in matched["items"])

@@ -33,16 +33,16 @@
   --tracking-wide: 0.08em;
   --tracking-wider: 0.11em;
 
-  /* Brand Colors (Official V-TEKI Company Profile 2026) */
-  --vteki-navy-950: #081224;
-  --vteki-navy-900: #0b2545;
-  --vteki-navy-800: #0e1a2f;
-  --vteki-navy-700: #132642;
-  --vteki-navy-600: #22375a;
+  /* Brand Colors — extracted from official V-TEKI website (https://www.v-teki.com/) */
+  --vteki-navy-950: #051c2c;
+  --vteki-navy-900: #051c2c;
+  --vteki-navy-800: #0b2940;
+  --vteki-navy-700: #113552;
+  --vteki-navy-600: #1e4260;
 
-  --vteki-blue-600: #1f70d1;
-  --vteki-blue-500: #2454c4;
-  --vteki-blue-400: #5aa9ff;
+  --vteki-blue-600: #2251ff;
+  --vteki-blue-500: #2251ff;
+  --vteki-blue-400: #5c7fff;
 
   --vteki-teal-600: #0e7c86;
   --vteki-cyan-400: #5ae0ff;
@@ -52,25 +52,25 @@
   --vteki-amber-400: #f5b855;
 
   /* Semantic Surfaces & Text */
-  --bg-canvas: #f4f7fb;
+  --bg-canvas: #fafafa;
   --bg-surface: #ffffff;
-  --bg-surface-subtle: #f8fafd;
-  --bg-surface-muted: #edf2f9;
-  --bg-sidebar: #0b2545;
-  --bg-sidebar-elevated: #132642;
+  --bg-surface-subtle: #f5f7f9;
+  --bg-surface-muted: #eeeeee;
+  --bg-sidebar: #051c2c;
+  --bg-sidebar-elevated: #0b2940;
   --bg-topbar: rgba(255, 255, 255, 0.96);
 
-  --text-primary: #0b2545;
+  --text-primary: #051c2c;
   --text-body: #1f2937;
   --text-secondary: #475569;
-  --text-muted: #64748b;
-  --text-on-dark: #f1f5fb;
-  --text-on-dark-muted: #9fb2cd;
+  --text-muted: #5b6b79;
+  --text-on-dark: #fafafa;
+  --text-on-dark-muted: #8a9aa8;
 
   /* Borders */
-  --border-subtle: #dde4ef;
-  --border-strong: #c3cfe0;
-  --border-dark: rgba(159, 178, 205, 0.18);
+  --border-subtle: #e5e7eb;
+  --border-strong: #c7d0d7;
+  --border-dark: rgba(138, 154, 168, 0.22);
 
   /* Semantic Status */
   --status-success-fg: #0e7c86;

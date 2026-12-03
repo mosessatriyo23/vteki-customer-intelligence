@@ -32,6 +32,7 @@ import {
   X,
 } from 'lucide-react'
 import { api, ApiError, getStoredToken, storeToken } from './api'
+import type { ApiFixtureCustomer } from './api'
 import { GoldenSnapshotsPanel } from './GoldenSnapshotsPanel'
 import { GovernancePage, type GovernanceTab } from './components/GovernancePage'
 import type {
@@ -77,6 +78,10 @@ type Customer = {
   since: string
   nextBest: string
   color: string
+  city?: string | null
+  branchCode?: string | null
+  status?: string | null
+  isFixtureSample?: boolean
 }
 
 type Campaign = {
@@ -150,6 +155,54 @@ function mapCustomer(row: ApiCustomer): Customer {
     since: new Intl.DateTimeFormat('id-ID', { month: 'short', year: 'numeric' }).format(new Date(row.created_at)),
     nextBest: row.next_best_action ?? 'Belum ada rekomendasi',
     color: colors[row.id % colors.length],
+  }
+}
+
+function mapFixtureCustomer(row: ApiFixtureCustomer, index: number): Customer {
+  const colors = ['dark', 'accent'] as const
+  const formattedDate = row.join_date
+    ? (() => {
+        const parsed = new Date(row.join_date)
+        return Number.isNaN(parsed.getTime())
+          ? row.join_date
+          : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' }).format(parsed)
+      })()
+    : 'Belum tersedia'
+  const formattedSince = row.join_date
+    ? (() => {
+        const parsed = new Date(row.join_date)
+        return Number.isNaN(parsed.getTime())
+          ? row.join_date
+          : new Intl.DateTimeFormat('id-ID', { month: 'short', year: 'numeric' }).format(parsed)
+      })()
+    : 'Belum tersedia'
+  return {
+    apiId: -(index + 1),
+    id: row.crm_customer_id,
+    name: row.full_name,
+    initials: row.full_name
+      .split(/\s+/)
+      .slice(0, 2)
+      .map((part) => part[0])
+      .join('')
+      .toUpperCase(),
+    segment: row.segment,
+    value:
+      row.ltv === null
+        ? 'Belum tersedia'
+        : new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(row.ltv),
+    ltv: row.ltv,
+    churnRisk: row.churn_risk,
+    goldenCustomerId: null,
+    lastSeen: formattedDate,
+    email: '',
+    since: formattedSince,
+    nextBest: row.next_best_action ?? 'Belum ada rekomendasi',
+    color: colors[index % colors.length],
+    city: row.city,
+    branchCode: row.preferred_branch_code,
+    status: row.status,
+    isFixtureSample: true,
   }
 }
 
@@ -369,22 +422,37 @@ function App() {
       ? api.reviews(sessionToken)
       : Promise.resolve([] as Awaited<ReturnType<typeof api.reviews>>)
 
-    const [customerData, campaignData, reviewData, decisionData, monitoring] = await Promise.all([
-      api.customers(sessionToken),
+    const fixtureRequest = api
+      .fixtureCustomers(sessionToken, { limit: 100, offset: 0 })
+      .catch(() => null)
+
+    const [fixtureData, customerData, campaignData, reviewData, decisionData, monitoring] = await Promise.all([
+      fixtureRequest,
+      api.customers(sessionToken).catch(() => [] as ApiCustomer[]),
       api.campaigns(sessionToken),
       reviewRequest,
       api.decisions(sessionToken),
       api.monitoring(sessionToken),
     ])
 
-    const mappedCustomers = customerData.map(mapCustomer)
+    const mappedCustomers =
+      fixtureData && fixtureData.items.length > 0
+        ? fixtureData.items.map(mapFixtureCustomer)
+        : customerData.map(mapCustomer)
     setCustomerRows(mappedCustomers)
 
     const activeCustomer =
-      mappedCustomers.find((customer) => customer.apiId === selectedCustomer?.apiId) ?? mappedCustomers[0] ?? null
+      mappedCustomers.find((customer) => customer.id === selectedCustomer?.id) ?? mappedCustomers[0] ?? null
 
     setSelectedCustomer(activeCustomer)
-    setProvenance(activeCustomer ? await api.customerProvenance(sessionToken, activeCustomer.apiId) : null)
+    if (activeCustomer && !activeCustomer.isFixtureSample && activeCustomer.apiId > 0) {
+      void api
+        .customerProvenance(sessionToken, activeCustomer.apiId)
+        .then(setProvenance)
+        .catch(() => setProvenance(null))
+    } else {
+      setProvenance(null)
+    }
     setCampaigns(campaignData.map(mapCampaign))
     setReviews(reviewData.map(mapReview))
     setDecisions(decisionData.map(mapDecision))
@@ -397,13 +465,18 @@ function App() {
       return
     }
     let mounted = true
-    setAuthLoading(true)
     setApiError('')
     void (async () => {
       try {
-        const currentUser = await api.me(token)
-        if (!mounted) return
-        setUser(currentUser)
+        let currentUser = user
+        if (!currentUser) {
+          setAuthLoading(true)
+          currentUser = await api.me(token)
+          if (!mounted) return
+          setUser(currentUser)
+        }
+        // Unblock the application shell immediately once user identity is verified
+        setAuthLoading(false)
         setDataLoading(true)
         await refreshWorkspace(token, currentUser.roles)
       } catch (error) {
@@ -440,7 +513,7 @@ function App() {
 
   async function handleLogin(email: string, password: string) {
     const result = await api.login(email, password)
-    setUser(null)
+    setUser(result.user ?? null)
     storeToken(result.access_token)
     setToken(result.access_token)
   }
@@ -599,10 +672,10 @@ function App() {
       >
         <div className="sidebar-head">
           <div className="brand-plate">
-            <img src="/brand/vteki-logo-trans.png" alt="V-TEKI — IT & Business Consulting" />
+            <img src="/brand/vteki-logo-light.png" alt="V-TEKI — IT & Business Consulting" />
           </div>
           <div className="brand-plate-compact">
-            <img src="/brand/vteki-institute.png" alt="V-TEKI" />
+            <img src="/brand/vteki-logo-light.png" alt="V-TEKI" />
           </div>
           <button
             className="sidebar-collapse"
@@ -660,7 +733,7 @@ function App() {
           <NavItem active={page === 'decisions'} icon={<Sparkles size={18} />} label="Proposal Tindakan" onClick={() => setPage('decisions')} />
           <NavItem active={page === 'monitoring'} icon={<ChartNoAxesCombined size={18} />} label="Pemantauan & Audit" onClick={() => setPage('monitoring')} />
           {canAccessModels && (
-            <NavItem active={page === 'models'} icon={<Sliders size={18} />} label="Review model Moses" onClick={() => setPage('models')} />
+            <NavItem active={page === 'models'} icon={<Sliders size={18} />} label="Review Model" onClick={() => setPage('models')} />
           )}
         </nav>
 
@@ -675,13 +748,13 @@ function App() {
           <NavItem
             active={page === 'governance' && governanceTab === 'schema'}
             icon={<Database size={18} />}
-            label="Skema Data"
+            label="Struktur Data"
             onClick={() => openGovernance('schema')}
           />
           <NavItem
             active={page === 'governance' && governanceTab === 'security'}
             icon={<Lock size={18} />}
-            label="CI/CD & Security"
+            label="Keamanan Sistem"
             onClick={() => openGovernance('security')}
           />
         </nav>
@@ -712,11 +785,9 @@ function App() {
             >
               <Menu size={19} />
             </button>
-            <img className="topbar-logo" src="/brand/vteki-logo-light.png" alt="V-TEKI" />
-            <span aria-hidden="true">/</span>
             <span>Workspace</span>
             <span aria-hidden="true">/</span>
-            <b>{pageTitle(page)}</b>
+            <b>{page === 'governance' ? (governanceTab === 'schema' ? 'Struktur Data' : governanceTab === 'security' ? 'Keamanan Sistem' : 'RBAC & Audit Service') : pageTitle(page)}</b>
           </div>
 
           <div className="top-actions">
@@ -886,7 +957,7 @@ function pageTitle(page: Page) {
     decisions: 'Layar Eksekusi NBA & Human Override',
     monitoring: 'Dashboard Monitoring, Drift & Audit Trace',
     governance: 'Governance, RBAC & Audit Trail',
-    models: 'Review Output Model Moses',
+    models: 'Review Model',
   }[page]
 }
 
@@ -1281,7 +1352,8 @@ function CustomerPage({
   const [searchError, setSearchError] = useState('')
   const [pageIndex, setPageIndex] = useState(0)
   const [refreshTick, setRefreshTick] = useState(0)
-  const pageSize = 15
+  const pageSize = 10
+  const usingFixtureCatalog = initialRows.some((customer) => customer.isFixtureSample)
 
   useEffect(() => {
     const timer = window.setTimeout(() => {
@@ -1301,15 +1373,27 @@ function CustomerPage({
     let active = true
     setSearchLoading(true)
     setSearchError('')
-    void api
-      .customers(token, {
-        q: appliedSearch || undefined,
-        segment: segmentFilter === 'all' ? undefined : segmentFilter,
-        limit: 200,
-      })
-      .then((apiRows) => {
+    const requestPromise = usingFixtureCatalog
+      ? api
+          .fixtureCustomers(token, {
+            q: appliedSearch || undefined,
+            segment: segmentFilter === 'all' ? undefined : segmentFilter,
+            limit: 100,
+            offset: 0,
+          })
+          .then((res) => res.items.map(mapFixtureCustomer))
+      : api
+          .customers(token, {
+            q: appliedSearch || undefined,
+            segment: segmentFilter === 'all' ? undefined : segmentFilter,
+            limit: 200,
+          })
+          .then((apiRows) => apiRows.map(mapCustomer))
+
+    void requestPromise
+      .then((mapped) => {
         if (!active) return
-        setRows(apiRows.map(mapCustomer))
+        setRows(mapped)
       })
       .catch((failure: unknown) => {
         if (!active) return
@@ -1322,13 +1406,15 @@ function CustomerPage({
     return () => {
       active = false
     }
-  }, [token, appliedSearch, segmentFilter, initialRows, refreshTick])
+  }, [token, appliedSearch, segmentFilter, initialRows, refreshTick, usingFixtureCatalog])
 
   const segments = [...new Set([...initialRows, ...rows].map((customer) => customer.segment).filter(Boolean))].sort()
   const visibleRows = rows
   const totalPages = Math.max(1, Math.ceil(visibleRows.length / pageSize))
   const safePage = Math.min(pageIndex, totalPages - 1)
   const pagedRows = visibleRows.slice(safePage * pageSize, safePage * pageSize + pageSize)
+  const rangeStart = visibleRows.length === 0 ? 0 : safePage * pageSize + 1
+  const rangeEnd = Math.min(visibleRows.length, safePage * pageSize + pagedRows.length)
 
   function handleSearchSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -1345,17 +1431,18 @@ function CustomerPage({
   }
 
   function exportCustomers() {
-    const quote = (value: string | number | null) => `"${String(value ?? '').replaceAll('"', '""')}"`
+    const quote = (value: string | number | null | undefined) => `"${String(value ?? '').replaceAll('"', '""')}"`
     const csv = [
-      ['customer_code', 'full_name', 'email', 'segment', 'ltv_idr', 'churn_risk', 'golden_customer_id'],
+      ['crm_customer_id', 'full_name', 'segment', 'ltv_idr', 'churn_risk', 'city', 'preferred_branch_code', 'status'],
       ...visibleRows.map((customer) => [
         customer.id,
         customer.name,
-        customer.email,
         customer.segment,
-        customer.ltv,
-        customer.churnRisk,
-        customer.goldenCustomerId,
+        customer.ltv ?? 'Belum tersedia',
+        customer.churnRisk ?? 'Belum tersedia',
+        customer.city ?? '',
+        customer.branchCode ?? '',
+        customer.status ?? '',
       ]),
     ]
       .map((line) => line.map(quote).join(','))
@@ -1393,7 +1480,7 @@ function CustomerPage({
                     onSearch(event.target.value)
                     setPageIndex(0)
                   }}
-                  placeholder="Cari kode, nama, email, atau Golden ID…"
+                  placeholder="Cari nama atau CRM Customer ID…"
                   aria-label="Search customers"
                 />
                 {(search || appliedSearch) && (
@@ -1474,7 +1561,9 @@ function CustomerPage({
 
           <div className="pagination-bar">
             <span>
-              Menampilkan {pagedRows.length} dari {visibleRows.length} pelanggan (halaman {safePage + 1}/{totalPages})
+              {visibleRows.length > 0
+                ? `${rangeStart}–${rangeEnd} dari ${visibleRows.length} pelanggan (halaman ${safePage + 1}/${totalPages})`
+                : '0 dari 0 pelanggan'}
             </span>
             {totalPages > 1 && (
               <div className="action-cell">
@@ -1592,8 +1681,21 @@ function CustomerProfile({ customer, provenance }: { customer: Customer; provena
           </div>
         </div>
 
-        <div className="profile-section-title">KONTAK &amp; IDENTITAS</div>
-        <div className="contact-line">@ {customer.email}</div>
+        <div className="profile-section-title">IDENTITAS PELANGGAN</div>
+        <div className="contact-line">
+          <span>ID:</span> <code>{customer.id}</code>
+        </div>
+        {customer.city && (
+          <div className="contact-line">
+            <span>Kota: {customer.city}</span>
+            {customer.branchCode ? ` · Cabang ${customer.branchCode}` : ''}
+          </div>
+        )}
+        {customer.status && (
+          <div className="contact-line">
+            <span>Status keanggotaan: {customer.status}</span>
+          </div>
+        )}
         {customer.goldenCustomerId && (
           <div className="contact-line">
             <GitBranch size={13} /> <code>{customer.goldenCustomerId}</code>
@@ -2788,9 +2890,9 @@ function ModelPredictionReviewPage({
   return (
     <>
       <PageHeading
-        eyebrow="MOSES · HASIL MODEL"
-        title="Review Output Model Moses"
-        subtitle="Impor artefak Moses, simpan hasil beserta versinya, lakukan tinjauan independen, dan kelola izin pakai D1."
+        eyebrow="REVIEW MODEL"
+        title="Review Model"
+        subtitle="Impor artefak prediksi, simpan hasil beserta versinya, lakukan tinjauan independen, dan kelola izin pakai D1."
       />
       <div className="notice-banner">
         <ShieldCheck size={18} />

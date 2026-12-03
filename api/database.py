@@ -4,7 +4,6 @@ from collections.abc import Generator
 from sqlalchemy import create_engine
 from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
-from sqlalchemy.pool import NullPool
 
 from api.config import DATABASE_URL
 
@@ -33,7 +32,13 @@ _is_serverless = os.getenv("VERCEL") == "1" or os.getenv("SERVERLESS") == "1"
 engine: Engine
 SessionLocal: sessionmaker[Session]
 if _is_serverless and not DATABASE_URL.startswith("sqlite"):
-    engine = create_engine(DATABASE_URL, poolclass=NullPool)
+    engine = create_engine(
+        DATABASE_URL,
+        pool_size=2,
+        max_overflow=2,
+        pool_pre_ping=True,
+        pool_recycle=300,
+    )
     SessionLocal = sessionmaker(bind=engine, autoflush=False, expire_on_commit=False)
 else:
     engine = create_engine(DATABASE_URL, pool_pre_ping=True)
