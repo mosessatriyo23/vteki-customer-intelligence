@@ -1,6 +1,7 @@
 """Offline regressions for bounded serverless pools and request/audit lifetimes."""
 
 import asyncio
+import sys
 import threading
 import time
 from collections import Counter
@@ -71,6 +72,7 @@ def exercise_authenticated_burst(engine, monkeypatch):
     monkeypatch.setenv("JWT_SECRET", "offline-pool-test-secret-long-enough-for-hmac")
     with factory() as session:
         role = session.scalar(select(Role).where(Role.name == "admin"))
+        created_role = role is None
         if role is None:
             role = Role(name="admin")
         user = User(
@@ -81,6 +83,7 @@ def exercise_authenticated_burst(engine, monkeypatch):
         session.add(user)
         session.commit()
         token = create_access_token(user)
+        user_id, role_id = user.id, role.id
 
     app = FastAPI()
     app.add_middleware(AuditMiddleware)
@@ -110,20 +113,83 @@ def exercise_authenticated_burst(engine, monkeypatch):
                 ]
             )
 
-    responses = asyncio.run(burst())
-    assert [response.status_code for response in responses] == [200] * 6
-    with factory() as session:
-        audits = session.scalars(
-            select(AuditEvent).where(
-                AuditEvent.path == "/protected", AuditEvent.actor_id == user.id
+    try:
+        responses = asyncio.run(burst())
+        assert [response.status_code for response in responses] == [200] * 6
+        with factory() as session:
+            audits = session.scalars(
+                select(AuditEvent).where(
+                    AuditEvent.path == "/protected", AuditEvent.actor_id == user.id
+                )
+            ).all()
+            assert Counter(a.request_id for a in audits) == Counter(
+                r.headers["X-Request-ID"] for r in responses
             )
-        ).all()
-        assert Counter(a.request_id for a in audits) == Counter(
-            r.headers["X-Request-ID"] for r in responses
-        )
-        assert all(a.status_code == 200 and a.actor_id == user.id for a in audits)
-    assert failures == []
-    assert engine.pool.checkedout() == 0
+            assert all(a.status_code == 200 and a.actor_id == user.id for a in audits)
+        assert failures == []
+        assert engine.pool.checkedout() == 0
+    finally:
+        event.remove(engine, "handle_error", capture_error)
+        # The subsequent CI bootstrap requires an empty users table. Remove only
+        # this fixture's auth rows; preserve append-only audit evidence unchanged.
+        with factory() as session:
+            seeded_user = session.get(User, user_id)
+            if seeded_user is not None:
+                session.delete(seeded_user)
+                session.flush()  # ORM also removes this user's role associations.
+            if created_role:
+                seeded_role = session.get(Role, role_id)
+                if seeded_role is not None:
+                    session.delete(seeded_role)
+            session.commit()
+
+
+@pytest.mark.parametrize("existing_admin", [False, True])
+@pytest.mark.parametrize("assertion_fails", [False, True])
+def test_authenticated_burst_cleans_up_only_its_auth_fixtures(
+    tmp_path, monkeypatch, existing_admin, assertion_fails
+):
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'isolation.sqlite'}",
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=0.2,
+        connect_args={"check_same_thread": False},
+    ).execution_options(schema_translate_map=SQLITE_SCHEMA_TRANSLATE_MAP)
+    Base.metadata.create_all(engine)
+    factory = sessionmaker(bind=engine)
+    try:
+        if existing_admin:
+            with factory() as session:
+                session.add(
+                    User(
+                        email="existing@example.com",
+                        password_hash="unused",
+                        roles=[Role(name="admin")],
+                    )
+                )
+                session.commit()
+        if assertion_fails:
+            # Fail after all requests completed to verify finally-based cleanup.
+            def fail_counter(*args):
+                raise AssertionError("injected audit assertion failure")
+
+            monkeypatch.setattr(sys.modules[__name__], "Counter", fail_counter)
+            with pytest.raises(AssertionError):
+                exercise_authenticated_burst(engine, monkeypatch)
+        else:
+            exercise_authenticated_burst(engine, monkeypatch)
+        with factory() as session:
+            assert [u.email for u in session.scalars(select(User)).all()] == (
+                ["existing@example.com"] if existing_admin else []
+            )
+            assert [r.name for r in session.scalars(select(Role)).all()] == (
+                ["admin"] if existing_admin else []
+            )
+            # Audit is append-only: fixture cleanup must not delete its evidence.
+            assert len(session.scalars(select(AuditEvent)).all()) == 6
+    finally:
+        engine.dispose()
 
 
 def test_audit_insert_follows_fastapi_yield_dependency_cleanup(tmp_path, monkeypatch):
