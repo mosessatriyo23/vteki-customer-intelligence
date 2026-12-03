@@ -60,6 +60,9 @@ export type ApiGoldenCustomer = {
   renewal_count: number
   lifecycle: string | null
   rfm_code: string | null
+  crm_customer_name?: string | null
+  crm_customer_code?: string | null
+  identity_mapping_status?: string
 }
 export type ApiCampaign = {
   id: number

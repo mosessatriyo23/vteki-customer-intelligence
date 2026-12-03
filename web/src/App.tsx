@@ -30,7 +30,6 @@ import {
   Sliders,
   Sparkles,
   Upload,
-  UserCheck,
   UsersRound,
   X,
 } from 'lucide-react'
@@ -188,11 +187,23 @@ function formatIdr(amount: number | null | undefined): string {
 function mapGoldenSnapshotToCustomer(snapshot: ApiGoldenCustomer, index: number): Customer {
   const colors = ['dark', 'accent'] as const
   const shortId = snapshot.golden_customer_id.slice(0, 8)
+  const hasMappedCrmName = Boolean(snapshot.crm_customer_name && snapshot.crm_customer_name.trim())
+  const displayName = hasMappedCrmName
+    ? snapshot.crm_customer_name!.trim()
+    : 'Nama pelanggan belum terhubung'
+  const initials = hasMappedCrmName
+    ? displayName
+        .split(/\s+/)
+        .slice(0, 2)
+        .map((part) => part[0] ?? '')
+        .join('')
+        .toUpperCase()
+    : shortId.slice(0, 2).toUpperCase()
   return {
     apiId: -(10000 + index),
-    id: snapshot.golden_customer_id,
-    name: `Golden ${shortId}`,
-    initials: shortId.slice(0, 2).toUpperCase(),
+    id: snapshot.crm_customer_code || snapshot.golden_customer_id,
+    name: displayName,
+    initials,
     segment: snapshot.lifecycle || 'Belum tersedia',
     value: 'Nilai pelanggan: belum dihitung',
     ltv: null,
@@ -464,6 +475,7 @@ function App() {
   const [customerRows, setCustomerRows] = useState<Customer[]>([])
   const [dbCustomers, setDbCustomers] = useState<Customer[]>([])
   const [goldenSnapshots, setGoldenSnapshots] = useState<ApiGoldenCustomer[]>([])
+  const [modelRuns, setModelRuns] = useState<ApiModelPredictionRun[]>([])
   const [preferredCustomerSource, setPreferredCustomerSource] = useState<'database' | 'golden' | 'fixture'>('database')
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
   const [search, setSearch] = useState('')
@@ -525,6 +537,7 @@ function App() {
 
   async function refreshWorkspace(sessionToken: string, roles: string[]) {
     const canLoadReviews = roles.some((role) => ['admin', 'operator'].includes(role))
+    const canLoadModels = roles.some((role) => ['admin', 'analyst'].includes(role))
     setReviewsError('')
     const reviewRequest = canLoadReviews
       ? api.reviews(sessionToken).catch((err: unknown) => {
@@ -532,15 +545,20 @@ function App() {
           return [] as Awaited<ReturnType<typeof api.reviews>>
         })
       : Promise.resolve([] as Awaited<ReturnType<typeof api.reviews>>)
+    const modelRunsRequest = canLoadModels
+      ? api.modelPredictionRuns(sessionToken).catch(() => [] as ApiModelPredictionRun[])
+      : Promise.resolve([] as ApiModelPredictionRun[])
 
-    const [customerData, goldenData, campaignData, reviewData, decisionData, monitoring] = await Promise.all([
+    const [customerData, goldenData, campaignData, reviewData, decisionData, monitoring, runsData] = await Promise.all([
       api.customers(sessionToken).catch(() => [] as ApiCustomer[]),
       api.goldenCustomers(sessionToken, { limit: 200 }).catch(() => [] as ApiGoldenCustomer[]),
       api.campaigns(sessionToken),
       reviewRequest,
       api.decisions(sessionToken),
       api.monitoring(sessionToken),
+      modelRunsRequest,
     ])
+    setModelRuns(runsData)
 
     const goldenById = new Map(goldenData.map((snap) => [snap.golden_customer_id, snap]))
     const mappedDbCustomers = customerData.map((row) => {
@@ -998,11 +1016,13 @@ function App() {
               campaigns={campaigns}
               customers={customerRows}
               goldenSnapshots={goldenSnapshots}
+              modelRuns={modelRuns}
               reviews={reviews}
               decisions={decisions}
               monitoring={monitoringData}
               canManageCampaigns={canManageCampaigns}
               canReadReviews={canReviewIdentity}
+              canAccessModels={canAccessModels}
               onOpenCustomers={() => {
                 setPreferredCustomerSource('database')
                 setPage('customers')
@@ -1266,11 +1286,13 @@ function Dashboard({
   campaigns,
   customers: customerRows,
   goldenSnapshots,
+  modelRuns,
   reviews,
   decisions,
   monitoring,
   canManageCampaigns,
   canReadReviews,
+  canAccessModels,
   onOpenCustomers,
   onOpenGoldenCustomers,
   onSelectCustomer,
@@ -1280,6 +1302,7 @@ function Dashboard({
   campaigns: Campaign[]
   customers: Customer[]
   goldenSnapshots: ApiGoldenCustomer[]
+  modelRuns: ApiModelPredictionRun[]
   reviews: IdentityReview[]
   decisions: Decision[]
   monitoring: {
@@ -1290,6 +1313,7 @@ function Dashboard({
   }
   canManageCampaigns: boolean
   canReadReviews: boolean
+  canAccessModels: boolean
   onOpenCustomers: () => void
   onOpenGoldenCustomers: () => void
   onSelectCustomer: (customer: Customer) => void
@@ -1303,6 +1327,8 @@ function Dashboard({
   const pipelineLabel = pipelineRun ? String(pipelineRun.status) : 'Belum pernah'
   const pendingReviews = reviews.filter((r) => r.status === 'Pending')
   const pendingCampaigns = campaigns.filter((c) => ['Draft', 'Pending approval', 'Approved'].includes(c.status))
+  const noActionDecisions = decisions.filter((d) => (d.selected || d.recommendation) === 'NO_ACTION').length
+  const actionableDecisions = decisions.length - noActionDecisions
 
   const goldenCount = goldenSnapshots.length
   const totalTransactions = goldenSnapshots.reduce((sum, s) => sum + (s.transaction_count ?? 0), 0)
@@ -1354,31 +1380,31 @@ function Dashboard({
 
       <section className="metric-grid" aria-label="Ringkasan data">
         <Metric
-          label="Pelanggan Golden"
-          value={goldenCount > 0 ? goldenCount.toLocaleString('id-ID') : customerRows.length.toLocaleString('id-ID')}
-          change={goldenCount > 0 ? `${statusCounts.PROVISIONAL ?? 0} PROVISIONAL` : 'Data sistem dasar'}
-          detail={goldenCount > 0 ? 'Snapshot hasil ingest' : `${customerRows.length} profil aplikasi`}
+          label="Pelanggan CRM"
+          value={customerRows.length.toLocaleString('id-ID')}
+          change="core.customers"
+          detail="Data pelanggan aplikasi"
           icon={<UsersRound size={16} />}
         />
         <Metric
-          label="Perlu tinjauan"
-          value={canReadReviews ? `${pendingReviews.length}` : 'Terbatas'}
-          change={canReadReviews ? 'Antrean aktif' : 'Khusus admin/operator'}
-          detail="Cek kecocokan identitas"
-          icon={<UserCheck size={16} />}
+          label="Pelanggan Golden"
+          value={goldenCount.toLocaleString('id-ID')}
+          change={goldenCount > 0 ? `${statusCounts.PROVISIONAL ?? 0} PROVISIONAL` : 'Belum dipublish'}
+          detail="Snapshot schema-v2"
+          icon={<GitBranch size={16} />}
         />
         <Metric
-          label="Rekomendasi"
+          label="Keputusan NBA"
           value={`${decisions.length}`}
-          change="Tersimpan"
+          change={`${actionableDecisions} aksi · ${noActionDecisions} NO_ACTION`}
           detail="Riwayat evaluasi NBA"
           icon={<Sparkles size={16} />}
         />
         <Metric
-          label="Pembaruan data terakhir"
-          value={pipelineLabel}
-          change={pipelineRun ? 'Tercatat' : 'Belum dijalankan'}
-          detail="Status pipeline"
+          label="Kampanye &amp; Tinjauan"
+          value={`${campaigns.length} kampanye`}
+          change={canReadReviews ? `${pendingReviews.length} tinjauan aktif` : 'Tinjauan terbatas'}
+          detail={`Pipeline: ${pipelineLabel}`}
           icon={<Clock3 size={16} />}
         />
       </section>
@@ -1615,6 +1641,46 @@ function Dashboard({
           </div>
         </article>
       </section>
+
+      <article className="panel" style={{ marginBottom: 16 }} aria-label="Ringkasan Model &amp; Status Approval">
+        <div className="panel-heading">
+          <div>
+            <span className="panel-kicker">MODEL &amp; TATA KELOLA</span>
+            <h2>Ringkasan Model &amp; Status Approval ({canAccessModels ? modelRuns.length : 'Terbatas'})</h2>
+          </div>
+          {canAccessModels && (
+            <button className="button button-secondary" onClick={() => onNavigate('models')}>
+              Tinjau Hasil Model <ArrowRight size={14} />
+            </button>
+          )}
+        </div>
+        {!canAccessModels ? (
+          <div className="empty-state">Ringkasan model hanya dapat diakses oleh peran admin atau analyst.</div>
+        ) : modelRuns.length > 0 ? (
+          <div className="insight-list">
+            {modelRuns.slice(0, 4).map((run) => (
+              <div className="bar-stat-row" key={`model-run-${run.id}`}>
+                <div className="bar-stat-head">
+                  <b>
+                    {run.model_version} · {run.prediction_type}
+                  </b>
+                  <span>
+                    {run.serving_ready === true && run.usage_approved === true
+                      ? 'Disetujui & siap serving'
+                      : 'Model belum siap / belum disetujui'}
+                  </span>
+                </div>
+                <small style={{ color: 'var(--text-secondary)' }}>
+                  Baris: {run.record_count.toLocaleString('id-ID')} · Review: <b>{run.review_status}</b> · Izin pakai:{' '}
+                  <b>{run.usage_approved === true ? 'Disetujui' : 'Belum disetujui'}</b>
+                </small>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="empty-state">Belum ada prediction run model yang tercatat di sistem.</div>
+        )}
+      </article>
 
       <article className="panel">
         <div className="panel-heading">
@@ -2330,6 +2396,14 @@ function CustomerProfile({
               </span>
             </div>
             <div className="profile-meta-list" style={{ marginBottom: 12 }}>
+              <div className="profile-meta-row">
+                <span className="profile-meta-label">Pemetaan CRM</span>
+                <span className={!activeGolden.crm_customer_name ? 'muted-inline' : ''}>
+                  {activeGolden.crm_customer_name
+                    ? `${activeGolden.crm_customer_name} (${activeGolden.crm_customer_code ?? 'CRM'})`
+                    : 'Nama pelanggan belum terhubung'}
+                </span>
+              </div>
               <div className="profile-meta-row">
                 <span className="profile-meta-label">Cutoff data</span>
                 <span className="customer-date-cell">{formatCustomerDate(activeGolden.cutoff_at, 'date')}</span>

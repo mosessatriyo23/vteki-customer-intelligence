@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from api.database import get_db
 from api.models import (
     AuditEvent,
+    Customer,
     ProfileSnapshot,
     ReviewAuditLog,
     RFMLifecycleSnapshot,
@@ -39,6 +40,9 @@ class GoldenCustomerResponse(BaseModel):
     renewal_count: int
     lifecycle: str | None = None
     rfm_code: str | None = None
+    crm_customer_name: str | None = None
+    crm_customer_code: str | None = None
+    identity_mapping_status: str = "UNLINKED"
 
 
 def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
@@ -59,6 +63,14 @@ def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
         )
         .limit(1)
     ).first()
+    # Strictly join CRM customer by exact golden_customer_id only.
+    # Never match by row order, index, or name similarity.
+    crm_customer = db.scalars(
+        select(Customer)
+        .where(Customer.golden_customer_id == profile.golden_customer_id)
+        .order_by(Customer.id.asc())
+        .limit(1)
+    ).first()
     return GoldenCustomerResponse(
         golden_customer_id=profile.golden_customer_id,
         cutoff_at=profile.cutoff_at,
@@ -74,6 +86,9 @@ def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
         renewal_count=profile.renewal_count,
         lifecycle=segment.lifecycle if segment else None,
         rfm_code=segment.rfm_code if segment else None,
+        crm_customer_name=crm_customer.full_name if crm_customer else None,
+        crm_customer_code=crm_customer.customer_code if crm_customer else None,
+        identity_mapping_status="MAPPED_CRM" if crm_customer else "UNLINKED",
     )
 
 

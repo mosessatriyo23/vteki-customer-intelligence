@@ -127,6 +127,11 @@ test.describe('Golden Snapshot Integration — Dashboard & Customer 360', () => 
     await page.getByRole('button', { name: 'Masuk' }).click()
     await expect(page.getByRole('button', { name: 'Keluar' })).toBeVisible()
 
+    // Dashboard separates CRM customers from Golden customers and shows Model Approval summary
+    await expect(page.locator('.metric-grid')).toContainText('Pelanggan CRM')
+    await expect(page.locator('.metric-grid')).toContainText('Pelanggan Golden')
+    await expect(page.getByLabel('Ringkasan Model & Status Approval')).toBeVisible()
+
     // Dashboard Golden summary panel assertions
     const dashPanel = page.locator('.golden-dashboard-panel')
     await expect(dashPanel).toBeVisible()
@@ -159,6 +164,7 @@ test.describe('Golden Snapshot Integration — Dashboard & Customer 360', () => 
 
     // Profile 360 Golden Snapshot section assertions
     const profile = page.locator('.profile-panel')
+    await expect(profile).toContainText('Nama pelanggan belum terhubung')
     await expect(profile).toContainText('RINGKASAN GOLDEN SNAPSHOT (SCHEMA-V2)')
     await expect(profile).toContainText('SINTETIS — hasil generator')
     await expect(profile).toContainText('PROVISIONAL')
