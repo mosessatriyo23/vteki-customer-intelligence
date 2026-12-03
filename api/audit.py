@@ -3,11 +3,13 @@ import os
 import re
 from uuid import uuid4
 
+import anyio
 import jwt
 from sqlalchemy.orm import Session
-from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
+from starlette.concurrency import run_in_threadpool
+from starlette.datastructures import MutableHeaders
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from api.config import JWT_ALGORITHM, JWT_SECRET
 from api.database import SessionLocal
@@ -54,10 +56,16 @@ def record_audit_event(
     return event
 
 
-class AuditMiddleware(BaseHTTPMiddleware):
-    async def dispatch(
-        self, request: Request, call_next: RequestResponseEndpoint
-    ) -> Response:
+class AuditMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+        request = Request(scope, receive)
+
         request_id = uuid4().hex
         incoming_correlation_id = request.headers.get("x-correlation-id", "")
         correlation_id = (
@@ -68,10 +76,21 @@ class AuditMiddleware(BaseHTTPMiddleware):
         request.state.request_id = request_id
         request.state.correlation_id = correlation_id
         status_code = 500
+
+        async def send_with_ids(message: Message) -> None:
+            nonlocal status_code
+            if message["type"] == "http.response.start":
+                status_code = message["status"]
+                headers = MutableHeaders(scope=message)
+                headers["X-Request-ID"] = request_id
+                headers["X-Correlation-ID"] = correlation_id
+            await send(message)
+
         try:
-            response = await call_next(request)
-            status_code = response.status_code
+            await self.app(scope, receive, send_with_ids)
         finally:
+            # The inner ASGI app has exited, including yield-dependency cleanup.
+            # Never wait synchronously for a pool slot on the event loop.
             # Container readiness probes are infrastructure traffic, not
             # business actions. Excluding them avoids filling the append-only
             # audit trail with a synthetic health-check event every interval.
@@ -81,7 +100,8 @@ class AuditMiddleware(BaseHTTPMiddleware):
                 session_factory = getattr(
                     request.app.state, "audit_session_factory", SessionLocal
                 )
-                try:
+
+                def persist() -> None:
                     with session_factory() as session:
                         session.add(
                             AuditEvent(
@@ -99,6 +119,11 @@ class AuditMiddleware(BaseHTTPMiddleware):
                             )
                         )
                         session.commit()
+
+                try:
+                    # Finish this awaited write even if the request was cancelled.
+                    with anyio.CancelScope(shield=True):
+                        await run_in_threadpool(persist)
                 except Exception as error:
                     log_safe_exception(
                         logger,
@@ -106,9 +131,6 @@ class AuditMiddleware(BaseHTTPMiddleware):
                         stage="audit_persist",
                         error=error,
                     )
-        response.headers["X-Request-ID"] = request_id
-        response.headers["X-Correlation-ID"] = correlation_id
-        return response
 
     @staticmethod
     def _actor_id(authorization: str) -> int | None:

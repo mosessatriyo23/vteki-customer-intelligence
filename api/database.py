@@ -30,8 +30,13 @@ SQLITE_SCHEMA_TRANSLATE_MAP = {
 
 def _build_engine(database_url: str, *, is_serverless: bool) -> Engine:
     if is_serverless and not database_url.startswith("sqlite"):
-        pool_size = max(5, int(os.getenv("DB_POOL_SIZE", "5")))
-        max_overflow = max(10, int(os.getenv("DB_MAX_OVERFLOW", "10")))
+        # Bounds are per process, not a deployment-wide connection budget.
+        pool_size = int(os.getenv("DB_POOL_SIZE", "1"))
+        max_overflow = int(os.getenv("DB_MAX_OVERFLOW", "0"))
+        if pool_size < 1:
+            raise ValueError("DB_POOL_SIZE must be at least 1")
+        if max_overflow < 0:
+            raise ValueError("DB_MAX_OVERFLOW must be nonnegative")
         return create_engine(
             database_url,
             pool_size=pool_size,

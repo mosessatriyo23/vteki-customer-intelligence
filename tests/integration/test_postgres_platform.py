@@ -57,6 +57,22 @@ from services.data.ingestion.validator import sha256
 from services.data.models.prediction_review import validate_prediction_import
 
 
+def test_authenticated_burst_with_bounded_postgres_pool(pg_engine, monkeypatch):
+    # Only the explicit isolated test URL used by the existing CI PG fixture.
+    from tests.security.test_serverless_pool_config import exercise_authenticated_burst
+
+    engine = create_engine(
+        pg_engine.url,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=2,
+    )
+    try:
+        exercise_authenticated_burst(engine, monkeypatch)
+    finally:
+        engine.dispose()
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
