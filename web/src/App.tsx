@@ -134,29 +134,42 @@ type Decision = {
   unavailableSources: string[]
 }
 
+function formatCustomerDate(
+  raw: string | null | undefined,
+  variant: 'date' | 'monthYear',
+): string {
+  if (!raw || typeof raw !== 'string') return 'Belum tersedia'
+  const parsed = new Date(raw)
+  if (Number.isNaN(parsed.getTime())) return 'Belum tersedia'
+  return variant === 'date'
+    ? new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' }).format(parsed)
+    : new Intl.DateTimeFormat('id-ID', { month: 'short', year: 'numeric' }).format(parsed)
+}
+
 function mapCustomer(row: ApiCustomer): Customer {
   const colors = ['dark', 'accent'] as const
+  const safeName = (row.full_name || '').trim() || row.customer_code || 'Pelanggan'
   return {
     apiId: row.id,
     id: row.customer_code,
-    name: row.full_name,
-    initials: row.full_name
+    name: safeName,
+    initials: safeName
       .split(/\s+/)
       .slice(0, 2)
-      .map((part) => part[0])
+      .map((part) => part[0] ?? '')
       .join('')
       .toUpperCase(),
-    segment: row.segment,
+    segment: row.segment || 'Belum tersedia',
     value:
-      row.ltv === null
+      row.ltv === null || typeof row.ltv !== 'number' || Number.isNaN(row.ltv)
         ? 'Nilai pelanggan: belum dihitung'
         : new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(row.ltv),
     ltv: row.ltv,
     churnRisk: row.churn_risk,
     goldenCustomerId: row.golden_customer_id,
-    lastSeen: new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' }).format(new Date(row.created_at)),
-    email: row.email,
-    since: new Intl.DateTimeFormat('id-ID', { month: 'short', year: 'numeric' }).format(new Date(row.created_at)),
+    lastSeen: formatCustomerDate(row.created_at, 'date'),
+    email: row.email || '',
+    since: formatCustomerDate(row.created_at, 'monthYear'),
     nextBest: row.next_best_action ?? 'Belum ada rekomendasi',
     color: colors[row.id % colors.length],
   }
@@ -164,43 +177,28 @@ function mapCustomer(row: ApiCustomer): Customer {
 
 function mapFixtureCustomer(row: ApiFixtureCustomer, index: number): Customer {
   const colors = ['dark', 'accent'] as const
-  const formattedDate = row.join_date
-    ? (() => {
-        const parsed = new Date(row.join_date)
-        return Number.isNaN(parsed.getTime())
-          ? row.join_date
-          : new Intl.DateTimeFormat('id-ID', { dateStyle: 'medium' }).format(parsed)
-      })()
-    : 'Belum tersedia'
-  const formattedSince = row.join_date
-    ? (() => {
-        const parsed = new Date(row.join_date)
-        return Number.isNaN(parsed.getTime())
-          ? row.join_date
-          : new Intl.DateTimeFormat('id-ID', { month: 'short', year: 'numeric' }).format(parsed)
-      })()
-    : 'Belum tersedia'
+  const safeName = (row.full_name || '').trim() || row.crm_customer_id || 'Pelanggan'
   return {
     apiId: -(index + 1),
     id: row.crm_customer_id,
-    name: row.full_name,
-    initials: row.full_name
+    name: safeName,
+    initials: safeName
       .split(/\s+/)
       .slice(0, 2)
-      .map((part) => part[0])
+      .map((part) => part[0] ?? '')
       .join('')
       .toUpperCase(),
-    segment: row.segment,
+    segment: row.segment || 'Belum tersedia',
     value:
-      row.ltv === null
+      row.ltv === null || typeof row.ltv !== 'number' || Number.isNaN(row.ltv)
         ? 'Nilai pelanggan: belum dihitung'
         : new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(row.ltv),
     ltv: row.ltv,
     churnRisk: row.churn_risk,
     goldenCustomerId: null,
-    lastSeen: formattedDate,
+    lastSeen: formatCustomerDate(row.join_date, 'date'),
     email: '',
-    since: formattedSince,
+    since: formatCustomerDate(row.join_date, 'monthYear'),
     nextBest: row.next_best_action ?? 'Belum ada rekomendasi',
     color: colors[index % colors.length],
     city: row.city,
@@ -447,6 +445,7 @@ function App() {
   const [builderPresetDecisionId, setBuilderPresetDecisionId] = useState<number | null>(null)
   const [notice, setNotice] = useState('')
   const [provenance, setProvenance] = useState<Record<string, unknown> | null>(null)
+  const provenanceRequestRef = useRef(0)
 
   function setPage(next: Page) {
     if (next !== page || window.location.pathname !== pagePaths[next]) {
@@ -650,13 +649,19 @@ function App() {
   }
 
   async function selectCustomer(customer: Customer) {
+    const reqId = ++provenanceRequestRef.current
     setSelectedCustomer(customer)
     setProvenance(null)
     if (!token || customer.isFixtureSample || customer.apiId <= 0) return
     try {
-      setProvenance(await api.customerProvenance(token, customer.apiId))
+      const nextProvenance = await api.customerProvenance(token, customer.apiId)
+      if (provenanceRequestRef.current === reqId) {
+        setProvenance(nextProvenance)
+      }
     } catch (error) {
-      setApiError(error instanceof Error ? error.message : 'Gagal memuat provenance.')
+      if (provenanceRequestRef.current === reqId) {
+        setApiError(error instanceof Error ? error.message : 'Gagal memuat provenance.')
+      }
     }
   }
 
@@ -1530,6 +1535,20 @@ function CustomerPage({
   const rangeStart = visibleRows.length === 0 ? 0 : safePage * pageSize + 1
   const rangeEnd = Math.min(visibleRows.length, safePage * pageSize + pagedRows.length)
 
+  useEffect(() => {
+    if (searchLoading || rows.length === 0) return
+    const selectedStillInRows =
+      selected !== null &&
+      rows.some(
+        (candidate) =>
+          candidate.id === selected.id &&
+          Boolean(candidate.isFixtureSample) === Boolean(selected.isFixtureSample),
+      )
+    if (!selectedStillInRows) {
+      onSelect(rows[0])
+    }
+  }, [rows, selected, searchLoading, onSelect])
+
   function handleSearchSubmit(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setAppliedSearch(search.trim())
@@ -1665,7 +1684,9 @@ function CustomerPage({
                   setPageIndex(0)
                 }}
               >
-                <option value="all">Semua segmen ({initialRows.length})</option>
+                <option value="all">
+                  Semua segmen ({usingFixtureCatalog ? rows.length : initialRows.length})
+                </option>
                 {segments.map((segment) => (
                   <option key={segment} value={segment}>
                     {segment}
@@ -1760,12 +1781,28 @@ function CustomerTable({
   onSelect?: (customer: Customer) => void
   selectedId?: string
 }) {
+  const [copiedRowId, setCopiedRowId] = useState<string | null>(null)
+
+  async function copyRowGoldenId(event: React.MouseEvent, customerId: string, goldenId: string) {
+    event.stopPropagation()
+    try {
+      await navigator.clipboard.writeText(goldenId)
+      setCopiedRowId(customerId)
+      window.setTimeout(() => {
+        setCopiedRowId((prev) => (prev === customerId ? null : prev))
+      }, 2000)
+    } catch {
+      setCopiedRowId(null)
+    }
+  }
+
   return (
     <div className="data-table-wrap">
       <table className="customer-table">
         <thead>
           <tr>
             <th>Pelanggan</th>
+            <th>Golden ID</th>
             <th>Segmen</th>
             <th>Nilai pelanggan</th>
             <th>Tercatat</th>
@@ -1781,17 +1818,37 @@ function CustomerTable({
               <td>
                 <div className="table-customer">
                   <div className={`avatar avatar-${customer.color}`}>{customer.initials}</div>
-                  <div>
+                  <div className="table-customer-copy">
                     <b>{customer.name}</b>
                     <small>{customer.id}</small>
                   </div>
                 </div>
               </td>
+              <td className="customer-golden-cell">
+                {customer.goldenCustomerId ? (
+                  <span className="golden-id-kv">
+                    <code title={customer.goldenCustomerId}>{customer.goldenCustomerId.slice(0, 8)}</code>
+                    <button
+                      type="button"
+                      className="copy-inline-btn"
+                      aria-label={`Salin Golden Customer ID ${customer.goldenCustomerId}`}
+                      onClick={(event) => void copyRowGoldenId(event, customer.id, customer.goldenCustomerId!)}
+                    >
+                      {copiedRowId === customer.id ? <Check size={12} /> : <Copy size={12} />}
+                      {copiedRowId === customer.id ? 'Tersalin' : 'Salin'}
+                    </button>
+                  </span>
+                ) : (
+                  <span className="muted-inline">Belum tersedia</span>
+                )}
+              </td>
               <td>
                 <span className="segment-chip">{customer.segment}</span>
               </td>
-              <td>{customer.value}</td>
-              <td>{customer.lastSeen}</td>
+              <td className={`customer-value-cell ${customer.ltv === null ? 'muted-inline' : ''}`}>
+                {customer.value}
+              </td>
+              <td className="customer-date-cell">{customer.lastSeen}</td>
             </tr>
           ))}
         </tbody>
@@ -1805,6 +1862,10 @@ function CustomerProfile({ customer, provenance }: { customer: Customer; provena
   const features = (provenance?.features as Array<Record<string, unknown>> | undefined) ?? []
   const audit = (provenance?.audit as Array<Record<string, unknown>> | undefined) ?? []
   const traces = (provenance?.decision_traces as Array<Record<string, unknown>> | undefined) ?? []
+
+  useEffect(() => {
+    setCopiedGolden(false)
+  }, [customer.id, customer.goldenCustomerId])
 
   async function copyProfileGoldenId(goldenId: string) {
     try {
@@ -1828,8 +1889,11 @@ function CustomerProfile({ customer, provenance }: { customer: Customer; provena
         <div className="profile-name-row">
           <div>
             <h2>{customer.name}</h2>
-            <small style={{ color: 'var(--text-muted)' }}>
-              {customer.id} · Tercatat sejak {customer.since}
+            <small className="profile-subtitle">
+              {customer.id} ·{' '}
+              {customer.since === 'Belum tersedia'
+                ? 'Tercatat: Belum tersedia'
+                : `Tercatat sejak ${customer.since}`}
             </small>
           </div>
         </div>
@@ -1837,50 +1901,74 @@ function CustomerProfile({ customer, provenance }: { customer: Customer; provena
         <div className="profile-stats">
           <div>
             <small>Nilai pelanggan</small>
-            <b>{customer.value}</b>
+            <b className={customer.ltv === null ? 'profile-stat-muted' : ''}>{customer.value}</b>
           </div>
           <div>
             <small>Risiko churn</small>
             <b>{customer.churnRisk ?? 'Belum tersedia'}</b>
           </div>
           <div>
-            <small>ID terpadu</small>
-            <b>{customer.goldenCustomerId ? 'Terpetakan' : 'Belum'}</b>
+            <small>Status identitas</small>
+            <b>{customer.goldenCustomerId ? 'Terpetakan' : 'Belum tersedia'}</b>
           </div>
         </div>
 
         <div className="profile-section-title">IDENTITAS PELANGGAN</div>
-        <div className="contact-line">
-          <span>ID:</span> <code title={customer.id}>{customer.id}</code>
-        </div>
-        {customer.city && (
-          <div className="contact-line">
-            <span>Kota: {customer.city}</span>
-            {customer.branchCode ? ` · Cabang ${customer.branchCode}` : ''}
+        <div className="profile-meta-list">
+          <div className="profile-meta-row">
+            <span className="profile-meta-label">ID Pelanggan</span>
+            <code title={customer.id}>{customer.id}</code>
           </div>
-        )}
-        {customer.status && (
-          <div className="contact-line">
-            <span>Status keanggotaan: {customer.status}</span>
-          </div>
-        )}
-        {customer.goldenCustomerId && (
-          <div className="contact-line">
-            <GitBranch size={13} />
-            <span className="golden-id-kv">
-              <code title={customer.goldenCustomerId}>{customer.goldenCustomerId.slice(0, 8)}</code>
-              <button
-                type="button"
-                className="copy-inline-btn"
-                aria-label={`Salin ID pelanggan terpadu ${customer.goldenCustomerId}`}
-                onClick={() => void copyProfileGoldenId(customer.goldenCustomerId!)}
-              >
-                {copiedGolden ? <Check size={12} /> : <Copy size={12} />}
-                {copiedGolden ? 'Tersalin' : 'Salin'}
-              </button>
+          <div className="profile-meta-row">
+            <span className="profile-meta-label">
+              <GitBranch size={13} /> Golden Customer ID
             </span>
+            {customer.goldenCustomerId ? (
+              <span className="golden-id-kv">
+                <code title={customer.goldenCustomerId}>{customer.goldenCustomerId.slice(0, 8)}</code>
+                <button
+                  type="button"
+                  className="copy-inline-btn"
+                  aria-label={`Salin ID pelanggan terpadu ${customer.goldenCustomerId}`}
+                  onClick={() => void copyProfileGoldenId(customer.goldenCustomerId!)}
+                >
+                  {copiedGolden ? <Check size={12} /> : <Copy size={12} />}
+                  {copiedGolden ? 'Tersalin' : 'Salin'}
+                </button>
+              </span>
+            ) : (
+              <span className="muted-inline">Belum tersedia</span>
+            )}
           </div>
-        )}
+          <div className="profile-meta-row">
+            <span className="profile-meta-label">Tercatat</span>
+            <span className="customer-date-cell">{customer.lastSeen}</span>
+          </div>
+          {!customer.isFixtureSample && (
+            <div className="profile-meta-row">
+              <span className="profile-meta-label">Email</span>
+              <span className={!customer.email ? 'muted-inline' : ''}>
+                {customer.email || 'Belum tersedia'}
+              </span>
+            </div>
+          )}
+          {(customer.city || customer.branchCode) && (
+            <div className="profile-meta-row">
+              <span className="profile-meta-label">Kota / Cabang</span>
+              <span>
+                {[customer.city, customer.branchCode ? `Cabang ${customer.branchCode}` : '']
+                  .filter(Boolean)
+                  .join(' · ')}
+              </span>
+            </div>
+          )}
+          {customer.status && (
+            <div className="profile-meta-row">
+              <span className="profile-meta-label">Status keanggotaan</span>
+              <span>{customer.status}</span>
+            </div>
+          )}
+        </div>
 
         <div className="profile-section-title">REKOMENDASI TERSIMPAN</div>
         <div className="next-action">
@@ -1901,10 +1989,16 @@ function CustomerProfile({ customer, provenance }: { customer: Customer; provena
           {features.map((feature, index) => (
             <div className="provenance-item" key={`feature-${index}`}>
               <div>
-                <b>Fitur · {String(feature.feature)}</b>
-                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{JSON.stringify(feature.value)}</div>
+                <b>Fitur · {String(feature.feature ?? 'Belum tersedia')}</b>
+                <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
+                  {feature.value === null || feature.value === undefined
+                    ? 'Belum tersedia'
+                    : JSON.stringify(feature.value)}
+                </div>
               </div>
-              <small>{formatShortIndonesianDateTime(feature.computed_at) || String(feature.computed_at ?? '')}</small>
+              <small>
+                {formatShortIndonesianDateTime(feature.computed_at) || 'Belum tersedia'}
+              </small>
             </div>
           ))}
           {traces.map((trace, index) => {
@@ -1914,7 +2008,7 @@ function CustomerProfile({ customer, provenance }: { customer: Customer; provena
             const traceLabel = isNba
               ? output === 'NO_ACTION'
                 ? 'Rekomendasi dievaluasi · hasil: tidak ada tindakan'
-                : `Rekomendasi dievaluasi · hasil: ${output}`
+                : `Rekomendasi dievaluasi · hasil: ${output || 'Belum tersedia'}`
               : trigger || 'Rekomendasi dievaluasi'
             const traceTime = formatShortIndonesianDateTime(trace.created_at)
             const cid = String(trace.correlation_id ?? '')
@@ -1924,7 +2018,7 @@ function CustomerProfile({ customer, provenance }: { customer: Customer; provena
                   <b>{traceLabel}</b>
                   {traceTime && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{traceTime}</div>}
                 </div>
-                <code title={cid}>{cid.slice(0, 10)}…</code>
+                {cid ? <code title={cid}>{cid.slice(0, 10)}…</code> : <span className="muted-inline">Belum tersedia</span>}
               </div>
             )
           })}
@@ -1942,7 +2036,7 @@ function CustomerProfile({ customer, provenance }: { customer: Customer; provena
                   <b>{evLabel}</b>
                   {evTime && <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{evTime}</div>}
                 </div>
-                <code title={cid}>{cid.slice(0, 10)}…</code>
+                {cid ? <code title={cid}>{cid.slice(0, 10)}…</code> : <span className="muted-inline">Belum tersedia</span>}
               </div>
             )
           })}
