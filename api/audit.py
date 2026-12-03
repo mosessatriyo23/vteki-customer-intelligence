@@ -17,6 +17,15 @@ from api.models import AuditEvent
 logger = logging.getLogger(__name__)
 
 
+def get_request_id(request: object) -> str:
+    """Return the per-request short ID from request.state, falling back to a fresh UUID."""
+    state = getattr(request, "state", None)
+    request_id = getattr(state, "request_id", None)
+    if isinstance(request_id, str) and request_id.strip():
+        return request_id[:64]
+    return uuid4().hex
+
+
 def record_audit_event(
     session: Session,
     *,

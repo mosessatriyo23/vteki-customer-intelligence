@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import {
   AlertTriangle,
   ArrowRight,
@@ -11,6 +11,7 @@ import {
   Download,
   Eye,
   EyeOff,
+  FileCheck2,
   FileSearch,
   Filter,
   Gift,
@@ -27,6 +28,7 @@ import {
   ShieldCheck,
   Sliders,
   Sparkles,
+  Upload,
   UserCheck,
   UsersRound,
   X,
@@ -733,7 +735,7 @@ function App() {
           <NavItem active={page === 'decisions'} icon={<Sparkles size={18} />} label="Proposal Tindakan" onClick={() => setPage('decisions')} />
           <NavItem active={page === 'monitoring'} icon={<ChartNoAxesCombined size={18} />} label="Pemantauan & Audit" onClick={() => setPage('monitoring')} />
           {canAccessModels && (
-            <NavItem active={page === 'models'} icon={<Sliders size={18} />} label="Review Model" onClick={() => setPage('models')} />
+            <NavItem active={page === 'models'} icon={<Sliders size={18} />} label="Tinjau Hasil Model" onClick={() => setPage('models')} />
           )}
         </nav>
 
@@ -742,7 +744,7 @@ function App() {
           <NavItem
             active={page === 'governance' && governanceTab === 'rbac'}
             icon={<ShieldCheck size={18} />}
-            label="RBAC & Audit Service"
+            label="Akses & Riwayat"
             onClick={() => openGovernance('rbac')}
           />
           <NavItem
@@ -787,7 +789,7 @@ function App() {
             </button>
             <span>Workspace</span>
             <span aria-hidden="true">/</span>
-            <b>{page === 'governance' ? (governanceTab === 'schema' ? 'Struktur Data' : governanceTab === 'security' ? 'Keamanan Sistem' : 'RBAC & Audit Service') : pageTitle(page)}</b>
+            <b>{page === 'governance' ? (governanceTab === 'schema' ? 'Struktur Data' : governanceTab === 'security' ? 'Keamanan Sistem' : 'Akses & Riwayat') : pageTitle(page)}</b>
           </div>
 
           <div className="top-actions">
@@ -956,8 +958,8 @@ function pageTitle(page: Page) {
     reviews: 'Antrean Manual Review Identitas',
     decisions: 'Layar Eksekusi NBA & Human Override',
     monitoring: 'Dashboard Monitoring, Drift & Audit Trace',
-    governance: 'Governance, RBAC & Audit Trail',
-    models: 'Review Model',
+    governance: 'Akses & Riwayat',
+    models: 'Tinjau Hasil Model',
   }[page]
 }
 
@@ -2719,6 +2721,41 @@ function ModelPredictionReviewPage({
   const [totalRecords, setTotalRecords] = useState(0)
   const [manifestFile, setManifestFile] = useState<File | null>(null)
   const [recordsFile, setRecordsFile] = useState<File | null>(null)
+  const [manifestFileError, setManifestFileError] = useState('')
+  const [recordsFileError, setRecordsFileError] = useState('')
+  const manifestInputRef = useRef<HTMLInputElement | null>(null)
+  const recordsInputRef = useRef<HTMLInputElement | null>(null)
+
+  function handleManifestSelect(file: File | null) {
+    if (!file) {
+      setManifestFile(null)
+      setManifestFileError('')
+      return
+    }
+    if (!file.name.toLowerCase().endsWith('.json')) {
+      setManifestFile(null)
+      setManifestFileError('Format file harus JSON (contoh: contract_manifest.json).')
+      return
+    }
+    setManifestFileError('')
+    setManifestFile(file)
+  }
+
+  function handleRecordsSelect(file: File | null) {
+    if (!file) {
+      setRecordsFile(null)
+      setRecordsFileError('')
+      return
+    }
+    const lower = file.name.toLowerCase()
+    if (!lower.endsWith('.jsonl') && !lower.endsWith('.ndjson') && !lower.endsWith('.txt')) {
+      setRecordsFile(null)
+      setRecordsFileError('Format file harus JSONL (contoh: records.jsonl).')
+      return
+    }
+    setRecordsFileError('')
+    setRecordsFile(file)
+  }
   const [reviewNote, setReviewNote] = useState('')
   const [usageNote, setUsageNote] = useState('')
   const [modelAuthorId, setModelAuthorId] = useState('')
@@ -2890,14 +2927,14 @@ function ModelPredictionReviewPage({
   return (
     <>
       <PageHeading
-        eyebrow="REVIEW MODEL"
-        title="Review Model"
-        subtitle="Impor artefak prediksi, simpan hasil beserta versinya, lakukan tinjauan independen, dan kelola izin pakai D1."
+        eyebrow="TINJAU HASIL MODEL"
+        title="Tinjau Hasil Model"
+        subtitle="Unggah hasil prediksi, periksa oleh orang lain, lalu atur izin pemakaiannya."
       />
-      <div className="notice-banner">
+      <div className="notice-banner" role="status">
         <ShieldCheck size={18} />
         <div>
-          <b>Review teknis belum berarti izin serving</b>
+          <b>Hasil model baru dipakai untuk rekomendasi setelah admin memberi izin.</b>
           <p>
             Status “sudah ditinjau” mencatat pemeriksaan orang kedua saja; tidak otomatis mengaktifkan penggunaan skor di NBA. Skor hanya dipasangkan melalui Golden ID yang disetujui (D4).
           </p>
@@ -2906,30 +2943,111 @@ function ModelPredictionReviewPage({
 
       <section className="model-review-layout">
         <div className="model-review-column">
-          <form className="panel" onSubmit={importRun} style={{ display: 'grid', gap: 12 }}>
-            <span className="panel-kicker">IMPOR DARI MOSES</span>
-            <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 17 }}>Tambahkan artefak prediksi</h2>
+          <form className="panel" onSubmit={importRun} style={{ display: 'grid', gap: 14 }}>
+            <span className="panel-kicker">UNGGAH HASIL MODEL</span>
+            <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 17 }}>Unggah hasil prediksi</h2>
             <p className="data-note" style={{ margin: 0 }}>
-              Gunakan <code>contract_manifest.json</code> dan <code>records.jsonl</code> dari output <code>prediction_contract</code>.
+              Pilih dua file hasil dari model: file ringkasan dan file data prediksi.
             </p>
-            <label className="field-label">
-              Manifest berkas
+
+            <div className={`file-picker-card ${manifestFile ? 'selected' : ''} ${manifestFileError ? 'invalid' : ''}`}>
+              <div className="file-picker-head">
+                <label className="field-label" htmlFor="manifest-file-input" style={{ margin: 0 }}>
+                  File Ringkasan
+                </label>
+                <small className="file-picker-helper">
+                  Format yang diharapkan: <code>contract_manifest.json</code>
+                </small>
+              </div>
               <input
+                ref={manifestInputRef}
+                id="manifest-file-input"
+                className="sr-only-file-input"
                 type="file"
                 accept="application/json,.json"
-                required
-                onChange={(event) => setManifestFile(event.target.files?.[0] ?? null)}
+                onChange={(event) => handleManifestSelect(event.target.files?.[0] ?? null)}
               />
-            </label>
-            <label className="field-label">
-              Baris prediksi
+              <div className="file-picker-body">
+                <span className="file-picker-icon" aria-hidden="true">
+                  {manifestFile ? <FileCheck2 size={18} /> : <Upload size={18} />}
+                </span>
+                <div className="file-picker-meta">
+                  {manifestFile ? (
+                    <>
+                      <strong className="file-picker-name">{manifestFile.name}</strong>
+                      <small>{(manifestFile.size / 1024).toFixed(1)} KB · Siap diunggah</small>
+                    </>
+                  ) : (
+                    <>
+                      <span>Belum ada file dipilih</span>
+                      <small>Pilih file ringkasan (.json)</small>
+                    </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="button button-secondary file-picker-btn"
+                  onClick={() => manifestInputRef.current?.click()}
+                >
+                  {manifestFile ? 'Ganti File' : 'Pilih File'}
+                </button>
+              </div>
+              {manifestFileError && (
+                <p className="field-error" role="alert" style={{ margin: '4px 0 0' }}>
+                  {manifestFileError}
+                </p>
+              )}
+            </div>
+
+            <div className={`file-picker-card ${recordsFile ? 'selected' : ''} ${recordsFileError ? 'invalid' : ''}`}>
+              <div className="file-picker-head">
+                <label className="field-label" htmlFor="records-file-input" style={{ margin: 0 }}>
+                  File data prediksi
+                </label>
+                <small className="file-picker-helper">
+                  Format yang diharapkan: <code>records.jsonl</code>
+                </small>
+              </div>
               <input
+                ref={recordsInputRef}
+                id="records-file-input"
+                className="sr-only-file-input"
                 type="file"
                 accept="application/x-ndjson,.jsonl,.txt"
-                required
-                onChange={(event) => setRecordsFile(event.target.files?.[0] ?? null)}
+                onChange={(event) => handleRecordsSelect(event.target.files?.[0] ?? null)}
               />
-            </label>
+              <div className="file-picker-body">
+                <span className="file-picker-icon" aria-hidden="true">
+                  {recordsFile ? <FileCheck2 size={18} /> : <Upload size={18} />}
+                </span>
+                <div className="file-picker-meta">
+                  {recordsFile ? (
+                    <>
+                      <strong className="file-picker-name">{recordsFile.name}</strong>
+                      <small>{(recordsFile.size / 1024).toFixed(1)} KB · Siap diunggah</small>
+                    </>
+                  ) : (
+                    <>
+                      <span>Belum ada file dipilih</span>
+                      <small>Pilih file data prediksi (.jsonl)</small>
+                    </>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className="button button-secondary file-picker-btn"
+                  onClick={() => recordsInputRef.current?.click()}
+                >
+                  {recordsFile ? 'Ganti File' : 'Pilih File'}
+                </button>
+              </div>
+              {recordsFileError && (
+                <p className="field-error" role="alert" style={{ margin: '4px 0 0' }}>
+                  {recordsFileError}
+                </p>
+              )}
+            </div>
+
             <button className="button button-primary" type="submit" disabled={busy || !manifestFile || !recordsFile}>
               {busy ? 'Menyimpan…' : 'Simpan untuk ditinjau'}
             </button>
@@ -3318,7 +3436,7 @@ function ModelPredictionReviewPage({
               </div>
             </section>
           ) : (
-            <div className="panel empty-state">Pilih run yang tersimpan atau impor artefak Moses untuk memulai pemeriksaan.</div>
+            <div className="panel empty-state">Pilih hasil yang sudah diunggah, atau unggah file baru untuk mulai memeriksa.</div>
           )}
         </div>
       </section>

@@ -2813,7 +2813,10 @@ def test_postgres_concurrent_prediction_review_has_one_winner(pg_engine: Engine)
             # No users are created: bootstrap runs later in this CI database.
             actor = User(id=2_000_000_001 + index)
             request = SimpleNamespace(
-                state=SimpleNamespace(correlation_id=f"ci-review-{suffix}-{index}")
+                state=SimpleNamespace(
+                    request_id=f"req-rev-{suffix[:6]}-{index}",
+                    correlation_id=f"ci-review-{suffix}-{index}",
+                )
             )
             start.wait(timeout=10)
             try:
@@ -2846,6 +2849,12 @@ def test_postgres_concurrent_prediction_review_has_one_winner(pg_engine: Engine)
             )
         ).all()
         assert len(events) == 1
+        assert events[0].request_id != events[0].correlation_id
+        assert events[0].request_id.startswith(f"req-rev-{suffix[:6]}-")
+        assert events[0].correlation_id.startswith(f"ci-review-{suffix}-")
         run = session.get(ModelPredictionRun, run_id)
         assert run is not None
+        assert run.review_status in {"reviewed", "rejected"}
+        assert run.reviewed_at is not None
+        assert run.review_note == "Synthetic concurrency test only"
         assert run.reviewed_by == events[0].actor_id

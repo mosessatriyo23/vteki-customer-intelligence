@@ -2586,3 +2586,190 @@ code {
   justify-content: space-between;
   gap: 12px;
 }
+
+
+/* ==========================================================================
+   Governance Audit Activity & Custom File Picker (V-TEKI Swiss UI)
+   ========================================================================== */
+
+.audit-panel-heading {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.audit-search-box {
+  flex: 1 1 260px;
+  min-width: 240px;
+  max-width: 340px;
+}
+
+.audit-search-box input {
+  width: 100%;
+  min-width: 0;
+  font-size: 13px;
+}
+
+.governance-event-body {
+  min-width: 0;
+  display: grid;
+  gap: 4px;
+}
+
+.governance-event-headline {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.audit-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.audit-status-badge.ok {
+  color: var(--status-success-fg);
+  background: var(--status-success-bg);
+  border: 1px solid var(--status-success-border);
+}
+
+.audit-status-badge.fail {
+  color: var(--status-danger-fg);
+  background: var(--status-danger-bg);
+  border: 1px solid var(--status-danger-border);
+}
+
+.governance-event-time {
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.governance-event-tech {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.sr-only-file-input {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.file-picker-card {
+  position: relative;
+  display: grid;
+  gap: 8px;
+  padding: 12px 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface-subtle);
+  transition: border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.file-picker-card:focus-within {
+  border-color: var(--vteki-blue-600);
+  box-shadow: var(--focus-ring);
+}
+
+.file-picker-card.selected {
+  border-style: solid;
+  border-color: var(--status-success-border);
+  background: var(--bg-surface);
+}
+
+.file-picker-card.invalid {
+  border-style: solid;
+  border-color: var(--status-danger-border);
+  background: var(--status-danger-bg);
+}
+
+.file-picker-head {
+  display: grid;
+  gap: 2px;
+}
+
+.file-picker-helper {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.file-picker-body {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.file-picker-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  color: var(--vteki-navy-900);
+}
+
+.file-picker-card.selected .file-picker-icon {
+  color: var(--status-success-fg);
+  background: var(--status-success-bg);
+  border-color: var(--status-success-border);
+}
+
+.file-picker-meta {
+  flex: 1 1 160px;
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+
+.file-picker-meta small {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.file-picker-name {
+  color: var(--text-primary);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.file-picker-btn {
+  flex: none;
+  min-height: 34px;
+  padding: 0 12px;
+  font-size: 12.5px;
+}
+
+@media (max-width: 640px) {
+  .audit-search-box {
+    max-width: none;
+    min-width: 0;
+    width: 100%;
+  }
+
+  .file-picker-btn {
+    width: 100%;
+  }
+}

@@ -10,7 +10,7 @@ from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
-from api.audit import record_audit_event
+from api.audit import get_request_id, record_audit_event
 from api.config import (
     PREDICTION_IMPORT_MAX_HTTP_BYTES,
     PREDICTION_IMPORT_MAX_MANIFEST_BYTES,
@@ -201,7 +201,7 @@ def import_prediction_run(
             payload.manifest,
             actor_id=actor.id,
             correlation_id=request.state.correlation_id,
-            request_id=request.state.request_id,
+            request_id=get_request_id(request),
         )
     except ImportSizeLimitError as error:
         raise HTTPException(
@@ -353,7 +353,7 @@ def enqueue_prediction_import(
     job.payload = {**job.payload, "batch_job_id": job.id}
     record_audit_event(
         db,
-        request_id=request.state.request_id,
+        request_id=get_request_id(request),
         correlation_id=request.state.correlation_id,
         event_type="model.prediction_import.queued",
         actor_id=actor.id,
@@ -534,7 +534,7 @@ def decide_prediction_usage(
     run.usage_note = payload.note
     record_audit_event(
         db,
-        request_id=request.state.request_id,
+        request_id=get_request_id(request),
         correlation_id=request.state.correlation_id,
         event_type=(
             "model.prediction_run.usage_approved"
@@ -589,7 +589,7 @@ def review_prediction_run(
     run.review_note = payload.review_note
     record_audit_event(
         db,
-        request_id=request.state.request_id,
+        request_id=get_request_id(request),
         correlation_id=request.state.correlation_id,
         event_type=f"model.prediction_run.{payload.decision}",
         actor_id=actor.id,
