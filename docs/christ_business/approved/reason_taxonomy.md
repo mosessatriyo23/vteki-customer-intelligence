@@ -4,7 +4,7 @@
 **Penyusun:** Christ (Orang 2) · **Tanggal:** 26 November 2026
 **Revisi 29 Nov 2026 (jawaban mentor Gio: "pertahankan jika sudah setidaknya 3 alasan; jika belum, tambahkan sampai 3"):** kedua arah dihitung; alasan yang kuat dipertahankan apa adanya dan hanya bila kurang dari tiga ditambah bertahap (§7); ambang 0,05 tetap batas "alasan kuat" dan menjadi penanda "pengaruh kecil" bagi tambahan.
 **Revisi 28 Nov 2026:** alasan churn ditambah dua *faktor konteks bisnis* (§3) atas instruksi Christ; implementasi di `services/decision/nba/context_factors.py`.
-**Status:** **FINAL dari sisi Christ** (ditetapkan 26 Nov, direvisi 28 Nov, atas instruksi Christ, mengikuti keputusan percepatan Moses di #70/#71). **Persetujuan mentor/dosen: [PENDING]**; tidak diisi sendiri, mengikuti Gate A `target_definitions.md`.
+**Status:** **FINAL dari sisi Christ** (ditetapkan 26 Nov, direvisi 28 Nov, atas instruksi Christ, mengikuti keputusan percepatan Moses di #70/#71). **Persetujuan mentor: DISETUJUI** oleh Kak Gio (Mentor V-TEKI), 3 Desember 2026, melalui pesan tertulis yang diteruskan Christ: "dokumen target_definitions.md v1.5 dan reason_taxonomy.md boleh di setujui". Bersama `target_definitions.md` v1.5 (Gate A).
 **Menggantikan:** `target_definitions.md` v1.4 §1.3 (daftar 6 kode bisnis). §1.3 sekarang menunjuk ke dokumen ini. Dari 6 kode v1.4: 3 kode model/bisnis kini aktif sebagai alasan model (`RECENCY`, `FREQUENCY`, `SPEND`), 2 aktif sebagai faktor konteks (`MEMBERSHIP_EXPIRING`, `UNRESOLVED_COMPLAINT`), 1 tidak aktif (`NO_CROSS_CATEGORY`).
 **Menjawab:** update Moses, to-do Christ #2 "Finalkan taxonomy alasan beserta teks Indonesianya" dan P7.
 
@@ -146,9 +146,9 @@ Teks tambahan:
 
 | Hal | Pemilik | Status |
 |---|---|---|
-| Penerimaan aturan §7 (dasar dipertahankan; bila < 3 ditambah bertahap dengan penanda; faktor konteks dihitung) | Mentor | PENDING; aturan mengikuti arahan mentor 29 Nov, tanggapan akhir ditunggu |
+| Penerimaan aturan §7 (dasar dipertahankan; bila < 3 ditambah bertahap dengan penanda; faktor konteks dihitung) | Mentor | **Diterima** (3 Desember 2026, bersama persetujuan dokumen) |
 | Mengukur ulang berapa persen prediksi yang punya ≥ 3 konsep dengan aturan §5 dan §7 | Moses | Belum |
-| Persetujuan taxonomy ini (Gate A) | Mentor | PENDING |
+| Persetujuan taxonomy ini (Gate A) | Mentor | **Disetujui** (3 Desember 2026) |
 | Penggabungan konsep model, pengisian bertahap §7 dengan penanda, dan penggantian nama `PURCHASE_RECENCY` | Moses | Belum |
 | Penanda `reasons_below_minimum` pada respons/skor | Moses (+ Christ untuk kontrak) | Belum |
 | Faktor konteks di engine (`context_factors.py`, di respons dan `rationale`) | Christ | **Selesai** (26 test) |

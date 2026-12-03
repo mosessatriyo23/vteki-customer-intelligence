@@ -1,0 +1,66 @@
+{
+  "baseline": "INTG-v1.0",
+  "gate": "Gate 2",
+  "status": "FROZEN",
+  "frozen_on": "2026-12-03",
+  "approved_by": "Kak Gio (Mentor V-TEKI)",
+  "approval_basis": "Pesan tertulis yang diteruskan Christ, 3 Desember 2026: \"Pembekuan Kontrak (Gate 2) Boleh dan Wajib\"; setiap perubahan minor/mayor wajib melalui prosedur formal Change Request (CR).",
+  "change_policy": "Perubahan apa pun pada kontrak beku wajib melalui Change Request (CR). Prosedur dan templat: docs/christ_business/approved/INTG_v1.0_BASELINE.md",
+  "hash_method": "sha256 atas JSON kanonik: json.dumps(obj, sort_keys=True, separators=(',', ':'), ensure_ascii=False) dalam UTF-8. Tidak bergantung pada spasi, indentasi, atau line ending (CRLF/LF).",
+  "contracts": [
+    {
+      "id": "K-06",
+      "file": "K-06_action_catalogue.json",
+      "owner": "Christ",
+      "description": "Katalog aksi (11 aksi termasuk NO_ACTION)",
+      "sha256": "380924896ed2e38d9aa6c5977bb640f54b4fa108bb8d8b5c92a864369784c3a6"
+    },
+    {
+      "id": "K-07",
+      "file": "K-07_decision_record.json",
+      "owner": "Christ",
+      "description": "Catatan keputusan NBA",
+      "sha256": "f245820e2aa8d145c36f74287f822a3c17154f2c58b7cbe60f75533cbc121811"
+    },
+    {
+      "id": "K-08",
+      "file": "K-08_campaign_identifier.json",
+      "owner": "Christ",
+      "description": "Identitas dan jendela kampanye",
+      "sha256": "b61e36dea43db3a34eef80e6d3e2763bcaf5509e11c7b546f8b3dc43caf35e48"
+    },
+    {
+      "id": "K-09",
+      "file": "K-09_outcome_definition.json",
+      "owner": "Christ",
+      "description": "Definisi hasil konversi (gross ke net)",
+      "sha256": "4162746c85a282a37aaff72361668b88a2daf879f35d780dc0bdf537f50ff205"
+    },
+    {
+      "id": "K-10",
+      "file": "K-10_consent_contract.json",
+      "owner": "Christ",
+      "description": "Kontrak consent",
+      "sha256": "79ffebf7836872817e1ba5fee1d0ad8374e02e3fb2b3aa6d5fb56ddf6726f161"
+    },
+    {
+      "id": "K-11",
+      "file": "K-11_audit_event_contract.json",
+      "owner": "Christ",
+      "description": "Kontrak audit event",
+      "sha256": "058d9c4d2de5b9ee7450c250ed25ed7896a44046c8175eecb0571b4c93326ef7"
+    }
+  ],
+  "outside_this_manifest": {
+    "ids": [
+      "K-01",
+      "K-02",
+      "K-03",
+      "K-04",
+      "K-05",
+      "K-12"
+    ],
+    "owner": "Moses",
+    "note": "Dikerjakan Moses (dikonfirmasi mentor 3 Desember 2026), tetapi belum ada di salinan repo yang diperiksa Christ, sehingga belum di-hash di manifest ini. Ditambahkan melalui CR setelah file-nya ada di main."
+  }
+}

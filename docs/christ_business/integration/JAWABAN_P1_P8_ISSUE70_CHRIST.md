@@ -4,7 +4,7 @@
 **Menjawab:** `docs/moses_data_ai/CHRIST_V14_RECONCILIATION_MESSAGE_2026-11-20.md` (P1–P8) dan update Moses 26 Nov (to-do Christ #1)
 **Status per poin diperbarui (lihat tabel di bawah).** P2, P6, P7, dan P8 **final dari sisi Christ** (ditetapkan 26 Nov atas instruksi Christ, mengikuti keputusan percepatan Moses di #70/#71). P1, P3, P4, P5 tetap **USULAN** sampai Christ menyatakan final. **Tidak ada persetujuan mentor atas satu pun poin**; poin yang menyimpang dari Requirement/FRD ditandai ⚠️. Tidak ada angka bisnis yang dikarang.
 
-Dasar: `docs/christ_business/approved/target_definitions.md` v1.4 (masih **PENDING approval**, approver/tanggal belum diisi), `D5_NBA_INPUT_CONTRACT.md`, dan perilaku engine yang diuji.
+Dasar: `docs/christ_business/approved/target_definitions.md` v1.4 (**disetujui mentor 3 Desember 2026** sebagai v1.5; butir PENDING data/bisnis di dalamnya tetap PENDING), `D5_NBA_INPUT_CONTRACT.md`, dan perilaku engine yang diuji.
 
 ---
 
@@ -20,10 +20,10 @@ Moses menutup #70 dan meminta pernyataan per poin agar penutupan issue tidak dis
 | P4 ACTIVE / membership | USULAN | Butuh James (penanda kelengkapan feed) dan revisi §3.2.G.1 |
 | P5 retensi 365 hari | USULAN | Teknik pooling milik Moses; semantik di bawah |
 | P6 pembulatan IDR | **FINAL (direvisi 28 Nov): tier dari nilai tepat; half-up `Decimal` hanya untuk simpan/tampil** | `target_definitions.md` §2.4; selaras kode `business_clv.py` (tanpa perubahan kode); Moses menambah boundary test |
-| P7 reason codes | **FINAL (direvisi 29 Nov): dasar dipertahankan bila ≥ 3; bila < 3 ditambah bertahap dengan penanda; faktor konteks ikut dihitung**, ⚠️ menunggu tanggapan akhir mentor | `reason_taxonomy.md` §3, §7; `context_factors.py`; Moses mengukur ulang cakupan |
+| P7 reason codes | **FINAL (direvisi 29 Nov): dasar dipertahankan bila ≥ 3; bila < 3 ditambah bertahap dengan penanda; faktor konteks ikut dihitung**, **disetujui mentor (3 Des 2026, bersama v1.5)** | `reason_taxonomy.md` §3, §7; `context_factors.py`; Moses mengukur ulang cakupan |
 | P8 RFM | **FINAL: di luar MVP, mengikuti permintaan Moses** | `target_definitions.md` §3.3 (syarat bila kelak dipakai) |
 
-Teks yang disarankan untuk issue #70: "Status per poin: P2 final (Opsi A), P6 final (tier dari nilai tepat sesuai kode; half-up Decimal hanya untuk simpan/tampil), P7 final dari sisi Christ (ditambah faktor konteks MEMBERSHIP_EXPIRING dan UNRESOLVED_COMPLAINT; bila tetap < 3 tampil apa adanya tanpa alasan palsu; **menunggu penerimaan mentor** karena menyimpang dari FRD), P8 final (RFM di luar MVP). P1/P3/P4/P5 masih usulan. Tidak ada poin yang disetujui mentor. Dokumen: `docs/christ_business/integration/JAWABAN_P1_P8_ISSUE70_CHRIST.md`, `docs/christ_business/approved/reason_taxonomy.md`, `target_definitions.md` v1.5 (draf)."
+Teks yang disarankan untuk issue #70: "Status per poin: P2 final (Opsi A), P6 final (tier dari nilai tepat sesuai kode; half-up Decimal hanya untuk simpan/tampil), P7 final (ditambah faktor konteks MEMBERSHIP_EXPIRING dan UNRESOLVED_COMPLAINT; bila tetap < 3 tampil apa adanya tanpa alasan palsu; diterima mentor), P8 final (RFM di luar MVP). **Mentor (Kak Gio) menyetujui `target_definitions.md` v1.5 dan `reason_taxonomy.md` pada 3 Des 2026** (Gate A). P1/P3/P4/P5 masih usulan di dokumen jawaban ini (tidak disetujui terpisah). Dokumen: `docs/christ_business/integration/JAWABAN_P1_P8_ISSUE70_CHRIST.md`, `docs/christ_business/approved/reason_taxonomy.md`, `target_definitions.md` v1.5."
 
 ---
 
@@ -125,7 +125,7 @@ Moses dapat menulis boundary tests dari tabel ini setelah Christ menyatakan "fin
 
 Untuk Moses: boundary test cukup memastikan kode yang ada tetap menghasilkan kolom "Tier" di atas dan fungsi tampil mengikuti kolom "Tampil". EV tetap `round(ev, 2)` seperti sekarang (bukan bagian keputusan ini).
 
-### P7 — reason codes dan versi — **FINAL dari sisi Christ (direvisi 29 Nov)** ⚠️ menunggu tanggapan akhir mentor
+### P7 — reason codes dan versi — **FINAL; DISETUJUI mentor (3 Desember 2026)**
 
 **Arahan mentor (29 Nov):** pertahankan jika sudah ≥ 3 alasan; jika belum, tambahkan sampai 3. **Diterapkan** sebagai pengisian bertahap tanpa alasan yang dikarang (`reason_taxonomy.md` §7):
 1. **Daftar dasar dipertahankan:** alasan model kuat (|kontribusi| ≥ 0,05, **kedua arah**) + faktor konteks yang berlaku (`MEMBERSHIP_EXPIRING`, `UNRESOLVED_COMPLAINT`, `BUSINESS_RULE`, bukan kontribusi model). Bila ≥ 3: selesai, tanpa tambahan.

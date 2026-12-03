@@ -1,11 +1,11 @@
 # Kontrak Definisi Bisnis: Target & Standar Sistem
 **Dokumen:** `target_definitions.md`
-**Status:** v1.5 (draf) — REVISI / PENDING APPROVAL. **Belum APPROVED.** (v1.0 pernah berstatus APPROVED; sudah digantikan.)
+**Status:** v1.5 — **DISETUJUI** oleh Mentor V-TEKI (3 Desember 2026). Cakupan persetujuan: dokumen sebagaimana tertulis, termasuk label USULAN/PROVISIONAL/PENDING di dalamnya; butir bertanda PENDING (data atau pilihan bisnis yang sengaja dikosongkan, mis. tabel Retention Factor, jendela konversi per aksi) **tetap PENDING** dan tidak ikut dianggap ditutup oleh persetujuan ini. (v1.0 pernah berstatus APPROVED; sudah digantikan.)
 **Penyusun:** Christ (Decisioning, Activation & Measurement Engineer)
-**Disetujui oleh:** [PENDING — diisi hanya setelah Dosen Pembimbing / Mentor V-TEKI benar-benar menyetujui; tidak boleh diisi sendiri]
-**Tanggal persetujuan:** [PENDING]
-**Versi:** v1.5 (draf)
-**Tanggal:** v1.0 = 2026-10-28; v1.1 = 2026-11-07; v1.2 = 2026-11-09; v1.3 = 2026-11-18 (draf); v1.4 = 2026-11-19; v1.5 = 2026-11-26 (draf)
+**Disetujui oleh:** Kak Gio (Mentor V-TEKI), melalui pesan tertulis yang diteruskan Christ: "dokumen target_definitions.md v1.5 dan reason_taxonomy.md boleh di setujui". Bukti: tangkapan layar pesan (disimpan Christ).
+**Tanggal persetujuan:** 3 Desember 2026 (WIB; tanggal pesan persetujuan)
+**Versi:** v1.5 (disetujui)
+**Tanggal:** v1.0 = 2026-10-28; v1.1 = 2026-11-07; v1.2 = 2026-11-09; v1.3 = 2026-11-18 (draf); v1.4 = 2026-11-19; v1.5 = 2026-11-26 (draf), disetujui 2026-12-03
 **Klasifikasi:** 100% Data Sintetis — Hanya untuk keperluan akademik Capstone Project UKDW
 
 ---
@@ -54,7 +54,7 @@ Semua batas hari memakai kalender **WIB (UTC+7)**: sebuah event masuk ke hari be
 > `Requirement_Capstone.md` Bab 2.1 menulis "180 hari ke depan" (Definisi Churn) dan "Jendela prediksi = 90 hari ke depan" (Prediction Horizon) dalam bab yang sama; panduan Bab 2 juga menyebut 90 hari.
 > **Pembacaan yang diusulkan:** **90 hari** menentukan label ML. Alasan: (1) jendela prediksi dan jendela outcome label harus sama agar skor "risiko churn 90 hari" dapat dievaluasi terhadap label; (2) `labels.py` (`horizon_days=90`), `contracts/business_events.md`, dan Panduan Kerja memakai 90; (3) 180 hari tidak muncul di tempat lain pada Requirement; (4) angka 180 paling mungkin salah ketik/sisa draf lama (v1.0 memakai 180 hari arah mundur dari tanggal prediksi).
 > **Penegasan Christ (28 Nov 2026): horizon 90 hari dipertahankan** (selaras dengan panduan Bab 2 dan `labels.py`); ini sikap penyusun, bukan persetujuan dosen.
-> **Status: PENDING konfirmasi tertulis dosen/mentor.** Draf permintaan konfirmasi ada di `docs/christ_business/approved/GATE_A_REVIEW_REQUEST_2026-11-19.md`. Jika dosen menetapkan 180: `horizon_days` di `labels.py` (saat ini menolak ≠ 90), konstanta `PREDICTION_HORIZON_DAYS`, `valid_until`, dan seluruh contoh di bawah harus direvisi sebagai versi baru; jangan ubah diam-diam.
+> **Status: DIKONFIRMASI mentor** (butir 1 "setuju", 29 Nov 2026; disetujui bersama v1.5 pada 3 Des 2026). Draf permintaan konfirmasi ada di `docs/christ_business/approved/GATE_A_REVIEW_REQUEST_2026-11-19.md`. Jika dosen menetapkan 180: `horizon_days` di `labels.py` (saat ini menolak ≠ 90), konstanta `PREDICTION_HORIZON_DAYS`, `valid_until`, dan seluruh contoh di bawah harus direvisi sebagai versi baru; jangan ubah diam-diam.
 
 **Contoh (cutoff `prediction_date` = 2026-10-01 WIB; jendela outcome berakhir 2026-12-30, karena 1 Okt + 90 hari = 30 Des):**
 
@@ -76,7 +76,7 @@ Kasus tambahan dari pertanyaan C2 tim (`TEAM_FOLLOW_UP_ACTIONS` C2): pelanggan t
 
 | Parameter | Nilai |
 |---|---|
-| **Prediction Horizon** | 90 hari ke depan (PENDING konfirmasi dosen, §1.1) |
+| **Prediction Horizon** | 90 hari ke depan (dikonfirmasi mentor, §1.1) |
 | **Masa Berlaku Skor (`valid_until`)** | 30 hari sejak skor diterbitkan |
 | **Risk Band Cut-offs** | LOW (< 0.30) / MEDIUM (0.30–0.60) / HIGH (0.60–0.80) / VERY_HIGH (≥ 0.80) |
 
@@ -88,7 +88,7 @@ Taxonomy, pemetaan fitur, penggabungan konsep, dan teks Indonesia ditetapkan di 
 - **Faktor konteks bisnis** (aturan deterministik atas data engine, **bukan** kontribusi model): `MEMBERSHIP_EXPIRING` (sisa membership ≤ 15 hari, jendela sama dengan `RENEWAL_REMINDER`) dan `UNRESOLVED_COMPLAINT` (tiket keluhan belum selesai). Keduanya dari daftar v1.4 dan kini punya dasar data/aturan nyata; selalu ditandai sumbernya.
 - `NO_CROSS_CATEGORY` (daftar v1.4) **tetap tidak aktif**: data kepemilikan kategori belum ada (§3.2.C).
 - Satu konsep = satu alasan: tiga jendela frekuensi (60/90/365 hari) adalah **satu** alasan.
-- **Minimal tiga alasan (direvisi 29 Nov mengikuti arahan mentor: "pertahankan jika sudah ≥ 3, jika belum tambahkan sampai 3"):** daftar dasar = alasan model kuat (|kontribusi| ≥ 0,05, kedua arah) + faktor konteks yang berlaku; bila ≥ 3 dipertahankan apa adanya. Bila < 3, ditambah bertahap: konsep model yang lebih lemah (ditandai "pengaruhnya kecil"), lalu rincian jendela waktu dari konsep yang sudah tampil (ditandai rincian). Semua tambahan adalah kontribusi nyata model; tidak ada alasan yang dikarang. **Bila fitur observasi tidak cukup, alasan yang ada tetap tampil tanpa alasan palsu dan skor tetap dipakai.** Pada data development, 82,6% prediksi sudah punya ≥ 3 konsep dengan pengelompokan Moses (bukan klaim kepatuhan; Moses mengukur ulang). Peran ambang 0,05 dan interpretasi "faktor konteks dihitung" **menunggu penerimaan mentor tertulis**.
+- **Minimal tiga alasan (direvisi 29 Nov mengikuti arahan mentor: "pertahankan jika sudah ≥ 3, jika belum tambahkan sampai 3"):** daftar dasar = alasan model kuat (|kontribusi| ≥ 0,05, kedua arah) + faktor konteks yang berlaku; bila ≥ 3 dipertahankan apa adanya. Bila < 3, ditambah bertahap: konsep model yang lebih lemah (ditandai "pengaruhnya kecil"), lalu rincian jendela waktu dari konsep yang sudah tampil (ditandai rincian). Semua tambahan adalah kontribusi nyata model; tidak ada alasan yang dikarang. **Bila fitur observasi tidak cukup, alasan yang ada tetap tampil tanpa alasan palsu dan skor tetap dipakai.** Pada data development, 82,6% prediksi sudah punya ≥ 3 konsep dengan pengelompokan Moses (bukan klaim kepatuhan; Moses mengukur ulang). Peran ambang 0,05 dan interpretasi "faktor konteks dihitung" **diterima mentor** bersama persetujuan v1.5 (3 Des 2026).
 
 ---
 
@@ -102,7 +102,7 @@ Taxonomy, pemetaan fitur, penggabungan konsep, dan teks Indonesia ditetapkan di 
 CLV = Historical_Spend_12m + (Avg_Txn_Value x Freq_Per_Month x 12 x Retention_Factor)
 ```
 
-CLV adalah **pendapatan (revenue) yang diterima bisnis, bukan profit/margin** (Requirement Bab 2). "Kotor" di sini berarti sebelum biaya/margin; **bukan** berarti sebelum diskon (lihat 2.2).
+CLV adalah **pendapatan (revenue) yang diterima bisnis, bukan profit/margin** (Requirement Bab 2). "Kotor" di sini berarti sebelum biaya/margin; **bukan** berarti sebelum diskon (lihat 2.2). **Tafsir ini dikonfirmasi mentor (3 Des 2026: "sudah sangat sesuai").**
 
 ### 2.2 Pemetaan field sumber → formula — USULAN
 
@@ -279,7 +279,7 @@ Pertanyaan C5 tim yang masih terbuka dan **tidak** diputuskan di sini: sumber/ti
 ## Lampiran: Konstanta Sistem
 
 ```python
-PREDICTION_HORIZON_DAYS = 90         # PENDING konfirmasi dosen (§1.1)
+PREDICTION_HORIZON_DAYS = 90         # dikonfirmasi mentor (§1.1)
 SCORE_VALIDITY_DAYS = 30
 FREQ_CAP_MAX_CONTACTS = 2
 FREQ_CAP_WINDOW_DAYS = 14
@@ -445,10 +445,10 @@ Karena holdout 10% kecil, CI lebar; angka di atas menunjukkan alasan ambang mini
 
 ## 8. Status Gate A, penerimaan, dan routing
 
-**Belum dapat ditutup.** Syarat yang masih menggantung:
-- **Status jawaban mentor per butir (29 Nov 2026, pesan tertulis Kak Gio yang diteruskan Christ; simpan tangkapan layarnya sebagai bukti):** butir 1 (horizon 90 hari) **disetujui**; butir 3 (pembulatan CLV: tier dari nilai tepat, half-up hanya simpan/tampil) **disetujui**; butir 2 (alasan churn) mentor meminta **minimal 3 alasan** (ditanggapi di §1.3 dan `reason_taxonomy.md` §7, menunggu tanggapan mentor); butir 4 (aksi lintas segmen) dan butir 5 (RFM) mentor **bertanya artinya** (dijelaskan Christ, menunggu jawaban). Ini persetujuan **sebagian**; kolom approver/tanggal dokumen secara keseluruhan tetap **PENDING**.
-- Konfirmasi dosen: 180 vs 90 hari (§1.1); penyimpangan dari Bab 4 (**tidak ada yang tersisa**: A, C, D dan EDUCATION OCCASIONAL dikembalikan ke Bab 4 pada 29 Nov atas arahan mentor; §3.2.F WIN_BACK dikonfirmasi mentor pada 30 Nov untuk mengikuti Bab 1 karena kode Moses memakai Bab 1); pemetaan nama tier (§2.4); **penyimpangan v1.5: alasan kurang dari 3 tetap tampil tanpa alasan palsu (§1.3)**.
-- Persetujuan formal dokumen ini: **Disetujui oleh [PENDING] · Tanggal [PENDING]**.
+**Gate A: DISETUJUI mentor (3 Desember 2026).** Syarat yang masih menggantung sesudahnya hanya butir data/bisnis yang memang bertanda PENDING di dokumen ini.
+- **Persetujuan formal dokumen ini:** **Disetujui oleh Kak Gio (Mentor V-TEKI) · Tanggal 3 Desember 2026**, melalui pesan tertulis yang diteruskan Christ: "dokumen target_definitions.md v1.5 dan reason_taxonomy.md boleh di setujui". Cakupan: dokumen sebagaimana tertulis; label USULAN/PROVISIONAL/PENDING tidak berubah.
+- **Riwayat jawaban mentor per butir:** 29 Nov 2026: horizon 90 hari **setuju**; pembulatan CLV **setuju**; alasan churn "pertahankan jika sudah ≥ 3, jika belum tambahkan sampai 3" (diterapkan §1.3, `reason_taxonomy.md` §7); penyimpangan dari Bab 4 "sesuaikan saja dengan Bab 4" (dikerjakan 29 Nov, §3.2); RFM "ikuti Moses" (§3.3). 30 Nov: WIN_BACK ikuti kode pihak lain, yaitu Bab 1 (§3.2.F). 3 Des: dokumen disetujui; tafsir CLV "Gross Revenue" (pendapatan setelah diskon/refund, bukan margin) "sudah sangat sesuai".
+- **Butir yang tetap PENDING (bukan bagian dari penutupan):** tabel Retention Factor 12 bulan (Moses), jendela konversi per aksi, minimum lift dan ukuran sampel (pilihan bisnis), `replenishment_cycle_days`, data kategori dan tier membership, serta acceptance test K-09 (§8 tabel).
 - Review Moses (cohort, tabel retensi, konformansi `snapshot.py` §3.2.G, data replenishment) dan James (makna bisnis refund/koreksi/ketersediaan).
 Rincian permintaan: `GATE_A_REVIEW_REQUEST_2026-11-19.md`.
 
@@ -463,4 +463,4 @@ Rincian permintaan: `GATE_A_REVIEW_REQUEST_2026-11-19.md`.
 | v1.2 | 2026-11-09 | Keputusan tim: `min_ev_threshold` Rp 1.000; pagu diskon 30% + per band; kata terlarang; aturan SERVICE_REMINDER; K-08 holdout. |
 | v1.3 | 2026-11-18 | **Draf, tidak punya baris changelog saat ditemukan; dicatat di sini.** Menambah Item 1–7 dan §7 KPI dengan tag "DISETUJUI v1.3" (self-declared). Ditemukan v1.4: beberapa klaim tidak sesuai kode (cohort, RM_CONTACT lifecycle, propensity, OCCASIONAL/NEVER_TRANSACTED/REACTIVATED) dan 5 tes `test_lifecycle_matrix` gagal. |
 | v1.4 | 2026-11-19 | (1) Tag "DISETUJUI" dicabut → USULAN/PROVISIONAL/PENDING; approver/tanggal tetap PENDING. (2) §1.1 cohort 3 event (berubah dari `labels.py`), contoh boundary, WIB, 180 vs 90 tetap PENDING dosen. (3) §2 pemetaan `actual_revenue`, Retention Factor = retensi empiris 12 bulan per segmen (bukan 90 hari), contoh. (4) §3 matriks lengkap tanpa "belum ditetapkan"; OCCASIONAL→EDUCATION; NEVER_TRANSACTED/CHURNED/REACTIVATED→NO_ACTION; RM_CONTACT tanpa batas lifecycle; ambang propensity 0,6 ditegakkan; temuan `snapshot.py` ke Moses. (5) §4.3 consent channel-level + global; `RELATIONSHIP_MANAGER_CONTACT` wajib consent `phone`. (6) §5 parameter EV = PROVISIONAL + keterbatasan. (7) §6 batas bawah −14 hari. (8) §7 ambang KPI v1.3 ditarik; aturan CI; pengecualian holdout. Kode: `evaluator.py`, `catalogue.py`, `engine.py`; tes diperbarui. Overflow `scores_are_valid()` sudah diperbaiki sebelumnya (diverifikasi). |
-| v1.5 (draf) | 2026-11-26 | Menyamakan dengan keputusan percepatan tim (Moses, #70/#71), **belum disetujui mentor**: (1) §1.3 taxonomy alasan dipindah ke `reason_taxonomy.md`; empat konsep aktif, tiga tidak aktif; alasan < 3 tetap tampil tanpa alasan palsu (menyimpang dari "wajib minimal 3", menunggu mentor). (2) §2.4 pembulatan CLV half-up `Decimal`, tier setelah pembulatan. (3) §3.2.A aksi lintas segmen "Opsi A" ditegaskan dan dikunci test. (4) §3.3 RFM di luar MVP. (5) §8 daftar konfirmasi mentor ditambah. Tidak ada perubahan pada §1.1, §2.1-2.3, §3.1, §4-§7. Approver/tanggal tetap PENDING. **Revisi 30 Nov:** §3.2.F `WIN_BACK_OFFER` tetap hanya untuk `DORMANT` (Bab 1, 181-365 hari); dikonfirmasi mentor dengan aturan "ikuti kode pihak lain" (Moses memakai Bab 1); tidak ada perubahan kode. **Revisi 29 Nov (kelayakan aksi dikembalikan ke Bab 4, arahan mentor "Sesuaikan saja dengan Bab 4"):** `RETENTION_OUTREACH` HIGH saja (§3.2.D); `EDUCATION` hanya `NEW` (§3.2.B, matriks §3.1: OCCASIONAL = `NO_ACTION`); `RENEWAL_REMINDER` butuh `propensity_renew ≥ 0,6` (§3.2.C); `RELATIONSHIP_MANAGER_CONTACT` memicu juga pada keluhan aktif (§3.2.A). **Revisi 29 Nov:** §1.3 alasan: kedua arah dihitung dan tiga konsep teratas selalu tampil dengan penanda "pengaruh kecil" (atas permintaan mentor "minimal 3"); persetujuan mentor per butir dicatat di §8. **Revisi 28 Nov:** §1.3 ditambah dua faktor konteks bisnis (`MEMBERSHIP_EXPIRING`, `UNRESOLVED_COMPLAINT`) dengan interpretasi "dihitung ke target tiga" (menunggu mentor); §2.4 pembulatan dikoreksi menjadi tier dari nilai tepat + half-up hanya untuk simpan/tampil (versi 26 Nov "tier setelah pembulatan" tidak sesuai kode `business_clv.py`); §1.1 penegasan horizon 90 hari oleh Christ. |
+| v1.5 (draf) | 2026-11-26 | Menyamakan dengan keputusan percepatan tim (Moses, #70/#71), **belum disetujui mentor**: (1) §1.3 taxonomy alasan dipindah ke `reason_taxonomy.md`; empat konsep aktif, tiga tidak aktif; alasan < 3 tetap tampil tanpa alasan palsu (menyimpang dari "wajib minimal 3", menunggu mentor). (2) §2.4 pembulatan CLV half-up `Decimal`, tier setelah pembulatan. (3) §3.2.A aksi lintas segmen "Opsi A" ditegaskan dan dikunci test. (4) §3.3 RFM di luar MVP. (5) §8 daftar konfirmasi mentor ditambah. Tidak ada perubahan pada §1.1, §2.1-2.3, §3.1, §4-§7. Approver/tanggal tetap PENDING. **Revisi 30 Nov:** §3.2.F `WIN_BACK_OFFER` tetap hanya untuk `DORMANT` (Bab 1, 181-365 hari); dikonfirmasi mentor dengan aturan "ikuti kode pihak lain" (Moses memakai Bab 1); tidak ada perubahan kode. **Revisi 29 Nov (kelayakan aksi dikembalikan ke Bab 4, arahan mentor "Sesuaikan saja dengan Bab 4"):** `RETENTION_OUTREACH` HIGH saja (§3.2.D); `EDUCATION` hanya `NEW` (§3.2.B, matriks §3.1: OCCASIONAL = `NO_ACTION`); `RENEWAL_REMINDER` butuh `propensity_renew ≥ 0,6` (§3.2.C); `RELATIONSHIP_MANAGER_CONTACT` memicu juga pada keluhan aktif (§3.2.A). **Revisi 29 Nov:** §1.3 alasan: kedua arah dihitung dan tiga konsep teratas selalu tampil dengan penanda "pengaruh kecil" (atas permintaan mentor "minimal 3"); persetujuan mentor per butir dicatat di §8. **Revisi 28 Nov:** §1.3 ditambah dua faktor konteks bisnis (`MEMBERSHIP_EXPIRING`, `UNRESOLVED_COMPLAINT`) dengan interpretasi "dihitung ke target tiga" (menunggu mentor); §2.4 pembulatan dikoreksi menjadi tier dari nilai tepat + half-up hanya untuk simpan/tampil (versi 26 Nov "tier setelah pembulatan" tidak sesuai kode `business_clv.py`); §1.1 penegasan horizon 90 hari oleh Christ. **Persetujuan 3 Desember 2026:** disetujui Mentor V-TEKI (Kak Gio); status menjadi v1.5 DISETUJUI. Tidak ada perubahan isi pada saat persetujuan. |

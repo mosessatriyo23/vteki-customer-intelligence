@@ -11,9 +11,9 @@
 > | (d) Aksi lintas segmen / penyimpangan Bab 4 | **Jika menyimpang, peringatkan pembuatnya; jika Christ, perbaiki**, lalu: **"Sesuaikan saja dengan Bab 4"** | Perilaku lintas segmen sudah sesuai Bab 4. Empat penyimpangan lain yang ditulis Christ **sudah dikembalikan ke Bab 4** (kode, test, dan dokumen; `reference/catatan6.md`). WIN_BACK: mentor 30 Nov memilih mengikuti kode pihak lain; karena Moses memakai Bab 1, WIN_BACK tetap DORMANT 181+ (tidak diubah). Tidak ada penyimpangan tersisa |
 > | (e) RFM | **Ikuti permintaan Moses** | Mengikuti keputusan Moses: RFM di luar MVP; syarat bila kelak dipakai dicatat (`target_definitions.md` §3.3) |
 >
-> Ini persetujuan **sebagian**. Approver/tanggal dokumen secara keseluruhan tetap `PENDING`.
+> **Keputusan akhir (3 Desember 2026, pesan tertulis Kak Gio, diteruskan Christ):** "dokumen target_definitions.md v1.5 dan reason_taxonomy.md boleh di setujui". **Gate A: DISETUJUI.** Approver/tanggal di `target_definitions.md` sudah diisi. Butir bertanda PENDING di dalam dokumen (data/pilihan bisnis) tetap PENDING. Mentor juga mengonfirmasi tafsir CLV "Gross Revenue" ("sudah sangat sesuai") dan menyetujui pembekuan kontrak (Gate 2; lihat `INTG_v1.0_BASELINE.md`).
 
-**Dari:** Christ · **Tanggal:** 2026-11-19 · **Status:** MENUNGGU REVIEW. Belum ada persetujuan. Kolom approver/tanggal di `target_definitions.md` tetap `PENDING`.
+**Dari:** Christ · **Tanggal:** 2026-11-19 · **Status:** **DISETUJUI (3 Desember 2026)**. Kolom approver/tanggal di `target_definitions.md` sudah diisi dari pesan tertulis mentor.
 
 ## 1. Untuk Dosen Pembimbing / Mentor V-TEKI (persetujuan formal)
 Mohon jawaban tertulis (nama, tanggal) untuk butir berikut. Tanpa itu Gate A tidak ditutup.
