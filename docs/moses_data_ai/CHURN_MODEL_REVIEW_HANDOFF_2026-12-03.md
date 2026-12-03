@@ -4,7 +4,13 @@
 
 ## Artefak yang harus diterima reviewer
 
-Semua path berikut ada lokal dan diabaikan Git; berikan melalui saluran terkontrol bersama hash-nya. Hash di bawah dibaca dari manifest dan dicocokkan ulang ke bytes lokal pada 3 Desember 2026.
+> **Status pengiriman: BELUM DIKIRIM.** Dokumen ini adalah **persiapan handoff/inventaris**, bukan bukti yang sudah diterima.
+> - **Ada di repo (commit ini):** teks audit dan handoff, `scripts/verify_churn_artifacts.py`, tesnya, dan kode sumber yang dirujuk.
+> - **Hanya lokal, tidak ada di repo:** semua artefak pada tabel di bawah dan data rebuild `inbound/`. `.gitignore` mengecualikan `artifacts/` dan `inbound/`.
+> - Perintah verifikasi di bawah **tidak dapat direproduksi dari checkout bersih**. Artefak harus dikirim lewat saluran terkontrol berizin beserta checksum, lalu penerimaannya dicatat.
+> - Penerimaan oleh reviewer/James: **PENDING**. ZIP `SINTETIS-demo100` adalah paket data sumber, bukan bukti model.
+
+Hash di bawah dibaca dari manifest dan dicocokkan ulang ke bytes lokal pada 3 Desember 2026 (kecuali diagnostik, lihat catatan di barisnya).
 
 | Artefak | Path | SHA-256 |
 |---|---|---|
@@ -27,7 +33,7 @@ Dari root repo, offline, tanpa DB/network/kredensial:
 .venv\Scripts\python.exe scripts/verify_churn_artifacts.py artifacts/predictions/churn_contract_dev_20260906_v4_staged_reasons_r2
 ```
 
-Hasil 3 Desember 2026: `rows=50640`, `hash_matches=true`, `SCHEMA_PARTIAL=50640`, band LOW/MEDIUM/HIGH/VERY_HIGH `37378/11952/1306/4`, `with_prediction_id=0`, `null_valid_until=50640`; alasan status `MISSING_PREDICTION_ID`, `MISSING_PRODUCER_EXPIRY`, `UNAPPROVED_TAXONOMY`, `UNCALIBRATED`, `MISSING_BUSINESS_TEXT` masing-masing 50640, `FEWER_THAN_3_REASON_CODES` dan `INSUFFICIENT_EXPLANATION` masing-masing 499. Script hanya membaca dan keluar kode 1 bila hash tidak cocok.
+Hasil 3 Desember 2026: `rows=50640`, `hash_matches=true`, `SCHEMA_PARTIAL=50640`, band LOW/MEDIUM/HIGH/VERY_HIGH `37378/11952/1306/4`, `with_prediction_id=0`, `null_valid_until=50640`; alasan status `MISSING_PREDICTION_ID`, `MISSING_PRODUCER_EXPIRY`, `UNAPPROVED_TAXONOMY`, `UNCALIBRATED`, `MISSING_BUSINESS_TEXT` masing-masing 50640, `FEWER_THAN_3_REASON_CODES` dan `INSUFFICIENT_EXPLANATION` masing-masing 499. Script hanya membaca dan keluar kode 1 bila hash tidak cocok. `null_valid_until` menghitung field yang kosong maupun yang tidak ada. Script ini hanya memeriksa checksum dan menghitung isi; ia **tidak** menegakkan JSON Schema, nilai yang disetujui, atau status persetujuan model.
 
 Juga dijalankan pada sesi ini: pencocokan `output_sha256` manifest dengan bytes lokal untuk folder eksperimen fitted, kalibrasi, prediksi offline, reasons dan kontrak (semua `MATCH`); validasi JSON Schema `contracts/K-04_prediction_record.json` atas 50.640 record dengan `jsonschema` Draft7 + `FormatChecker` (0 kesalahan); dan `services.data.models.prediction_review.validate_prediction_import` (diterima sebagai impor review non-serving). Test terfokus:
 
@@ -46,6 +52,10 @@ Hasil: `168 passed`. Melatih ulang dari `inbound/` **tidak** dijalankan pada ses
 5. Band dan threshold bisnis, sumber `prediction_id`, aturan `valid_until`, taxonomy/teks alasan, dan izin pakai per run. Masing-masing butuh pemilik dan bukti; kosong tidak boleh diisi demi gate.
 6. Keputusan akhir: setujui untuk penggunaan terbatas tertentu, minta perubahan, atau tolak — beserta nama/peran reviewer, tanggal, scope dan bukti di sistem yang sah.
 
+## Lingkup persetujuan yang sudah ada
+
+Dokumen target dan taksonomi Christ saat ini (`docs/christ_business/approved/target_definitions.md`, `reason_taxonomy.md`) dan baseline INTG-v1.0 (`contracts/INTG-v1.0.manifest.json`) memiliki persetujuan yang tercatat, masing-masing dengan lingkupnya sendiri. Persetujuan itu **bukan** review independen, bukan persetujuan model fitted atau run historis ini, bukan rekonsiliasi pemetaan producer dan teks, bukan promosi, dan bukan izin serving. Artefak historis di atas mempertahankan flag aslinya (`approved_taxonomy=false`, `UNAPPROVED_TAXONOMY`, tanpa teks bisnis). Rekonsiliasi terhadap dokumen yang kini disetujui masih **PENDING**. Flag tidak boleh diubah menjadi hijau hanya karena dokumen bisnisnya disetujui.
+
 ## Batas yang diketahui
 
-Data sintetis; identitas snapshot diterapkan retrospektif; tidak ada jaminan point-in-time untuk status/refund historis. Tidak ada evaluasi pelanggan nyata, fairness, efek kampanye, registry/promosi otoritatif, reviewer independen, `prediction_id`, expiry producer, kalibrasi tergeneralisasi, taxonomy/teks yang disetujui, atau izin serving. Skor 50.640 baris snapshot tidak sama dengan cohort kampanye eligible.
+Data sintetis; identitas snapshot diterapkan retrospektif; tidak ada jaminan point-in-time untuk status/refund historis. Tidak ada evaluasi pelanggan nyata, fairness, efek kampanye, registry/promosi otoritatif, reviewer independen, `prediction_id`, expiry producer, kalibrasi tergeneralisasi, rekonsiliasi taxonomy/teks producer terhadap persetujuan bisnis terbaru, atau izin serving untuk run ini. Skor 50.640 baris snapshot tidak sama dengan cohort kampanye eligible.
