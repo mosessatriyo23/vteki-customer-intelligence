@@ -103,6 +103,29 @@ def _insert_audit_event(connection, correlation_id: str) -> int:
     ).scalar_one()
 
 
+def test_postgres_synthetic_preflight_rejects_changed_coverage(pg_engine: Engine):
+    """A privileged coverage rewrite is not the migration seed, even with valid dates."""
+    from scripts.run_synthetic_isolated_publish import run
+
+    with pg_engine.connect() as connection:
+        outer = connection.begin()
+        try:
+            # Simulate a privileged rewrite in this rollback-only CI transaction.
+            connection.execute(text("SET LOCAL session_replication_role = replica"))
+            connection.execute(
+                text(
+                    "UPDATE identity.identity_history_coverage "
+                    "SET coverage_started_at = coverage_started_at - interval '1 day'"
+                )
+            )
+            connection.execute(text("SET LOCAL session_replication_role = origin"))
+            with pytest.raises(ValueError, match="EMPTY.*identity_history_coverage"):
+                run(sessionmaker(bind=connection), isolated_database=True)
+        finally:
+            if outer.is_active:
+                outer.rollback()
+
+
 def test_postgres_synthetic_isolated_publish_and_repeat_rejection(pg_engine: Engine):
     """Pinned PR94 package, real PG services; rollback only the test-owned transaction."""
     from scripts.run_synthetic_isolated_publish import run

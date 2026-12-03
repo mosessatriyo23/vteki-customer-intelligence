@@ -59,7 +59,7 @@ def run(session_factory, *, isolated_database: bool = False) -> dict:
         raise ValueError("Explicit isolated_database=True acknowledgement required")
 
     # Lazy imports: no ambient DATABASE_URL is used to choose the target.
-    from sqlalchemy import func, select
+    from sqlalchemy import func, select, text
 
     from api.models import (
         Base,
@@ -90,7 +90,30 @@ def run(session_factory, *, isolated_database: bool = False) -> dict:
                 "customer360",
                 "segmentation",
             }:
-                if session.scalar(select(table).limit(1)) is not None:
+                probe = select(table).limit(1)
+                if table.fullname == "identity.identity_history_coverage":
+                    # Migration 0023 always seeds this customer-free singleton.
+                    # It inserts the row and creates its append-only trigger in
+                    # the same transaction. Match xmin to that catalog witness:
+                    # later UPDATE/reinsert claims are NOT migration metadata.
+                    # Separate clock_timestamp() calls need not be equal. All
+                    # mapping/history and other operational tables still must
+                    # be empty (including migration backfills from old data).
+                    # Fail closed if the witness is missing or has changed;
+                    # this requires a freshly migrated, not restored database.
+                    probe = probe.where(
+                        text(
+                            "NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger "
+                            "WHERE tgrelid = to_regclass("
+                            "'identity.identity_history_coverage') "
+                            "AND tgname = 'enforce_append_only' "
+                            "AND pg_trigger.xmin = "
+                            "identity.identity_history_coverage.xmin "
+                            "AND singleton_id = 1 "
+                            "AND coverage_started_at <= recorded_at)"
+                        )
+                    )
+                if session.scalar(probe) is not None:
                     raise ValueError(
                         f"Requires EMPTY isolated data schemas: {table.fullname}"
                     )
