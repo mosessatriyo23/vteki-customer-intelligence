@@ -1,10 +1,11 @@
 """Read-only versioned Golden Customer serving API (not core demo customers)."""
 
 from datetime import datetime
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict
-from sqlalchemy import func, or_, select
+from sqlalchemy import BigInteger, cast, func, literal, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -293,6 +294,176 @@ def list_golden_customers(
         )
         for p in profiles
     ]
+
+
+class GoldenSummaryFilters(BaseModel):
+    source_batch_id: str | None
+    identity_status: str | None
+
+
+class IdentityStatusCount(BaseModel):
+    identity_status: str
+    count: int
+
+
+class LifecycleCount(BaseModel):
+    lifecycle: str | None
+    count: int
+
+
+class RFMCount(BaseModel):
+    rfm_code: str | None
+    count: int
+
+
+class GoldenCustomerSummary(BaseModel):
+    filters: GoldenSummaryFilters
+    source_projection_status: Literal["not_used"] = "not_used"
+    total: int
+    transaction_count: int
+    retained_revenue: int
+    visit_count: int
+    renewal_count: int
+    identity_status_counts: list[IdentityStatusCount]
+    lifecycle_counts: list[LifecycleCount]
+    rfm_counts: list[RFMCount]
+
+
+@router.get("/summary", response_model=GoldenCustomerSummary)
+def summarize_golden_customers(
+    source_batch_id: str | None = Query(
+        default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$"
+    ),
+    identity_status: str | None = Query(
+        default=None, pattern=r"^(PROVISIONAL|REVIEW_REQUIRED|APPROVED|REJECTED)$"
+    ),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles(*READ_ROLES)),
+) -> GoldenCustomerSummary:
+    # Filter before ranking, matching the legacy list's latest-within-scope rule.
+    ranked_stmt = select(
+        ProfileSnapshot.id,
+        ProfileSnapshot.golden_customer_id,
+        ProfileSnapshot.cutoff_at,
+        ProfileSnapshot.identity_registry_version,
+        ProfileSnapshot.source_batch_id,
+        ProfileSnapshot.identity_status,
+        ProfileSnapshot.transaction_count,
+        ProfileSnapshot.retained_revenue,
+        ProfileSnapshot.visit_count,
+        ProfileSnapshot.renewal_count,
+        func.row_number()
+        .over(
+            partition_by=ProfileSnapshot.golden_customer_id,
+            order_by=(
+                ProfileSnapshot.cutoff_at.desc(),
+                ProfileSnapshot.generated_at.desc(),
+                ProfileSnapshot.id.desc(),
+            ),
+        )
+        .label("snapshot_rank"),
+    )
+    if source_batch_id is not None:
+        ranked_stmt = ranked_stmt.where(
+            ProfileSnapshot.source_batch_id == source_batch_id
+        )
+    if identity_status is not None:
+        ranked_stmt = ranked_stmt.where(
+            ProfileSnapshot.identity_status == identity_status
+        )
+    ranked = ranked_stmt.cte("summary_ranked_profiles")
+    profiles = select(ranked).where(ranked.c.snapshot_rank == 1).cte("summary_profiles")
+
+    # Deduplicate exact RFM matches before any SUM; neither rule nor status must match.
+    rfm = RFMLifecycleSnapshot
+    segments = (
+        select(
+            profiles.c.id.label("profile_id"),
+            rfm.lifecycle,
+            rfm.rfm_code,
+            func.row_number()
+            .over(
+                partition_by=profiles.c.id,
+                order_by=(rfm.generated_at.desc(), rfm.id.desc()),
+            )
+            .label("segment_rank"),
+        )
+        .join_from(
+            profiles,
+            rfm,
+            (rfm.golden_customer_id == profiles.c.golden_customer_id)
+            & (rfm.cutoff_at == profiles.c.cutoff_at)
+            & (rfm.identity_registry_version == profiles.c.identity_registry_version)
+            & (rfm.source_batch_id == profiles.c.source_batch_id),
+        )
+        .cte("summary_ranked_segments")
+    )
+    selected = (
+        select(
+            profiles.c.identity_status,
+            profiles.c.transaction_count,
+            profiles.c.retained_revenue,
+            profiles.c.visit_count,
+            profiles.c.renewal_count,
+            segments.c.lifecycle,
+            segments.c.rfm_code,
+        )
+        .select_from(
+            profiles.outerjoin(
+                segments,
+                (segments.c.profile_id == profiles.c.id)
+                & (segments.c.segment_rank == 1),
+            )
+        )
+        .cte("summary_selected")
+    )
+
+    # A tagged UNION returns only aggregates and grouped buckets in one consistent
+    # database statement, including on READ COMMITTED. Cast before SUM for wide math.
+    metrics = ("transaction_count", "retained_revenue", "visit_count", "renewal_count")
+    totals = select(
+        literal("total").label("kind"),
+        literal(None).label("key"),
+        func.count().label("count"),
+        *(
+            func.coalesce(func.sum(cast(selected.c[name], BigInteger)), 0).label(name)
+            for name in metrics
+        ),
+    ).select_from(selected)
+    groups = []
+    for name in ("identity_status", "lifecycle", "rfm_code"):
+        groups.append(
+            select(
+                literal(name),
+                selected.c[name],
+                func.count(),
+                *(literal(0) for _ in metrics),
+            ).group_by(selected.c[name])
+        )
+    rows = db.execute(union_all(totals, *groups)).mappings().all()
+    total = next(row for row in rows if row["kind"] == "total")
+    buckets = {}
+    for name in ("identity_status", "lifecycle", "rfm_code"):
+        grouped = [row for row in rows if row["kind"] == name]
+        grouped.sort(
+            key=lambda row: (-row["count"], row["key"] is None, row["key"] or "")
+        )
+        buckets[name] = [{name: row["key"], "count": row["count"]} for row in grouped]
+    return GoldenCustomerSummary(
+        filters=GoldenSummaryFilters(
+            source_batch_id=source_batch_id, identity_status=identity_status
+        ),
+        total=total["count"],
+        transaction_count=total["transaction_count"],
+        retained_revenue=total["retained_revenue"],
+        visit_count=total["visit_count"],
+        renewal_count=total["renewal_count"],
+        identity_status_counts=[
+            IdentityStatusCount(**bucket) for bucket in buckets["identity_status"]
+        ],
+        lifecycle_counts=[LifecycleCount(**bucket) for bucket in buckets["lifecycle"]],
+        rfm_counts=[RFMCount(**bucket) for bucket in buckets["rfm_code"]],
+    )
 
 
 @router.get("/{golden_id}", response_model=GoldenCustomerResponse)
