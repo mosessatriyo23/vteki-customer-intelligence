@@ -185,6 +185,15 @@ def _load_fixture_customers_100() -> tuple[FixtureCustomerItem, ...]:
     return catalog
 
 
+def _ensure_fixture_customers_available() -> None:
+    is_production = (
+        os.getenv("VERCEL") == "1"
+        or os.getenv("APP_ENV", "").strip().lower() == "production"
+    )
+    if is_production:
+        raise HTTPException(status_code=404, detail="Customer not found")
+
+
 @router.get("/fixture-sample", response_model=FixtureCustomerPageResponse)
 def list_fixture_customers_sample(
     q: str | None = Query(default=None, max_length=128, pattern=r"^[^\x00]*$"),
@@ -195,6 +204,7 @@ def list_fixture_customers_sample(
         require_roles("admin", "analyst", "campaign_manager", "operator")
     ),
 ) -> FixtureCustomerPageResponse:
+    _ensure_fixture_customers_available()
     catalog, source_total = _load_fixture_customers_bundle()
     segments = sorted({item.segment for item in catalog})
     filtered = list(catalog)
@@ -234,6 +244,7 @@ def get_fixture_customer_detail(
         require_roles("admin", "analyst", "campaign_manager", "operator")
     ),
 ) -> FixtureCustomerItem:
+    _ensure_fixture_customers_available()
     catalog = _load_fixture_customers_100()
     target = crm_customer_id.strip()
     for item in catalog:

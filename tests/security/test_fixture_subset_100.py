@@ -6,12 +6,16 @@ import csv
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from api.customers import FIXTURE_CUSTOMERS_PATH
+from api.customers import (
+    FIXTURE_CUSTOMERS_PATH,
+    _ensure_fixture_customers_available,
+)
 from api.database import SQLITE_SCHEMA_TRANSLATE_MAP, Base, get_db
 from api.main import app
 from api.models import Role, User
@@ -144,3 +148,14 @@ def test_fixture_subset_100_contract_search_filter_detail_and_rbac(
     assert seg_body["total"] > 0
     assert seg_body["total"] <= 100
     assert all(item["segment"] == first_segment for item in seg_body["items"])
+
+
+def test_fixture_customer_routes_are_disabled_in_production(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("VERCEL", "1")
+
+    with pytest.raises(HTTPException) as error:
+        _ensure_fixture_customers_available()
+
+    assert error.value.status_code == 404

@@ -533,22 +533,23 @@ function App() {
   }, [mobileNavOpen])
 
   async function refreshWorkspace(sessionToken: string, roles: string[]) {
+    setApiError('')
     const canLoadReviews = roles.some((role) => ['admin', 'operator'].includes(role))
     const canLoadModels = roles.some((role) => ['admin', 'analyst'].includes(role))
     setReviewsError('')
     const reviewRequest = canLoadReviews
       ? api.reviews(sessionToken).catch((err: unknown) => {
           setReviewsError(err instanceof Error ? err.message : 'Gagal memuat antrean cek kecocokan identitas.')
-          return [] as Awaited<ReturnType<typeof api.reviews>>
+          throw err
         })
       : Promise.resolve([] as Awaited<ReturnType<typeof api.reviews>>)
     const modelRunsRequest = canLoadModels
-      ? api.modelPredictionRuns(sessionToken).catch(() => [] as ApiModelPredictionRun[])
+      ? api.modelPredictionRuns(sessionToken)
       : Promise.resolve([] as ApiModelPredictionRun[])
 
     const [customerData, goldenData, campaignData, reviewData, decisionData, monitoring, runsData] = await Promise.all([
-      api.customers(sessionToken).catch(() => [] as ApiCustomer[]),
-      api.goldenCustomers(sessionToken, { limit: 200 }).catch(() => [] as ApiGoldenCustomer[]),
+      api.customers(sessionToken, { limit: 100 }),
+      api.goldenCustomers(sessionToken, { limit: 100 }),
       api.campaigns(sessionToken),
       reviewRequest,
       api.decisions(sessionToken),
@@ -583,7 +584,10 @@ function App() {
           if (provenanceRequestRef.current === reqId) setProvenance(res)
         })
         .catch(() => {
-          if (provenanceRequestRef.current === reqId) setProvenance(null)
+          if (provenanceRequestRef.current === reqId) {
+            setProvenance(null)
+            setApiError('Gagal memuat provenance pelanggan dari API.')
+          }
         })
     } else if (activeCustomer?.isGoldenSnapshot && activeCustomer.goldenCustomerId && roles.some((r) => ['admin', 'analyst'].includes(r))) {
       const reqId = ++provenanceRequestRef.current
@@ -593,7 +597,10 @@ function App() {
           if (provenanceRequestRef.current === reqId) setProvenance(res)
         })
         .catch(() => {
-          if (provenanceRequestRef.current === reqId) setProvenance(null)
+          if (provenanceRequestRef.current === reqId) {
+            setProvenance(null)
+            setApiError('Gagal memuat provenance Golden dari API.')
+          }
         })
     } else {
       setProvenance(null)
@@ -651,7 +658,9 @@ function App() {
       void api
         .campaigns(token)
         .then((rows) => setCampaigns(rows.map(mapCampaign)))
-        .catch(() => undefined)
+        .catch((error: unknown) => {
+          setApiError(error instanceof Error ? error.message : 'Gagal memperbarui status kampanye dari API.')
+        })
     }, 2500)
     return () => window.clearInterval(timer)
   }, [token, campaigns])
@@ -737,9 +746,10 @@ function App() {
         if (provenanceRequestRef.current === reqId) {
           setProvenance(nextProvenance)
         }
-      } catch {
+      } catch (error) {
         if (provenanceRequestRef.current === reqId) {
           setProvenance(null)
+          setApiError(error instanceof Error ? error.message : 'Gagal memuat provenance Golden.')
         }
       }
       return
@@ -1808,26 +1818,7 @@ function CustomerPage({
       setDataSource('golden')
       return
     }
-    let active = true
-    void api
-      .fixtureCustomers(token, { limit: 1, offset: 0 })
-      .then((res) => {
-        if (!active || userChoseSource) return
-        if (res && typeof res.catalog_total === 'number' && res.catalog_total > 0 && Array.isArray(res.items) && res.items.length > 0) {
-          setFixtureMeta({
-            catalogTotal: res.catalog_total,
-            sourceTotal: typeof res.source_total === 'number' ? res.source_total : 2440,
-            segments: Array.isArray(res.segments) ? res.segments : [],
-          })
-          setDataSource('fixture')
-        }
-      })
-      .catch(() => {
-        // Keep Data Sistem if fixture endpoint is unavailable
-      })
-    return () => {
-      active = false
-    }
+    // Empty CRM and Golden data must stay empty; fixtures are never an automatic fallback.
   }, [token, initialSource, initialRows.length, goldenSnapshots.length, dataLoading, userChoseSource])
 
   useEffect(() => {
@@ -1872,7 +1863,7 @@ function CustomerPage({
       setSearchError('')
       void api
         .goldenCustomers(token, {
-          limit: 200,
+          limit: 100,
           source_batch_id: batchFilter === 'all' ? undefined : batchFilter,
           identity_status: statusFilter === 'all' ? undefined : statusFilter,
         })
@@ -1942,7 +1933,7 @@ function CustomerPage({
       .customers(token, {
         q: appliedSearch || undefined,
         segment: segmentFilter === 'all' ? undefined : segmentFilter,
-        limit: 200,
+        limit: 100,
       })
       .then((apiRows) =>
         apiRows.map((row) => {
@@ -2046,7 +2037,7 @@ function CustomerPage({
 
       if (usingGoldenCatalog) {
         const fetched = await api.goldenCustomers(token, {
-          limit: 200,
+          limit: 100,
           source_batch_id: batchFilter === 'all' ? undefined : batchFilter,
           identity_status: statusFilter === 'all' ? undefined : statusFilter,
         })
@@ -2125,7 +2116,7 @@ function CustomerPage({
         const apiRows = await api.customers(token, {
           q: appliedSearch || undefined,
           segment: segmentFilter === 'all' ? undefined : segmentFilter,
-          limit: 200,
+          limit: 100,
         })
         const mapped = apiRows.map(mapCustomer)
         headers = [
@@ -2238,7 +2229,7 @@ function CustomerPage({
           >
             Golden Snapshot ({goldenSnapshots.length})
           </button>
-          <button
+          {import.meta.env.DEV && <button
             type="button"
             role="tab"
             aria-selected={usingFixtureCatalog}
@@ -2253,7 +2244,7 @@ function CustomerPage({
             }}
           >
             Fixture Demo ({fixtureMeta.catalogTotal})
-          </button>
+          </button>}
         </div>
       </div>
 
@@ -2404,7 +2395,7 @@ function CustomerPage({
                 ? `Tidak ada pelanggan dengan kata kunci “${appliedSearch}”.`
                 : usingGoldenCatalog
                   ? 'Belum ada Golden Snapshot yang tersedia pada database aplikasi.'
-                  : 'Belum ada data pelanggan CRM asli pada database Production (data sintetis/demo disembunyikan). Hubungkan sumber CRM asli untuk menampilkan profil pelanggan.'}
+                  : 'Belum ada data pelanggan CRM asli pada database aplikasi (data sintetis/demo disembunyikan). Hubungkan sumber CRM asli untuk menampilkan profil pelanggan.'}
               {(appliedSearch || segmentFilter !== 'all') && (
                 <div style={{ marginTop: 10 }}>
                   <button
