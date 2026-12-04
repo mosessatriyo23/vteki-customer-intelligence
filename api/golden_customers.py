@@ -107,6 +107,20 @@ def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
         .order_by(Customer.id.asc())
         .limit(1)
     ).first()
+    return _response(
+        profile,
+        segment,
+        crm_customer,
+        _lookup_source_crm_identity(db, profile) if crm_customer is None else None,
+    )
+
+
+def _response(
+    profile: ProfileSnapshot,
+    segment: RFMLifecycleSnapshot | None,
+    crm_customer: Customer | None,
+    source_identity: tuple[str, str] | None,
+) -> GoldenCustomerResponse:
     crm_customer_name: str | None = None
     crm_customer_code: str | None = None
     identity_mapping_status = "UNLINKED"
@@ -114,11 +128,9 @@ def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
         crm_customer_name = crm_customer.full_name
         crm_customer_code = crm_customer.customer_code
         identity_mapping_status = "MAPPED_CRM"
-    else:
-        source_identity = _lookup_source_crm_identity(db, profile)
-        if source_identity is not None:
-            crm_customer_code, crm_customer_name = source_identity
-            identity_mapping_status = "MAPPED_SOURCE"
+    elif source_identity is not None:
+        crm_customer_code, crm_customer_name = source_identity
+        identity_mapping_status = "MAPPED_SOURCE"
     return GoldenCustomerResponse(
         golden_customer_id=profile.golden_customer_id,
         cutoff_at=profile.cutoff_at,
@@ -186,7 +198,101 @@ def list_golden_customers(
         .order_by(ProfileSnapshot.cutoff_at.desc(), ProfileSnapshot.golden_customer_id)
         .limit(limit)
     ).all()
-    return [_serialize(db, p) for p in profiles]
+    if not profiles:
+        return []
+
+    # Enrich the selected page in batches, not five roundtrips per profile.
+    profile_ids = [p.id for p in profiles]
+    segments: dict[int, RFMLifecycleSnapshot] = {}
+    for profile_id, segment in db.execute(
+        select(ProfileSnapshot.id, RFMLifecycleSnapshot)
+        .join(
+            RFMLifecycleSnapshot,
+            (
+                RFMLifecycleSnapshot.golden_customer_id
+                == ProfileSnapshot.golden_customer_id
+            )
+            & (RFMLifecycleSnapshot.cutoff_at == ProfileSnapshot.cutoff_at)
+            & (
+                RFMLifecycleSnapshot.identity_registry_version
+                == ProfileSnapshot.identity_registry_version
+            )
+            & (RFMLifecycleSnapshot.source_batch_id == ProfileSnapshot.source_batch_id),
+        )
+        .where(ProfileSnapshot.id.in_(profile_ids))
+        .order_by(
+            RFMLifecycleSnapshot.generated_at.desc(), RFMLifecycleSnapshot.id.desc()
+        )
+    ):
+        segments.setdefault(profile_id, segment)
+
+    customers: dict[str, Customer] = {}
+    for customer in db.scalars(
+        select(Customer)
+        .where(
+            Customer.golden_customer_id.in_([p.golden_customer_id for p in profiles])
+        )
+        .order_by(Customer.id.asc())
+    ):
+        if customer.golden_customer_id is not None:
+            customers.setdefault(customer.golden_customer_id, customer)
+
+    source_identities: dict[int, tuple[str, str]] = {}
+    unmatched = [p.id for p in profiles if p.golden_customer_id not in customers]
+    if unmatched:
+        source_crm = SOURCE_TABLES["crm_customers"]
+        try:
+            with db.begin_nested():
+                source_rows = db.execute(
+                    select(
+                        ProfileSnapshot.id,
+                        source_crm.c.crm_customer_id,
+                        source_crm.c.full_name,
+                    )
+                    .join(
+                        SourceIdentityMapping,
+                        (
+                            SourceIdentityMapping.golden_customer_id
+                            == ProfileSnapshot.golden_customer_id
+                        )
+                        & (
+                            SourceIdentityMapping.source_batch_id
+                            == ProfileSnapshot.source_batch_id
+                        )
+                        & (
+                            SourceIdentityMapping.registry_version
+                            == ProfileSnapshot.identity_registry_version
+                        ),
+                    )
+                    .join(
+                        source_crm,
+                        (
+                            source_crm.c.crm_customer_id
+                            == SourceIdentityMapping.source_customer_id
+                        )
+                        & (
+                            source_crm.c.source_batch_id
+                            == ProfileSnapshot.source_batch_id
+                        ),
+                    )
+                    .where(ProfileSnapshot.id.in_(unmatched))
+                    .order_by(SourceIdentityMapping.source_customer_id.asc())
+                ).all()
+            for row in source_rows:
+                source_identities.setdefault(row[0], (str(row[1]), str(row[2])))
+        except SQLAlchemyError:
+            # Optional source schema/permissions must not abort the read session.
+            pass
+
+    return [
+        _response(
+            p,
+            segments.get(p.id),
+            customers.get(p.golden_customer_id),
+            source_identities.get(p.id),
+        )
+        for p in profiles
+    ]
 
 
 @router.get("/{golden_id}", response_model=GoldenCustomerResponse)
