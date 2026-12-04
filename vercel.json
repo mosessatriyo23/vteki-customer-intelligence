@@ -3,10 +3,7 @@
   "builds": [
     {
       "src": "api/index.py",
-      "use": "@vercel/python",
-      "config": {
-        "includeFiles": "fixtures/intg_v1/crm_customers.csv"
-      }
+      "use": "@vercel/python"
     },
     {
       "src": "web/package.json",
