@@ -6,11 +6,12 @@ from datetime import date, datetime, timezone
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from api.database import Base, get_db
+from api.golden_customers import list_golden_customers
 from api.main import app
 from api.models import (
     Customer,
@@ -223,6 +224,165 @@ def golden_projection_client(monkeypatch: pytest.MonkeyPatch):
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_list_100_profiles_has_bounded_roundtrips(golden_projection_client) -> None:
+    _, session_factory = golden_projection_client
+    with session_factory() as db:
+        template = db.scalars(select(ProfileSnapshot)).first()
+        assert template is not None
+        values = {
+            column.name: getattr(template, column.name)
+            for column in ProfileSnapshot.__table__.columns
+            if column.name not in {"id", "golden_customer_id"}
+        }
+        db.add_all(
+            ProfileSnapshot(golden_customer_id=f"golden-extra-{i:03d}", **values)
+            for i in range(98)
+        )
+        db.commit()
+        statements = []
+
+        def count_sql(conn, cursor, statement, parameters, context, executemany):
+            statements.append(statement)
+
+        engine = db.get_bind()
+        event.listen(engine, "before_cursor_execute", count_sql)
+        try:
+            rows = list_golden_customers(
+                limit=100, source_batch_id=None, identity_status=None, db=db, _=None
+            )
+        finally:
+            event.remove(engine, "before_cursor_execute", count_sql)
+        assert len(rows) == 100
+        assert len(statements) <= 6, f"100 profiles issued {len(statements)} statements"
+
+
+def test_list_missing_source_preserves_session_and_core_mapping(
+    golden_projection_client,
+) -> None:
+    _, session_factory = golden_projection_client
+    with session_factory() as db:
+        db.add(
+            Customer(
+                customer_code="CORE-1",
+                full_name="Core name",
+                email="core@example.invalid",
+                segment="test",
+                golden_customer_id="golden-mapped-0001",
+            )
+        )
+        db.commit()
+        SOURCE_TABLES["crm_customers"].drop(db.get_bind())
+        rows = list_golden_customers(
+            limit=100, source_batch_id=None, identity_status=None, db=db, _=None
+        )
+        by_id = {row.golden_customer_id: row for row in rows}
+        assert by_id["golden-mapped-0001"].identity_mapping_status == "MAPPED_CRM"
+        assert by_id["golden-mapped-0001"].crm_customer_name == "Core name"
+        assert by_id["golden-unlinked-0002"].identity_mapping_status == "UNLINKED"
+        assert db.scalar(text("SELECT 1")) == 1
+
+
+def test_list_source_mapping_uses_exact_registry_batch_and_first_source(
+    golden_projection_client,
+) -> None:
+    from api.golden_customers import get_golden_customer
+
+    _, session_factory = golden_projection_client
+    with session_factory() as db:
+        profile = db.scalars(
+            select(ProfileSnapshot).where(
+                ProfileSnapshot.golden_customer_id == "golden-mapped-0001"
+            )
+        ).one()
+        source = SOURCE_TABLES["crm_customers"]
+        original = db.execute(select(source)).mappings().one()
+        for code, registry, batch in [
+            ("AAA-WRONG-REGISTRY", "other-registry", profile.source_batch_id),
+            ("AAA-WRONG-BATCH", profile.identity_registry_version, "other-batch"),
+            ("ZZZ-VALID", profile.identity_registry_version, profile.source_batch_id),
+        ]:
+            values = dict(original)
+            values.update(crm_customer_id=code, full_name=code)
+            db.execute(source.insert().values(**values))
+            db.add(
+                SourceIdentityMapping(
+                    source_customer_id=code,
+                    golden_customer_id=profile.golden_customer_id,
+                    registry_version=registry,
+                    source_batch_id=batch,
+                    assignment_type="AUTO_MATCH",
+                    assigned_at=profile.generated_at,
+                )
+            )
+        db.commit()
+        rows = list_golden_customers(
+            limit=100, source_batch_id=None, identity_status=None, db=db, _=None
+        )
+        mapped = next(
+            row for row in rows if row.golden_customer_id == profile.golden_customer_id
+        )
+        assert mapped.crm_customer_code == "CRM-GEN-0001"
+        assert mapped.identity_mapping_status == "MAPPED_SOURCE"
+        assert (
+            mapped.model_dump()
+            == get_golden_customer(
+                golden_id=profile.golden_customer_id, db=db, _=None
+            ).model_dump()
+        )
+
+
+def test_list_matches_detail_selection_with_competing_enrichment(
+    golden_projection_client,
+) -> None:
+    from api.golden_customers import get_golden_customer
+
+    _, session_factory = golden_projection_client
+    with session_factory() as db:
+        profile = db.scalars(select(ProfileSnapshot)).first()
+        assert profile is not None
+        segment = db.scalars(select(RFMLifecycleSnapshot)).one()
+        values = {
+            column.name: getattr(segment, column.name)
+            for column in RFMLifecycleSnapshot.__table__.columns
+            if column.name not in {"id", "rule_version", "lifecycle"}
+        }
+        # Same generation time: highest ID wins, regardless of rule version.
+        db.add(RFMLifecycleSnapshot(**values, rule_version="rfm-v2", lifecycle="New"))
+        # An unrelated batch must not win even with a higher ID.
+        db.add(
+            RFMLifecycleSnapshot(
+                **{**values, "source_batch_id": "other-batch"},
+                rule_version="rfm-v3",
+                lifecycle="Wrong",
+            )
+        )
+        db.add_all(
+            [
+                Customer(
+                    customer_code="FIRST",
+                    full_name="First",
+                    email="first@example.invalid",
+                    segment="test",
+                    golden_customer_id=profile.golden_customer_id,
+                ),
+            ]
+        )
+        db.commit()
+        rows = list_golden_customers(
+            limit=100, source_batch_id=None, identity_status=None, db=db, _=None
+        )
+        for row in rows:
+            detail = get_golden_customer(
+                golden_id=row.golden_customer_id, db=db, _=None
+            )
+            assert row.model_dump() == detail.model_dump()
+        mapped = next(
+            row for row in rows if row.golden_customer_id == profile.golden_customer_id
+        )
+        assert mapped.lifecycle == "New"
+        assert mapped.crm_customer_code == "FIRST"
 
 
 def test_golden_source_name_projection_read_only_and_rbac(
