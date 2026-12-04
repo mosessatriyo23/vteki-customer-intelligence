@@ -153,23 +153,12 @@ def _response(
     )
 
 
-@router.get("", response_model=list[GoldenCustomerResponse])
-def list_golden_customers(
-    limit: int = Query(default=50, ge=1, le=200),
-    source_batch_id: str | None = Query(
-        default=None,
-        min_length=1,
-        max_length=128,
-        pattern=r"^[A-Za-z0-9._-]+$",
-    ),
-    identity_status: str | None = Query(
-        default=None, pattern=r"^(PROVISIONAL|APPROVED|REJECTED)$"
-    ),
-    db: Session = Depends(get_db),
-    _: User = Depends(require_roles(*READ_ROLES)),
-) -> list[GoldenCustomerResponse]:
-    # Window function produces exactly one most recent snapshot per Golden ID
-    # within the optional source_batch_id / identity_status filter scope.
+def _winners(source_batch_id: str | None, identity_status: str | None):
+    """Rank one most recent snapshot per Golden ID *within* the filter scope.
+
+    Window function produces exactly one most recent snapshot per Golden ID
+    within the optional source_batch_id / identity_status filter scope.
+    """
     base_filters = []
     if source_batch_id is not None:
         base_filters.append(ProfileSnapshot.source_batch_id == source_batch_id)
@@ -192,16 +181,25 @@ def list_golden_customers(
     if base_filters:
         ranked_stmt = ranked_stmt.where(*base_filters)
     ranked = ranked_stmt.subquery()
-    profiles = db.scalars(
+    return (
         select(ProfileSnapshot)
         .join(ranked, ranked.c.snapshot_id == ProfileSnapshot.id)
         .where(ranked.c.snapshot_rank == 1)
         .order_by(ProfileSnapshot.cutoff_at.desc(), ProfileSnapshot.golden_customer_id)
-        .limit(limit)
-    ).all()
-    if not profiles:
-        return []
+    )
 
+
+SourceProjectionStatus = Literal["available", "unavailable"]
+
+
+def _enrich(
+    db: Session, profiles: list[ProfileSnapshot]
+) -> tuple[list[GoldenCustomerResponse], SourceProjectionStatus]:
+    """Batched enrichment of an already bounded selection of winners.
+
+    Returns the rows plus the optional-source projection status.
+    """
+    source_projection_status: SourceProjectionStatus = "available"
     # Enrich the selected page in batches, not five roundtrips per profile.
     profile_ids = [p.id for p in profiles]
     segments: dict[int, RFMLifecycleSnapshot] = {}
@@ -283,7 +281,7 @@ def list_golden_customers(
                 source_identities.setdefault(row[0], (str(row[1]), str(row[2])))
         except SQLAlchemyError:
             # Optional source schema/permissions must not abort the read session.
-            pass
+            source_projection_status = "unavailable"
 
     return [
         _response(
@@ -293,7 +291,91 @@ def list_golden_customers(
             source_identities.get(p.id),
         )
         for p in profiles
-    ]
+    ], source_projection_status
+
+
+@router.get("", response_model=list[GoldenCustomerResponse])
+def list_golden_customers(
+    limit: int = Query(default=50, ge=1, le=200),
+    source_batch_id: str | None = Query(
+        default=None,
+        min_length=1,
+        max_length=128,
+        pattern=r"^[A-Za-z0-9._-]+$",
+    ),
+    identity_status: str | None = Query(
+        default=None, pattern=r"^(PROVISIONAL|APPROVED|REJECTED)$"
+    ),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles(*READ_ROLES)),
+) -> list[GoldenCustomerResponse]:
+    profiles = list(
+        db.scalars(_winners(source_batch_id, identity_status).limit(limit)).all()
+    )
+    if not profiles:
+        return []
+    return _enrich(db, profiles)[0]
+
+
+class GoldenPageFilters(BaseModel):
+    source_batch_id: str | None
+    identity_status: str | None
+
+
+class GoldenCustomerPage(BaseModel):
+    items: list[GoldenCustomerResponse]
+    total: int
+    limit: int
+    offset: int
+    filters: GoldenPageFilters
+    source_projection_status: Literal["available", "unavailable"]
+
+
+@router.get("/page", response_model=GoldenCustomerPage)
+def page_golden_customers(
+    limit: int = Query(default=50, ge=1, le=200),
+    offset: int = Query(default=0, ge=0, le=2_147_483_647),
+    source_batch_id: str | None = Query(
+        default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$"
+    ),
+    identity_status: str | None = Query(
+        default=None, pattern=r"^(PROVISIONAL|REVIEW_REQUIRED|APPROVED|REJECTED)$"
+    ),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles(*READ_ROLES)),
+) -> GoldenCustomerPage:
+    winners = _winners(source_batch_id, identity_status)
+    # The scalar count survives an empty or out-of-range page. Both reads share
+    # one statement snapshot; only bounded profile rows cross the DB boundary.
+    scope = winners.order_by(None).cte("page_scope")
+    page = (
+        select(scope.c.id)
+        .order_by(scope.c.cutoff_at.desc(), scope.c.golden_customer_id)
+        .limit(limit)
+        .offset(offset)
+        .cte("page_ids")
+    )
+    totals = select(func.count().label("total")).select_from(scope).cte("page_total")
+    rows = db.execute(
+        select(ProfileSnapshot, totals.c.total)
+        .select_from(totals)
+        .outerjoin(page, literal(True))
+        .outerjoin(ProfileSnapshot, ProfileSnapshot.id == page.c.id)
+        .order_by(ProfileSnapshot.cutoff_at.desc(), ProfileSnapshot.golden_customer_id)
+    ).all()
+    total = rows[0].total
+    profiles = [row[0] for row in rows if row[0] is not None]
+    items, status = _enrich(db, profiles) if profiles else ([], "available")
+    return GoldenCustomerPage(
+        items=items,
+        total=total,
+        limit=limit,
+        offset=offset,
+        filters=GoldenPageFilters(
+            source_batch_id=source_batch_id, identity_status=identity_status
+        ),
+        source_projection_status=status,
+    )
 
 
 class GoldenSummaryFilters(BaseModel):
