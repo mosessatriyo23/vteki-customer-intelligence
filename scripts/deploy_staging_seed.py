@@ -15,6 +15,8 @@ Langkah:
   a) alembic upgrade head (kecuali --skip-migrate)
   b) 4 akun demo: admin, analyst, operator, campaign_manager (dibuat bila belum ada)
   c) 1 run model SoD: analyst mengajukan, admin meninjau dan memberi izin pakai
+  c2) identitas Golden demo PROVISIONAL yang terpetakan pasti dipromosikan ke
+     APPROVED (Opsi A, CR-DEMO-01; tercatat di audit).
   d) evaluasi NBA (run_nba_evaluation) untuk pelanggan aplikasi yang terpetakan ke
      Golden APPROVED; hasil disimpan sebagai keputusan K-07 sintetis.
 
@@ -237,6 +239,7 @@ def deploy_seed(
             "submitted_by": model["submitted_by"],
             "reviewed_by": model["reviewed_by"],
             "usage_approved": model["usage_approved"],
+            "golden_identities_approved": model["golden_identities_approved"],
         },
         "nba_decisions": decisions,
         "score_ready_count": len(ready),

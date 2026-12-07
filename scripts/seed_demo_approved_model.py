@@ -13,6 +13,10 @@ Yang dilakukan skrip ini (hanya bila gerbang demo sintetis aktif):
   3. Menerapkan review independen (reviewed_by = admin, bukan pengaju) dan izin
      pakai (usage_approved = True, model_author = analyst), dengan pemeriksaan
      Separation of Duties yang sama dengan endpoint API.
+  4. Mempromosikan identitas Golden demo dari PROVISIONAL ke APPROVED (Opsi A,
+     disetujui bisnis & governance). Hanya Golden yang terpetakan pasti ke pelanggan
+     aplikasi non-demo; REVIEW_REQUIRED dan REJECTED tidak pernah disentuh. Setiap
+     perubahan dicatat di audit (identity.demo_golden_approved, CR-DEMO-01).
 
 Skrip TIDAK pernah membuat pelanggan. Hanya Golden Customer yang sudah APPROVED dan
 terpetakan pasti ke pelanggan aplikasi yang dipakai. Tanpa itu, skrip berhenti.
@@ -209,6 +213,77 @@ def _build_artifact(
     return manifest, records
 
 
+def _mapped_demo_golden_ids(session: Session) -> list[str]:
+    """Golden ID milik pelanggan aplikasi non-demo yang terpetakan pasti (source ID cocok)."""
+    from api.models import Customer, SourceIdentityMapping
+
+    rows = (
+        session.query(Customer.golden_customer_id)
+        .join(
+            SourceIdentityMapping,
+            (SourceIdentityMapping.source_customer_id == Customer.customer_code)
+            & (
+                SourceIdentityMapping.golden_customer_id
+                == Customer.golden_customer_id
+            ),
+        )
+        .filter(Customer.is_demo.is_(False), Customer.golden_customer_id.is_not(None))
+        .distinct()
+        .all()
+    )
+    return sorted({str(row[0]) for row in rows})
+
+
+def approve_demo_golden_identities(
+    session: Session,
+    *,
+    admin: Any,
+    env: Mapping[str, str],
+    when: datetime,
+    correlation_id: str,
+) -> list[str]:
+    """Promosikan Golden PROVISIONAL yang terpetakan pasti menjadi APPROVED (Opsi A).
+
+    Hanya berlaku di bawah gerbang demo sintetis. Status lain tidak diubah:
+    REVIEW_REQUIRED berarti identitas masih perlu keputusan manusia, dan REJECTED
+    tidak pernah dihidupkan kembali. Mengembalikan daftar ID yang dipromosikan.
+    """
+    from api.audit import record_audit_event
+    from api.models import GoldenCustomer
+    from api.synthetic_feed import synthetic_feed_enabled
+
+    if not synthetic_feed_enabled(env):
+        raise SeedRefused(
+            "Promosi identitas ditolak: gerbang demo sintetis tidak aktif."
+        )
+    promoted: list[str] = []
+    for golden_id in _mapped_demo_golden_ids(session):
+        golden = session.get(GoldenCustomer, golden_id)
+        if golden is None or golden.status != "PROVISIONAL":
+            continue
+        previous = golden.status
+        golden.status = "APPROVED"
+        golden.updated_at = when
+        record_audit_event(
+            session,
+            request_id=uuid.uuid4().hex,
+            correlation_id=correlation_id,
+            event_type="identity.demo_golden_approved",
+            actor_id=admin.id,
+            entity_type="golden_customer",
+            entity_id=golden_id,
+            details={
+                "cr_reference": "CR-DEMO-01",
+                "previous_status": previous,
+                "status": "APPROVED",
+                "synthetic": True,
+            },
+        )
+        promoted.append(golden_id)
+    session.flush()
+    return promoted
+
+
 def seed(
     session: Session,
     *,
@@ -252,6 +327,13 @@ def seed(
     if analyst.id == admin.id:
         raise SeedRefused("Pengaju dan peninjau harus akun berbeda (SoD).")
 
+    promoted = approve_demo_golden_identities(
+        session,
+        admin=admin,
+        env=env,
+        when=when,
+        correlation_id=f"seed-cr-demo-01-identity-{uuid.uuid4().hex[:12]}",
+    )
     golden_ids = _golden_targets(session, limit)
     if not golden_ids:
         raise SeedRefused(
@@ -338,6 +420,7 @@ def seed(
         "reviewed_by": run.reviewed_by,
         "model_author": run.model_author,
         "golden_customers": golden_ids,
+        "golden_identities_approved": promoted,
         "records": len(records),
         "created_users": created_users,
         "contract_status_stored": "SCHEMA_PARTIAL",
