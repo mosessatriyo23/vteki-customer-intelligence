@@ -318,39 +318,16 @@ def _mapped_source_ids(db: Session, golden_ref: str) -> list[str]:
     )
 
 
-# Kolom CRM yang boleh dibaca API. Harus sama persis dengan GRANT
-# SELECT (kolom) pada source.crm_customers di scripts/runtime_roles.sql.
-# phone_raw, email_raw, birth_month, gender, dan member_code sengaja
-# dikeluarkan (PII / tidak dibutuhkan keputusan).
-CRM_API_READ_COLUMNS: tuple[str, ...] = (
-    "crm_customer_id",
-    "full_name",
-    "join_date",
-    "preferred_branch_code",
-)
-
-
 def _read_source_table(
-    db: Session,
-    table_name: str,
-    source_ids: list[str],
-    ref_column: str,
-    columns: tuple[str, ...] | None = None,
+    db: Session, table_name: str, source_ids: list[str], ref_column: str
 ) -> list[dict[str, Any]] | None:
-    """Rows of a source table for the mapped source IDs; None if not connected.
-
-    `columns` limits the projection. Pass it for tables where the API role has
-    column-level grants only; otherwise every column is selected.
-    """
+    """Rows of a source table for the mapped source IDs; None if not connected."""
     table = SOURCE_TABLES[table_name]
-    projection = (
-        select(*(table.c[name] for name in columns)) if columns else select(table)
-    )
     try:
         with db.begin_nested():
             rows = (
                 db.execute(
-                    projection.where(getattr(table.c, ref_column).in_(source_ids))
+                    select(table).where(getattr(table.c, ref_column).in_(source_ids))
                 )
                 .mappings()
                 .all()
@@ -437,13 +414,7 @@ def load_eligibility_profile(
     source_ids = _mapped_source_ids(db, golden_ref)
     if not source_ids:
         return None
-    crm_rows = _read_source_table(
-        db,
-        "crm_customers",
-        source_ids,
-        "crm_customer_id",
-        columns=CRM_API_READ_COLUMNS,
-    )
+    crm_rows = _read_source_table(db, "crm_customers", source_ids, "crm_customer_id")
     if not crm_rows:
         return None
     when = cutoff or datetime.now(timezone.utc)
@@ -650,13 +621,7 @@ def load_campaign_fact_package(
     source_ids = _mapped_source_ids(db, golden_ref)
     if not source_ids:
         return facts
-    crm_rows = _read_source_table(
-        db,
-        "crm_customers",
-        source_ids,
-        "crm_customer_id",
-        columns=CRM_API_READ_COLUMNS,
-    )
+    crm_rows = _read_source_table(db, "crm_customers", source_ids, "crm_customer_id")
     if crm_rows:
         first_token = str(crm_rows[0]["full_name"]).strip().split(" ")[0]
         if first_token:
