@@ -14,6 +14,7 @@ from sqlalchemy.pool import StaticPool
 
 from api.database import SQLITE_SCHEMA_TRANSLATE_MAP, Base
 from api.models import (
+    AuditEvent,
     Customer,
     GoldenCustomer,
     ModelPredictionRun,
@@ -271,3 +272,79 @@ def test_deploy_seed_is_partial_without_mapped_customers(db, monkeypatch):
     db.flush()
     with pytest.raises(deploy.DeployPartial):
         deploy.deploy_seed(db, dict(PG_ENV), model_limit=1, now=NOW + timedelta(days=5))
+
+
+# ---------------------------------------------------------------- Opsi A (B2)
+
+
+seed_module = _load("seed_demo_approved_model")
+
+
+def _admin(db):
+    return db.scalar(select(User).where(User.email == "admin.demo100@example.com"))
+
+
+def test_deploy_seed_promotes_provisional_demo_golden_and_reaches_score_ready(
+    db, monkeypatch
+):
+    for key, value in PG_ENV.items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("APP_ENV", raising=False)
+    _roles(db)
+    golden = _connected_customer(db)
+    db.get(GoldenCustomer, golden).status = "PROVISIONAL"
+    db.flush()
+
+    summary = deploy.deploy_seed(
+        db, dict(PG_ENV), model_limit=1, now=NOW + timedelta(days=5)
+    )
+
+    assert db.get(GoldenCustomer, golden).status == "APPROVED"
+    assert summary["model"]["golden_identities_approved"] == [golden]
+    assert summary["score_ready_count"] >= 1
+    assert summary["nba_decisions"][0]["score_state"] == "SCORE_READY"
+    audit = db.scalars(
+        select(AuditEvent).where(AuditEvent.event_type == "identity.demo_golden_approved")
+    ).all()
+    assert len(audit) == 1
+    assert audit[0].details["cr_reference"] == "CR-DEMO-01"
+    assert audit[0].details["previous_status"] == "PROVISIONAL"
+
+
+@pytest.mark.parametrize("other_status", ["REVIEW_REQUIRED", "REJECTED"])
+def test_promotion_never_touches_review_required_or_rejected(
+    db, other_status
+):
+    _roles(db)
+    golden = _connected_customer(db)
+    db.get(GoldenCustomer, golden).status = other_status
+    db.flush()
+
+    promoted = seed_module.approve_demo_golden_identities(
+        db,
+        admin=_admin(db) or db.scalar(select(User)),
+        env=dict(PG_ENV),
+        when=NOW,
+        correlation_id="t",
+    )
+
+    assert promoted == []
+    assert db.get(GoldenCustomer, golden).status == other_status
+
+
+def test_promotion_refused_when_synthetic_gate_closed(db):
+    _roles(db)
+    golden = _connected_customer(db)
+    db.get(GoldenCustomer, golden).status = "PROVISIONAL"
+    db.flush()
+    env = {**PG_ENV, "VTEKI_ALLOW_SYNTHETIC_DEMO": "false"}
+
+    with pytest.raises(seed_module.SeedRefused, match="gerbang"):
+        seed_module.approve_demo_golden_identities(
+            db,
+            admin=db.scalar(select(User)) or _admin(db),
+            env=env,
+            when=NOW,
+            correlation_id="t",
+        )
+    assert db.get(GoldenCustomer, golden).status == "PROVISIONAL"

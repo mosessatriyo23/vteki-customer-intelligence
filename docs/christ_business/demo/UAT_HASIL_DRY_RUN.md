@@ -1,6 +1,6 @@
 # Hasil uji coba UAT (dry run) — sandbox lokal
 
-**Dijalankan:** 2026-12-07 19:01 oleh `uat_dry_run.py` (dapat diulang).
+**Dijalankan:** 2026-12-07 19:12 oleh `uat_dry_run.py` (dapat diulang).
 **Data:** SINTETIS (fixture uji), bukan data atau model riil. Tidak ada model riil yang direview atau diberi izin pakai.
 
 > **Ini BUKAN UAT resmi.** Dijalankan di DB sqlite memori, lewat API/worker, tanpa UI, tanpa lingkungan bersama, dan tanpa penguji independen. Gunakan sebagai pemeriksaan awal; UAT resmi tetap harus dijalankan dan dicatat di `UAT_PLAN.md` setelah alur impor→review→izin→NBA→simulator→audit berjalan di lingkungan bersama.
@@ -148,7 +148,7 @@ Level: API sandbox + test worker Moses
 - ✅ artefak yang isinya berubah (checksum tidak cocok) ditolak (400)
 - ✅ hanya 1 run tersimpan setelah retry + artefak rusak (tidak ada hasil parsial)
 - ✅ validasi folder worker: ground_truth, path keluar root, dan folder tak ada ditolak; folder sah diterima
-- ✅ test worker impor milik Moses: 22 passed, 1 warning in 19.67s
+- ✅ test worker impor milik Moses: 22 passed, 1 warning in 19.41s
 - Catatan: detail impor ulang: This Moses manifest is already imported as run 1
 - Catatan: validasi folder worker: {'ground_truth_dev': 'ditolak (artifact_dir is not an allowed directory name)', '../etc': 'ditolak (artifact_dir is not an allowed directory name)', 'tidak_ada': 'ditolak (artifact_dir does not resolve to an allowed folder)', 'churn_ok_20261126': 'DITERIMA'}
 - ⏸ Tidak diperiksa di sandbox: Retry di LINGKUNGAN BERSAMA (PREDICTION_IMPORT_ROOT nyata, PostgreSQL) belum diuji.
@@ -172,9 +172,9 @@ Level: API sandbox + worker + test service
 - ✅ setiap pelanggan target masuk tepat satu kelompok (perlakuan atau holdout)
 - ✅ pesan simulasi terkirim tepat untuk kelompok perlakuan (holdout tidak terpapar)
 - ✅ paparan kelompok holdout = 0 (belum bermakna: tidak ada pelanggan yang ditarget)
-- ✅ test pipeline campaign + pengukuran (service murni): 47 passed in 1.48s
-- Catatan: hasil job worker: targetable_count=1, sent_count=1, skipped_count=1, control_exposure_count=0, external_delivery=False, identity_mapping_skipped_count=1
-- Catatan: pembagian: perlakuan=1, holdout=0
+- ✅ test pipeline campaign + pengukuran (service murni): 47 passed in 1.58s
+- Catatan: hasil job worker: targetable_count=1, sent_count=0, skipped_count=1, control_exposure_count=0, external_delivery=False, identity_mapping_skipped_count=1
+- Catatan: pembagian: perlakuan=0, holdout=1
 - ⏸ Tidak diperiksa di sandbox: Pengukuran setelah hasil konversi nyata (Observed vs Incremental di UI) belum bisa diuji: belum ada hasil.
 
 ## UAT-14 · Data tersimpan, audit trail, UI kosong — PASS
@@ -186,6 +186,6 @@ Level: API sandbox
 - ✅ respons evaluate memuat correlation_id
 - ✅ keputusan NBA dapat dilacak lewat audit/correlation_id
 - Catatan: jenis audit event: ['http.request', 'model.prediction_run.imported_for_review', 'model.prediction_run.reviewed', 'model.prediction_run.usage_approved', 'nba.engine_evaluated']
-- Catatan: jejak per correlation_id: ['nba.engine_evaluated', 'http.request']; waktu rekonstruksi 0.02 dtk
+- Catatan: jejak per correlation_id: ['nba.engine_evaluated', 'http.request']; waktu rekonstruksi 0.03 dtk
 - Catatan: Temuan: setiap permintaan API memakai correlation_id sendiri, sehingga import→review→izin→keputusan TIDAK terhubung oleh satu correlation_id; keputusan NBA memuat model_version dan status review tetapi bukan run_id. Rekonstruksi penuh harus menggabungkan jejak lewat model_version/waktu. Dicatat sebagai temuan untuk Moses/James (definisi selesai: audit dari impor sampai NBA).
 - ⏸ Tidak diperiksa di sandbox: Penyimpanan hasil CAMPAIGN dan pengukuran di DB bersama, serta tampilan 'Kosong' di UI, belum diperiksa.
