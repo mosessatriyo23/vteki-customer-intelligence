@@ -112,6 +112,89 @@ class Scenario:
         return "PASS"
 
 
+def _insert_source(db, table_name: str, values: dict[str, Any]) -> None:
+    """Sisipkan satu baris sumber SINTETIS; kolom NOT NULL lain diisi nilai aman."""
+    from sqlalchemy import insert
+
+    from services.data.ingestion.source_tables import SOURCE_TABLES
+
+    table = SOURCE_TABLES[table_name]
+    row = {"source_batch_id": "uat-batch", **values}
+    if "created_at" in table.c.keys():
+        row.setdefault("created_at", datetime(2026, 11, 1, tzinfo=timezone.utc))
+    for column in table.columns:
+        if column.name in row or column.nullable or column.server_default is not None:
+            continue
+        kind = type(column.type).__name__
+        row[column.name] = {"Boolean": True, "Date": datetime(2026, 1, 1).date()}.get(
+            kind, 0 if kind in ("Integer", "BigInteger", "SmallInteger") else "x"
+        )
+    db.execute(insert(table), [row])
+
+
+def seed_connected_sources_for_c1(db, now: datetime) -> None:
+    """Sumber CRM, membership, dan consent SINTETIS untuk UAT-C1 (sumber tersambung).
+
+    Ini menggantikan 'None' yang dulu dikirim API: loader membaca baris ini lewat
+    pemetaan identitas pasti. UAT-C3 sengaja tidak diseed (tanpa pemetaan).
+    """
+    _insert_source(
+        db,
+        "crm_customers",
+        {
+            "crm_customer_id": "UAT-C1",
+            "full_name": "Pelanggan Sintetis C1",
+            "birth_month": 5,
+            "gender": "F",
+            "city": "SINTETIS",
+            "join_date": (now - timedelta(days=400)).date(),
+            "preferred_branch_code": "UAT-BR",
+            "status": "ACTIVE",
+            "source_updated_at": now,
+        },
+    )
+    _insert_source(
+        db,
+        "membership_events",
+        {
+            "event_id": "UAT-MEM-C1",
+            "source_customer_ref": "UAT-C1",
+            "member_code": "UAT-M1",
+            "event_type": "RENEWAL",
+            "occurred_at": now - timedelta(days=30),
+            "period_start": now - timedelta(days=30),
+            "expires_at": now + timedelta(days=20),
+            "membership_tier": "GOLD",
+        },
+    )
+    _insert_source(
+        db,
+        "branches",
+        {
+            "branch_code": "UAT-BR",
+            "branch_name": "Cabang Uji Sintetis",
+            "city": "SINTETIS",
+            "region": "SINTETIS",
+            "active_flag": True,
+        },
+    )
+    for channel, event in (("EMAIL", "UAT-CON-EM"), ("PUSH", "UAT-CON-PU")):
+        _insert_source(
+            db,
+            "consent_events",
+            {
+                "source_consent_id": event,
+                "source_customer_ref": "UAT-C1",
+                "purpose": "MARKETING",
+                "channel_code": channel,
+                "state": "OPT_IN",
+                "captured_at": now - timedelta(days=30),
+                "expires_at": now + timedelta(days=365),
+                "capture_source": "CRM",
+            },
+        )
+
+
 @contextmanager
 def environment():
     """DB sqlite sementara + klien API + 3 pengguna + 3 pelanggan sintetis."""
@@ -181,6 +264,7 @@ def environment():
             name: user.id
             for name, user in zip(("submitter", "reviewer", "decider"), users)
         }
+        seed_connected_sources_for_c1(db, datetime.now(timezone.utc))
 
     def override_db():
         with factory() as db:
@@ -676,23 +760,26 @@ def uat_09() -> Scenario:
             )
         else:
             s.check(True, "impor dengan field wajib hilang ditolak di pintu masuk")
-    sources = set(partial["unavailable_sources"])
+    # Sumber non-skor C1 sudah tersambung (baris sintetis UAT). Tidak boleh dilaporkan hilang.
     s.check(
-        {"consent", "complaint_history", "eligibility", "product_suitability"}
-        <= sources,
-        "sumber non-skor yang belum tersambung dilaporkan di unavailable_sources (bukan data palsu)",
+        partial["unavailable_sources"] == [],
+        "C1 (sumber tersambung): unavailable_sources kosong, tidak ada data palsu",
     )
-    s.note(f"unavailable_sources = {sorted(sources)}")
+    # C2 punya pemetaan identitas tetapi tidak punya CRM/consent: harus dilaporkan tidak tersambung.
+    with environment() as (client, factory, golden, customers, ids, headers):
+        unmapped_sources = evaluate(client, customers["c2"], headers["decider"]).json()
+    missing = set(unmapped_sources["unavailable_sources"])
+    s.check(
+        {"consent", "eligibility"} <= missing,
+        "C2 (tanpa CRM/consent): consent dan eligibility dilaporkan tidak tersambung (fail-closed)",
+    )
+    s.note(f"unavailable_sources C2 = {sorted(missing)}")
     return s
 
 
 def uat_10() -> Scenario:
     s = Scenario("UAT-10", "NO_ACTION karena kebijakan")
-    s.level = "service murni (sumber sintetis); API terhalang"
-    s.block(
-        "Lewat API/UI: consent, komplain, dan kelayakan belum tersambung sehingga skenario kebijakan "
-        "tidak dapat dipicu dengan data nyata. Diuji di level service dengan sumber sintetis berlabel."
-    )
+    s.level = "service murni (opt-out, fatigue) + API (komplain) dengan sumber sintetis tersambung"
     now = datetime(2026, 11, 20, 10, 0, 0)
     ref = "UAT-C1"
     base_row = {
@@ -760,6 +847,37 @@ def uat_10() -> Scenario:
         "(a) tanpa keluhan dan membership 20 hari: context_factors kosong",
     )
     s.note(f"data: {DATA_LABEL}")
+
+    # (c) lewat API: sumber komplain tersambung (service_cases sintetis) -> keputusan nyata.
+    with environment() as (client, factory, golden, customers, ids, headers):
+        prepared_run(client, headers, ids, golden["c1"])
+        with factory.begin() as db:
+            _insert_source(
+                db,
+                "service_cases",
+                {
+                    "source_case_id": "UAT-CASE-SEVERE",
+                    "source_customer_ref": "UAT-C1",
+                    "category": "LAYANAN",
+                    "severity": "SEVERE",
+                    "status": "OPEN",
+                    "opened_at": datetime.now(timezone.utc) - timedelta(days=1),
+                },
+            )
+        api_body = evaluate(client, customers["c1"], headers["decider"]).json()
+    s.check(
+        api_body.get("selected_action") == "COMPLAINT_RESOLUTION",
+        "(c) API: keluhan berat terbuka dari sumber tersambung -> COMPLAINT_RESOLUTION",
+    )
+    s.check(
+        "UNRESOLVED_COMPLAINT"
+        in [f.get("code") for f in api_body.get("context_factors", [])],
+        "(c) API: context_factors memuat UNRESOLVED_COMPLAINT",
+    )
+    s.check(
+        api_body.get("is_simulated") is True,
+        "(c) API: keputusan ditandai is_simulated = true",
+    )
     return s
 
 
@@ -938,6 +1056,17 @@ def uat_13() -> Scenario:
         result.get("external_delivery") is False,
         "tanpa pengiriman eksternal (simulator)",
     )
+    treatment = result.get("variant_a_count", 0)
+    holdout = result.get("variant_b_count", 0)
+    s.check(
+        treatment + holdout == result.get("targetable_count"),
+        "setiap pelanggan target masuk tepat satu kelompok (perlakuan atau holdout)",
+    )
+    s.check(
+        result.get("sent_count") == treatment,
+        "pesan simulasi terkirim tepat untuk kelompok perlakuan (holdout tidak terpapar)",
+    )
+    s.note(f"pembagian: perlakuan={treatment}, holdout={holdout}")
     s.check(
         result.get("control_exposure_count", 0) == 0,
         "paparan kelompok holdout = 0 (belum bermakna: tidak ada pelanggan yang ditarget)",

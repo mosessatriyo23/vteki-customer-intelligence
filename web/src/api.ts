@@ -185,6 +185,57 @@ export function storeToken(token: string | null): void {
   else window.localStorage.removeItem(TOKEN_KEY)
 }
 
+export type ApiDecisionsSummary = {
+  window_limit: number
+  window_size: number
+  total_evaluated: number
+  by_status: Record<string, number>
+  top_actions: Array<{ action: string; count: number }>
+  no_action_count: number
+  active_count: number
+  no_action_ratio: number | null
+  suppression_breakdown: Array<{ reason: string; count: number }>
+  serving_ready_count: number
+  expected_value_count: number
+  expected_value_total: number | null
+  simulated_count: number
+  is_simulated: boolean
+  score_overview: {
+    records: number
+    high_churn_count: number | null
+    avg_clv_amount: number | null
+    clv_count: number
+    simulated_count: number
+    is_simulated: boolean
+  }
+}
+
+export type ApiMonitoringMetrics = {
+  window_limit: number
+  window_size: number
+  total_evaluated: number
+  top_actions: Array<{ action: string; count: number }>
+  suppression_breakdown: Array<{ reason: string; count: number }>
+  no_action_vs_active: { no_action: number; active: number; no_action_ratio: number | null }
+  ev_projection: {
+    serving_ready_count: number
+    expected_value_count: number
+    expected_value_total: number | null
+    scope: string
+  }
+  is_simulated: boolean
+  simulated_count: number
+}
+
+export type ApiForecast = {
+  status: 'AWAITING_OUTCOMES' | 'PROJECTION_NOT_WIRED'
+  label: string
+  horizons_months: number[]
+  currency: string
+  scenarios: null
+  reason: string
+}
+
 async function request<T>(path: string, token?: string | null, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
@@ -279,5 +330,8 @@ export const api = {
   monitoring: (token: string) => request<{ drift: Array<Record<string, unknown>>; campaign_measurements: Array<Record<string, unknown>>; audit: Array<Record<string, unknown>>; pipeline_runs: Array<Record<string, unknown>> }>('/monitoring/dashboard', token),
   auditEvents: (token: string, limit = 100) => request<ApiAuditEvent[]>(`/audit/events?limit=${limit}`, token),
   auditTrace: (token: string, correlationId: string) => request<{ correlation_id: string; audit_events: ApiAuditEvent[]; decision_steps?: Array<Record<string, unknown>> }>('/audit/decision-trace/' + encodeURIComponent(correlationId), token),
+  decisionsSummary: (token: string) => request<ApiDecisionsSummary>('/decisions/summary', token),
+  monitoringMetrics: (token: string) => request<ApiMonitoringMetrics>('/monitoring/metrics', token),
+  forecasts: (token: string) => request<ApiForecast>('/forecasts', token),
   reconstruct: (token: string, correlationId: string) => request<Record<string, unknown>>(`/governance/reconstruct/${encodeURIComponent(correlationId)}`, token),
 }

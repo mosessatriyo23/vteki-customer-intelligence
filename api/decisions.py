@@ -7,10 +7,14 @@ from api.audit import record_audit_event
 from api.database import get_db
 from api.decision_inputs import (
     load_approved_customer_golden_refs,
+    load_complaint_tickets,
     load_contact_history,
     load_customer_consent_doc,
+    load_eligibility_profile,
+    load_product_suitability,
     load_serving_score_row,
 )
+from api.decision_metrics import summarize_for_api
 from api.models import Customer, DecisionTrace, NBADecision, User
 from api.security import require_roles
 from services.decision.nba.serving import evaluate_customer
@@ -66,6 +70,17 @@ def list_decisions(
     ]
 
 
+@router.get("/summary")
+def decisions_summary(
+    db: Session = Depends(get_db),
+    _: User = Depends(
+        require_roles("admin", "analyst", "campaign_manager", "operator")
+    ),
+) -> dict[str, object]:
+    """Ringkasan keputusan NBA dari database (tanpa angka contoh)."""
+    return summarize_for_api(db)
+
+
 @router.post("/next-best-actions/evaluate", status_code=201)
 def evaluate_customer_next_best_action(
     payload: DecisionEvaluationRequest,
@@ -93,12 +108,12 @@ def evaluate_customer_next_best_action(
         correlation_id=request.state.correlation_id,
         score_row=score_row,
         consent_doc=load_customer_consent_doc(db, golden_ref=identity_ref),
-        complaint_tickets=None,
+        complaint_tickets=load_complaint_tickets(db, golden_ref=identity_ref),
         contact_history=load_contact_history(
             db, customer_db_id=customer.id, customer_ref=identity_ref
         ),
-        eligibility=None,
-        product_suitability=None,
+        eligibility=load_eligibility_profile(db, golden_ref=identity_ref),
+        product_suitability=load_product_suitability(db, golden_ref=identity_ref),
         score_explanation=(
             score_row.get("score_explanation") if score_row is not None else None
         ),
@@ -114,7 +129,14 @@ def evaluate_customer_next_best_action(
         actor_id=actor.id,
         entity_type="customer",
         entity_id=customer.id,
-        details=output.to_audit_details(decision_id=decision.id),
+        details={
+            **output.to_audit_details(decision_id=decision.id),
+            # CR-DEMO-01 exemption is recorded so the audit trail shows why a
+            # SCHEMA_PARTIAL synthetic row was served (null otherwise).
+            "score_contract_exemption": (
+                score_row.get("contract_exemption") if score_row is not None else None
+            ),
+        },
     )
     db.add(DecisionTrace(**output.to_trace_row(customer_code=customer.customer_code)))
     db.commit()

@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import func
@@ -8,8 +8,12 @@ from api.audit import record_audit_event
 from api.database import SessionLocal
 from api.decision_inputs import (
     load_approved_customer_golden_refs,
+    load_campaign_fact_package,
+    load_complaint_tickets,
     load_contact_history,
     load_customer_consent_doc,
+    load_eligibility_profile,
+    load_product_suitability,
     load_serving_score_row,
 )
 from api.models import (
@@ -36,6 +40,27 @@ def audit_summary(_: dict[str, Any]) -> dict[str, Any]:
             or 0
         )
     return {"total_requests": total, "failed_requests": failures}
+
+
+_ID_MONTHS = (
+    "Januari",
+    "Februari",
+    "Maret",
+    "April",
+    "Mei",
+    "Juni",
+    "Juli",
+    "Agustus",
+    "September",
+    "Oktober",
+    "November",
+    "Desember",
+)
+
+
+def _format_offer_validity(moment: datetime) -> str:
+    """Tanggal berlaku dalam Bahasa Indonesia, mis. '6 Januari 2027'."""
+    return f"{moment.day} {_ID_MONTHS[moment.month - 1]} {moment.year}"
 
 
 def campaign_execution(payload: dict[str, Any]) -> dict[str, Any]:
@@ -86,6 +111,11 @@ def campaign_execution(payload: dict[str, Any]) -> dict[str, Any]:
         )
         audience: list[AudienceMember] = []
         customer_by_ref: dict[str, Customer] = {}
+        # Batas berlaku penawaran = jendela konversi K-08 (default 30 hari) dari waktu kirim.
+        offer_validity = _format_offer_validity(
+            datetime.now(timezone.utc)
+            + timedelta(days=int(payload.get("conversion_window_days", 30)))
+        )
         for customer in customers:
             customer_ref = golden_refs.get(customer.id)
             if customer_ref is None:
@@ -98,14 +128,18 @@ def campaign_execution(payload: dict[str, Any]) -> dict[str, Any]:
                 correlation_id=correlation_id,
                 score_row=score_row,
                 consent_doc=consent_doc,
-                complaint_tickets=None,
+                complaint_tickets=load_complaint_tickets(
+                    session, golden_ref=customer_ref
+                ),
                 contact_history=load_contact_history(
                     session,
                     customer_db_id=customer.id,
                     customer_ref=customer_ref,
                 ),
-                eligibility=None,
-                product_suitability=None,
+                eligibility=load_eligibility_profile(session, golden_ref=customer_ref),
+                product_suitability=load_product_suitability(
+                    session, golden_ref=customer_ref
+                ),
                 score_explanation=(
                     score_row.get("score_explanation")
                     if score_row is not None
@@ -126,7 +160,11 @@ def campaign_execution(payload: dict[str, Any]) -> dict[str, Any]:
                             "channels": {},
                         }
                     ),
-                    fact_package={},
+                    fact_package=load_campaign_fact_package(
+                        session,
+                        golden_ref=customer_ref,
+                        offer_validity=offer_validity,
+                    ),
                 )
             )
 

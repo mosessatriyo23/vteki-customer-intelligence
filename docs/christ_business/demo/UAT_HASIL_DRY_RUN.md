@@ -1,17 +1,17 @@
 # Hasil uji coba UAT (dry run) — sandbox lokal
 
-**Dijalankan:** 2026-12-07 14:15 oleh `uat_dry_run.py` (dapat diulang).
+**Dijalankan:** 2026-12-07 15:41 oleh `uat_dry_run.py` (dapat diulang).
 **Data:** SINTETIS (fixture uji), bukan data atau model riil. Tidak ada model riil yang direview atau diberi izin pakai.
 
 > **Ini BUKAN UAT resmi.** Dijalankan di DB sqlite memori, lewat API/worker, tanpa UI, tanpa lingkungan bersama, dan tanpa penguji independen. Gunakan sebagai pemeriksaan awal; UAT resmi tetap harus dijalankan dan dicatat di `UAT_PLAN.md` setelah alur impor→review→izin→NBA→simulator→audit berjalan di lingkungan bersama.
 
 Verdict: `PASS` = sesuai harapan pada level yang dijalankan; `FAIL` = berbeda dari harapan; `TERHALANG` = prasyarat belum ada (bukan kegagalan logika); `TIDAK DIJALANKAN` = butuh lingkungan/UI.
 
-Ringkasan: PASS 11, TERHALANG 3
+Ringkasan: PASS 14
 
 | ID | Skenario | Level | Verdict |
 |---|---|---|---|
-| UAT-01 | Hasil valid | API sandbox + service murni | **TERHALANG** |
+| UAT-01 | Hasil valid | API sandbox + service murni | **PASS** |
 | UAT-02 | Belum ada skor (keadaan 1) | API sandbox | **PASS** |
 | UAT-03 | Run menunggu review (keadaan 2) | API sandbox | **PASS** |
 | UAT-04 | Run ditolak (keadaan 2) | API sandbox | **PASS** |
@@ -20,13 +20,13 @@ Ringkasan: PASS 11, TERHALANG 3
 | UAT-07 | Skor kedaluwarsa | API sandbox + service murni (batas 30/31 hari) | **PASS** |
 | UAT-08 | ID tidak cocok / tanpa pemetaan pasti | API sandbox + service murni | **PASS** |
 | UAT-09 | Data sebagian hilang | API sandbox | **PASS** |
-| UAT-10 | NO_ACTION karena kebijakan | service murni (sumber sintetis); API terhalang | **TERHALANG** |
+| UAT-10 | NO_ACTION karena kebijakan | service murni (opt-out, fatigue) + API (komplain) dengan sumber sintetis tersambung | **PASS** |
 | UAT-11 | Worker gagal / retry impor skor | API sandbox + test worker Moses | **PASS** |
 | UAT-12 | Campaign tanpa persetujuan | API sandbox + worker | **PASS** |
-| UAT-13 | Campaign berjalan dan pengukuran | API sandbox + worker + test service | **TERHALANG** |
+| UAT-13 | Campaign berjalan dan pengukuran | API sandbox + worker + test service | **PASS** |
 | UAT-14 | Data tersimpan, audit trail, UI kosong | API sandbox | **PASS** |
 
-## UAT-01 · Hasil valid — TERHALANG
+## UAT-01 · Hasil valid — PASS
 
 Level: API sandbox + service murni
 
@@ -35,9 +35,8 @@ Level: API sandbox + service murni
 - ✅ service murni (sumber sintetis lengkap): serving_ready=true
 - ✅ service murni: aksi dipilih dan EV berupa angka dari sistem
 - ✅ service murni: context_factors kosong (membership 20 hari, tanpa keluhan): hanya faktor yang benar-benar berlaku
-- Catatan: API: score_state=SCORE_READY, serving_ready=False, selected_action=NO_ACTION, expected_value=None, unavailable_sources=['consent', 'complaint_history', 'eligibility', 'product_suitability']
+- Catatan: API: score_state=SCORE_READY, serving_ready=True, selected_action=RETENTION_OUTREACH, expected_value=1630000.0, unavailable_sources=[]
 - Catatan: service murni: aksi=RETENTION_OUTREACH, EV=1630000.0 (SINTETIS (fixture uji), bukan data atau model riil)
-- ⛔ TERHALANG: Keputusan valid belum bisa dihasilkan lewat API: sumber ['consent', 'complaint_history', 'eligibility', 'product_suitability'] belum tersambung (loader mengirim None). Hasil diharapkan (serving_ready=true, aksi + EV angka) tidak tercapai.
 
 ## UAT-02 · Belum ada skor (keadaan 1) — PASS
 
@@ -119,23 +118,26 @@ Level: API sandbox
 - ✅ keadaan 2 (ada, tidak dipakai), bukan 'belum ada'
 - ✅ serving_ready = false
 - ✅ field wajib (clv_amount) hilang, walau sudah direview + diberi izin: skor TIDAK dipakai dan tanpa EV
-- ✅ sumber non-skor yang belum tersambung dilaporkan di unavailable_sources (bukan data palsu)
+- ✅ C1 (sumber tersambung): unavailable_sources kosong, tidak ada data palsu
+- ✅ C2 (tanpa CRM/consent): consent dan eligibility dilaporkan tidak tersambung (fail-closed)
 - Catatan: impor tanpa field clv_amount: HTTP 201
 - Catatan: alasan = SCORE_FIELDS_INCOMPLETE; score_state = SCORE_PRESENT_NOT_APPROVED
-- Catatan: unavailable_sources = ['complaint_history', 'consent', 'eligibility', 'product_suitability']
+- Catatan: unavailable_sources C2 = ['consent', 'eligibility']
 
-## UAT-10 · NO_ACTION karena kebijakan — TERHALANG
+## UAT-10 · NO_ACTION karena kebijakan — PASS
 
-Level: service murni (sumber sintetis); API terhalang
+Level: service murni (opt-out, fatigue) + API (komplain) dengan sumber sintetis tersambung
 
 - ✅ (a) global opt-out → NO_ACTION / OPT_OUT_SUPPRESSED
 - ✅ (b) 2 pesan komersial dalam 14 hari → NO_ACTION
 - ✅ (c) komplain berat terbuka → COMPLAINT_RESOLUTION
 - ✅ (c) context_factors memuat UNRESOLVED_COMPLAINT (bertanda BUSINESS_RULE)
 - ✅ (a) tanpa keluhan dan membership 20 hari: context_factors kosong
+- ✅ (c) API: keluhan berat terbuka dari sumber tersambung -> COMPLAINT_RESOLUTION
+- ✅ (c) API: context_factors memuat UNRESOLVED_COMPLAINT
+- ✅ (c) API: keputusan ditandai is_simulated = true
 - Catatan: (b) alasan = FREQ_CAP_SUPPRESSED
 - Catatan: data: SINTETIS (fixture uji), bukan data atau model riil
-- ⛔ TERHALANG: Lewat API/UI: consent, komplain, dan kelayakan belum tersambung sehingga skenario kebijakan tidak dapat dipicu dengan data nyata. Diuji di level service dengan sumber sintetis berlabel.
 
 ## UAT-11 · Worker gagal / retry impor skor — PASS
 
@@ -146,7 +148,7 @@ Level: API sandbox + test worker Moses
 - ✅ artefak yang isinya berubah (checksum tidak cocok) ditolak (400)
 - ✅ hanya 1 run tersimpan setelah retry + artefak rusak (tidak ada hasil parsial)
 - ✅ validasi folder worker: ground_truth, path keluar root, dan folder tak ada ditolak; folder sah diterima
-- ✅ test worker impor milik Moses: 22 passed, 1 warning in 19.77s
+- ✅ test worker impor milik Moses: 22 passed, 1 warning in 21.80s
 - Catatan: detail impor ulang: This Moses manifest is already imported as run 1
 - Catatan: validasi folder worker: {'ground_truth_dev': 'ditolak (artifact_dir is not an allowed directory name)', '../etc': 'ditolak (artifact_dir is not an allowed directory name)', 'tidak_ada': 'ditolak (artifact_dir does not resolve to an allowed folder)', 'churn_ok_20261126': 'DITERIMA'}
 - ⏸ Tidak diperiksa di sandbox: Retry di LINGKUNGAN BERSAMA (PREDICTION_IMPORT_ROOT nyata, PostgreSQL) belum diuji.
@@ -161,16 +163,18 @@ Level: API sandbox + worker
 - ✅ eksekusi non-simulator ditolak worker
 - Catatan: worker non-simulator → ValueError: Campaign execution must use the channel simulator
 
-## UAT-13 · Campaign berjalan dan pengukuran — TERHALANG
+## UAT-13 · Campaign berjalan dan pengukuran — PASS
 
 Level: API sandbox + worker + test service
 
 - ✅ kampanye yang disetujui manusia dapat di-launch (200)
 - ✅ tanpa pengiriman eksternal (simulator)
+- ✅ setiap pelanggan target masuk tepat satu kelompok (perlakuan atau holdout)
+- ✅ pesan simulasi terkirim tepat untuk kelompok perlakuan (holdout tidak terpapar)
 - ✅ paparan kelompok holdout = 0 (belum bermakna: tidak ada pelanggan yang ditarget)
-- ✅ test pipeline campaign + pengukuran (service murni): 47 passed in 1.49s
-- Catatan: hasil job worker: targetable_count=0, sent_count=0, skipped_count=2, control_exposure_count=0, external_delivery=False, identity_mapping_skipped_count=1
-- ⛔ TERHALANG: Tidak ada pelanggan yang layak ditarget (targetable = 0) karena consent/komplain/kelayakan belum tersambung: 'campaign berjalan beneran' belum tercapai; tidak ada pesan simulasi terkirim.
+- ✅ test pipeline campaign + pengukuran (service murni): 47 passed in 1.64s
+- Catatan: hasil job worker: targetable_count=1, sent_count=1, skipped_count=1, control_exposure_count=0, external_delivery=False, identity_mapping_skipped_count=1
+- Catatan: pembagian: perlakuan=1, holdout=0
 - ⏸ Tidak diperiksa di sandbox: Pengukuran setelah hasil konversi nyata (Observed vs Incremental di UI) belum bisa diuji: belum ada hasil.
 
 ## UAT-14 · Data tersimpan, audit trail, UI kosong — PASS

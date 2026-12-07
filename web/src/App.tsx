@@ -42,9 +42,12 @@ import type {
   ApiCampaign,
   ApiCustomer,
   ApiDecision,
+  ApiDecisionsSummary,
+  ApiForecast,
   ApiGoldenCustomer,
   ApiModelPredictionRecord,
   ApiModelPredictionRun,
+  ApiMonitoringMetrics,
   ApiReview,
   ApiUser,
 } from './api'
@@ -134,6 +137,7 @@ type Decision = {
   scoreUnavailableReason: string | null
   servingReady: boolean | null
   unavailableSources: string[]
+  isSimulated: boolean
 }
 
 function formatCustomerDate(
@@ -164,7 +168,7 @@ function mapCustomer(row: ApiCustomer): Customer {
     segment: row.segment || 'Belum tersedia',
     value:
       row.ltv === null || typeof row.ltv !== 'number' || Number.isNaN(row.ltv)
-        ? 'Nilai pelanggan: belum dihitung'
+        ? 'Nilai pelanggan: Belum tersedia'
         : new Intl.NumberFormat('id-ID', { style: 'currency', currency: 'IDR', maximumFractionDigits: 0 }).format(row.ltv),
     ltv: row.ltv,
     churnRisk: row.churn_risk,
@@ -205,7 +209,7 @@ function mapGoldenSnapshotToCustomer(snapshot: ApiGoldenCustomer, index: number)
     name: displayName,
     initials,
     segment: snapshot.lifecycle || 'Belum tersedia',
-    value: 'Nilai pelanggan: belum dihitung',
+    value: 'Nilai pelanggan: Belum tersedia',
     ltv: null,
     churnRisk: null,
     goldenCustomerId: snapshot.golden_customer_id,
@@ -234,7 +238,7 @@ function mapFixtureCustomer(row: ApiFixtureCustomer, index: number): Customer {
       .join('')
       .toUpperCase(),
     segment: row.segment || 'Belum tersedia',
-    value: 'Nilai pelanggan: belum dihitung',
+    value: 'Nilai pelanggan: Belum tersedia',
     ltv: null,
     churnRisk: null,
     goldenCustomerId: null,
@@ -358,7 +362,133 @@ function mapDecision(row: ApiDecision): Decision {
     scoreUnavailableReason: typeof scoreUnavailableReason === 'string' ? scoreUnavailableReason : null,
     servingReady: typeof servingReady === 'boolean' ? servingReady : null,
     unavailableSources,
+    isSimulated: row.rationale.is_simulated === true,
   }
+}
+
+export const SIMULATED_BADGE_TEXT = 'Data Contoh / Simulasi Demo'
+
+function SimulatedBadge() {
+  return (
+    <span
+      className="provenance-pill provenance-pill-synthetic"
+      title="Data sintetis demo (CR-DEMO-01), bukan hasil model produksi atau data pelanggan nyata"
+    >
+      {SIMULATED_BADGE_TEXT}
+    </span>
+  )
+}
+
+function clvChurnLabels(summary: ApiDecisionsSummary | null): { clv: string; churn: string } {
+  const overview = summary?.score_overview
+  if (!overview || overview.records === 0) {
+    return { clv: 'Belum tersedia', churn: 'Belum ada skor yang disetujui untuk NBA' }
+  }
+  const clv =
+    overview.avg_clv_amount === null ? 'Belum tersedia' : `Rata-rata CLV ${formatIdr(overview.avg_clv_amount)}`
+  const churn =
+    overview.high_churn_count === null
+      ? 'Belum tersedia'
+      : `${overview.high_churn_count.toLocaleString('id-ID')} dari ${overview.records.toLocaleString('id-ID')} skor berisiko tinggi`
+  return { clv, churn }
+}
+
+function forecastStatusLabel(forecast: ApiForecast | null): string {
+  if (!forecast) return 'Belum tersedia'
+  if (forecast.status === 'AWAITING_OUTCOMES') return 'AWAITING_OUTCOMES: menunggu hasil pengukuran kampanye'
+  return 'Proyeksi belum tersambung'
+}
+
+function DecisionSummaryStrip({ summary }: { summary: ApiDecisionsSummary }) {
+  const evText =
+    summary.expected_value_total === null ? 'Belum tersedia' : formatIdr(summary.expected_value_total)
+  return (
+    <section className="panel" aria-label="Ringkasan keputusan NBA">
+      <div className="panel-kicker" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        RINGKASAN KEPUTUSAN ({summary.window_size.toLocaleString('id-ID')} keputusan terbaru)
+        {summary.is_simulated && <SimulatedBadge />}
+      </div>
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(170px,1fr))', gap: 12, marginTop: 12 }}>
+        <div className="golden-kpi-card">
+          <small>Total dievaluasi</small>
+          <b>{summary.total_evaluated.toLocaleString('id-ID')}</b>
+          <span>Aktif {summary.active_count.toLocaleString('id-ID')} · NO_ACTION {summary.no_action_count.toLocaleString('id-ID')}</span>
+        </div>
+        <div className="golden-kpi-card">
+          <small>Siap dipakai NBA</small>
+          <b>{summary.serving_ready_count.toLocaleString('id-ID')}</b>
+          <span>Dengan EV angka: {summary.expected_value_count.toLocaleString('id-ID')}</span>
+        </div>
+        <div className="golden-kpi-card">
+          <small>Total expected value</small>
+          <b>{evText}</b>
+          <span>Hanya keputusan siap dipakai</span>
+        </div>
+        <div className="golden-kpi-card">
+          <small>Aksi teratas</small>
+          <b>{summary.top_actions.length > 0 ? summary.top_actions[0].action : 'Belum tersedia'}</b>
+          <span>
+            {summary.top_actions.length > 0
+              ? summary.top_actions.map((item) => `${item.action} ${item.count}`).join(' · ')
+              : 'Belum ada aksi aktif'}
+          </span>
+        </div>
+      </div>
+    </section>
+  )
+}
+
+function MonitoringMetricsPanel({
+  metrics,
+  forecast,
+}: {
+  metrics: ApiMonitoringMetrics | null
+  forecast: ApiForecast | null
+}) {
+  return (
+    <section className="panel" aria-label="Metrik keputusan dan proyeksi">
+      <div className="panel-kicker" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        METRIK KEPUTUSAN NBA (MODUL B)
+        {metrics?.is_simulated && <SimulatedBadge />}
+      </div>
+      {metrics ? (
+        <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit,minmax(200px,1fr))', gap: 12, marginTop: 12 }}>
+          <div className="golden-kpi-card">
+            <small>NO_ACTION vs aktif</small>
+            <b>
+              {metrics.no_action_vs_active.no_action.toLocaleString('id-ID')} / {metrics.no_action_vs_active.active.toLocaleString('id-ID')}
+            </b>
+            <span>
+              Rasio NO_ACTION:{' '}
+              {metrics.no_action_vs_active.no_action_ratio === null
+                ? 'Belum tersedia'
+                : `${Math.round(metrics.no_action_vs_active.no_action_ratio * 100)}%`}
+            </span>
+          </div>
+          <div className="golden-kpi-card">
+            <small>Alasan supresi</small>
+            <b>{metrics.suppression_breakdown.length > 0 ? metrics.suppression_breakdown[0].reason : 'Belum tersedia'}</b>
+            <span>
+              {metrics.suppression_breakdown.length > 0
+                ? metrics.suppression_breakdown.map((item) => `${item.reason} ${item.count}`).join(' · ')
+                : 'Tidak ada NO_ACTION'}
+            </span>
+          </div>
+          <div className="golden-kpi-card">
+            <small>Proyeksi EV</small>
+            <b>{metrics.ev_projection.expected_value_total === null ? 'Belum tersedia' : formatIdr(metrics.ev_projection.expected_value_total)}</b>
+            <span>{metrics.ev_projection.scope}</span>
+          </div>
+        </div>
+      ) : (
+        <p className="muted" style={{ marginTop: 12 }}>Belum tersedia: metrik keputusan belum dapat dimuat.</p>
+      )}
+      <p className="muted" style={{ marginTop: 12 }}>
+        Proyeksi pendapatan 1–3 bulan: {forecastStatusLabel(forecast)}
+        {forecast?.reason ? ` — ${forecast.reason}` : ''}
+      </p>
+    </section>
+  )
 }
 
 function scoreAvailabilityLabel(code: string | null): string | null {
@@ -489,6 +619,9 @@ function App() {
     audit: Array<Record<string, unknown>>
     pipeline_runs: Array<Record<string, unknown>>
   }>({ drift: [], campaign_measurements: [], audit: [], pipeline_runs: [] })
+  const [decisionSummary, setDecisionSummary] = useState<ApiDecisionsSummary | null>(null)
+  const [monitoringMetrics, setMonitoringMetrics] = useState<ApiMonitoringMetrics | null>(null)
+  const [forecast, setForecast] = useState<ApiForecast | null>(null)
   const [builderOpen, setBuilderOpen] = useState(false)
   const [builderPresetDecisionId, setBuilderPresetDecisionId] = useState<number | null>(null)
   const [notice, setNotice] = useState('')
@@ -612,6 +745,15 @@ function App() {
     setReviews(reviewData.map(mapReview))
     setDecisions(decisionData.map(mapDecision))
     setMonitoringData(monitoring)
+    // Endpoint Iterasi 4 dimuat terpisah: kegagalannya tidak menjatuhkan halaman inti.
+    const [summaryData, metricsData, forecastData] = await Promise.all([
+      api.decisionsSummary(sessionToken).catch(() => null),
+      api.monitoringMetrics(sessionToken).catch(() => null),
+      api.forecasts(sessionToken).catch(() => null),
+    ])
+    setDecisionSummary(summaryData)
+    setMonitoringMetrics(metricsData)
+    setForecast(forecastData)
   }
 
   useEffect(() => {
@@ -1030,6 +1172,8 @@ function App() {
               reviews={reviews}
               decisions={decisions}
               monitoring={monitoringData}
+              decisionSummary={decisionSummary}
+              forecast={forecast}
               canManageCampaigns={canManageCampaigns}
               canReadReviews={canReviewIdentity}
               canAccessModels={canAccessModels}
@@ -1098,6 +1242,7 @@ function App() {
           {page === 'decisions' && (
             <DecisionPage
               decisions={decisions}
+              summary={decisionSummary}
               onOverride={applyHumanOverride}
               customers={dbCustomers}
               onEvaluate={evaluateNBA}
@@ -1110,7 +1255,15 @@ function App() {
               canManageCampaigns={canManageCampaigns}
             />
           )}
-          {page === 'monitoring' && <MonitoringPage token={token ?? ''} data={monitoringData} canTrace={canTrace} />}
+          {page === 'monitoring' && (
+            <MonitoringPage
+              token={token ?? ''}
+              data={monitoringData}
+              canTrace={canTrace}
+              metrics={monitoringMetrics}
+              forecast={forecast}
+            />
+          )}
           {page === 'governance' && (
             <GovernancePage token={token} user={user} activeTab={governanceTab} onTabChange={setGovernanceTab} />
           )}
@@ -1304,6 +1457,8 @@ function Dashboard({
   reviews,
   decisions,
   monitoring,
+  decisionSummary,
+  forecast,
   canManageCampaigns,
   canReadReviews,
   canAccessModels,
@@ -1325,6 +1480,8 @@ function Dashboard({
     audit: Array<Record<string, unknown>>
     pipeline_runs: Array<Record<string, unknown>>
   }
+  decisionSummary: ApiDecisionsSummary | null
+  forecast: ApiForecast | null
   canManageCampaigns: boolean
   canReadReviews: boolean
   canAccessModels: boolean
@@ -1375,10 +1532,12 @@ function Dashboard({
       <section className="dashboard-hero">
         <div className="dashboard-hero-copy">
           <span className="eyebrow">V-TEKI · CUSTOMER INTELLIGENCE</span>
+          {(decisionSummary?.is_simulated || decisionSummary?.score_overview.is_simulated) && <SimulatedBadge />}
           <h1>Kenali pelanggan. Ambil langkah berikutnya.</h1>
           <p>
             Ringkasan operasional pelanggan, evaluasi Next-Best-Action, persetujuan kampanye, dan tata kelola model dalam satu platform teraudit.
           </p>
+          <p className="muted">Proyeksi pendapatan 1–3 bulan: {forecastStatusLabel(forecast)}</p>
         </div>
         <div className="heading-action">
           <button className="button button-secondary" onClick={() => onNavigate('monitoring')}>
@@ -1476,8 +1635,8 @@ function Dashboard({
               </div>
               <div className="golden-kpi-card">
                 <small>Nilai pelanggan (CLV) &amp; Churn</small>
-                <b className="profile-stat-muted">Nilai pelanggan: belum dihitung</b>
-                <span>Risiko churn: Belum dihitung</span>
+                <b className="profile-stat-muted">{clvChurnLabels(decisionSummary).clv}</b>
+                <span>{clvChurnLabels(decisionSummary).churn}</span>
               </div>
             </div>
 
@@ -3289,6 +3448,7 @@ function IdentityReviewPage({
 
 function DecisionPage({
   decisions,
+  summary,
   onOverride,
   customers: customerRows,
   onEvaluate,
@@ -3298,6 +3458,7 @@ function DecisionPage({
   canManageCampaigns,
 }: {
   decisions: Decision[]
+  summary: ApiDecisionsSummary | null
   onOverride: (id: string, selected: string, reason: string) => void
   customers: Customer[]
   onEvaluate: (customerId: number) => void
@@ -3359,6 +3520,8 @@ function DecisionPage({
         title="Rekomendasi Tindakan Berikutnya"
         subtitle="Saran tindakan terbaik untuk tiap pelanggan (NBA, Next Best Action). Anda bisa menyetujui atau mengubahnya, dan semua perubahan tercatat."
       />
+
+      {summary && <DecisionSummaryStrip summary={summary} />}
 
       {canCreate && (
         <form
@@ -3436,6 +3599,7 @@ function DecisionPage({
                 <div>
                   <small>{d.id}</small>
                   <h3>{d.customer}</h3>
+                  {d.isSimulated && <SimulatedBadge />}
                 </div>
                 <span
                   className={`status-badge ${d.status === 'Overridden' ? 'status-overridden' : d.status === 'Evaluated' ? 'status-rejected' : 'status-proposed'}`}
@@ -3584,6 +3748,8 @@ function MonitoringPage({
   token,
   data: initialData,
   canTrace,
+  metrics,
+  forecast,
 }: {
   token: string
   data: {
@@ -3593,6 +3759,8 @@ function MonitoringPage({
     pipeline_runs: Array<Record<string, unknown>>
   }
   canTrace: boolean
+  metrics: ApiMonitoringMetrics | null
+  forecast: ApiForecast | null
 }) {
   const [data, setData] = useState(initialData)
   const [monitoringLoading, setMonitoringLoading] = useState(false)
@@ -3655,6 +3823,8 @@ function MonitoringPage({
           </button>
         }
       />
+
+      <MonitoringMetricsPanel metrics={metrics} forecast={forecast} />
 
       <section className="monitoring-sections">
         {canTrace && (
