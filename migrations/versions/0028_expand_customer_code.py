@@ -30,9 +30,15 @@ def upgrade() -> None:
 def downgrade() -> None:
     if op.get_bind().dialect.name != "postgresql":
         raise RuntimeError("Migration 0028 requires PostgreSQL.")
-    longest = op.get_bind().execute(
-        sa.text("SELECT COALESCE(MAX(length(customer_code)), 0) FROM core.customers")
-    ).scalar()
+    longest = (
+        op.get_bind()
+        .execute(
+            sa.text(
+                "SELECT COALESCE(MAX(length(customer_code)), 0) FROM core.customers"
+            )
+        )
+        .scalar()
+    )
     if longest and longest > 32:
         raise RuntimeError(
             "Cannot shrink core.customers.customer_code: values longer than 32 exist."

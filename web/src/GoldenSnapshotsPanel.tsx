@@ -239,6 +239,7 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
                 {paged.map((row) => (
                   <tr key={row.golden_customer_id}>
                     <td>
+                      {/* simulated badge */}
                       <span className="golden-id-kv">
                         <code title={row.golden_customer_id}>{row.golden_customer_id.slice(0, 8)}</code>
                         <button

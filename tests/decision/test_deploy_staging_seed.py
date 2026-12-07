@@ -304,7 +304,9 @@ def test_deploy_seed_promotes_provisional_demo_golden_and_reaches_score_ready(
     assert summary["score_ready_count"] >= 1
     assert summary["nba_decisions"][0]["score_state"] == "SCORE_READY"
     audit = db.scalars(
-        select(AuditEvent).where(AuditEvent.event_type == "identity.demo_golden_approved")
+        select(AuditEvent).where(
+            AuditEvent.event_type == "identity.demo_golden_approved"
+        )
     ).all()
     assert len(audit) == 1
     assert audit[0].details["cr_reference"] == "CR-DEMO-01"
@@ -312,9 +314,7 @@ def test_deploy_seed_promotes_provisional_demo_golden_and_reaches_score_ready(
 
 
 @pytest.mark.parametrize("other_status", ["REVIEW_REQUIRED", "REJECTED"])
-def test_promotion_never_touches_review_required_or_rejected(
-    db, other_status
-):
+def test_promotion_never_touches_review_required_or_rejected(db, other_status):
     _roles(db)
     golden = _connected_customer(db)
     db.get(GoldenCustomer, golden).status = other_status

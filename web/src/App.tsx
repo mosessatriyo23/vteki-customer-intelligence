@@ -299,7 +299,7 @@ function mapCampaign(row: ApiCampaign): Campaign {
     segment: row.target_segment,
     channel: `${row.channel} (Simulator)`,
     status,
-    reach: typeof audience === 'number' ? audience.toLocaleString('id-ID') : 'Belum dihitung',
+    reach: typeof audience === 'number' ? audience.toLocaleString('id-ID') : 'Belum tersedia',
     messageDraft: row.message_draft ?? '',
     executionStatus,
     executionSummary,
@@ -806,14 +806,19 @@ function App() {
     setDecisions(decisionData.map(mapDecision))
     setMonitoringData(monitoring)
     // Endpoint Iterasi 4 dimuat terpisah: kegagalannya tidak menjatuhkan halaman inti.
-    const [summaryData, metricsData, forecastData] = await Promise.all([
-      api.decisionsSummary(sessionToken).catch(() => null),
-      api.monitoringMetrics(sessionToken).catch(() => null),
-      api.forecasts(sessionToken).catch(() => null),
+    const iter4 = await Promise.allSettled([
+      api.decisionsSummary(sessionToken),
+      api.monitoringMetrics(sessionToken),
+      api.forecasts(sessionToken),
     ])
-    setDecisionSummary(summaryData)
-    setMonitoringMetrics(metricsData)
-    setForecast(forecastData)
+    const iter4Value = <T,>(result: PromiseSettledResult<T>): T | null =>
+      result.status === 'fulfilled' ? result.value : null
+    setDecisionSummary(iter4Value(iter4[0]))
+    setMonitoringMetrics(iter4Value(iter4[1]))
+    setForecast(iter4Value(iter4[2]))
+    if (iter4.some((result) => result.status === 'rejected')) {
+      setApiError((prev) => prev || 'Sebagian ringkasan (dashboard, monitoring, atau proyeksi) belum dapat dimuat.')
+    }
   }
 
   useEffect(() => {
@@ -2727,7 +2732,15 @@ function CustomerTable({
                 <div className="table-customer">
                   <div className={`avatar avatar-${customer.color}`}>{customer.initials}</div>
                   <div className="table-customer-copy">
-                    <b>{customer.name}</b>
+                    <b>
+                      {customer.name}
+                      {customer.goldenSnapshot?.is_simulated && (
+                        <>
+                          {' '}
+                          <SimulatedBadge />
+                        </>
+                      )}
+                    </b>
                     <small>{customer.id}</small>
                   </div>
                 </div>
@@ -2824,7 +2837,7 @@ function CustomerProfile({
           <div>
             <small>Risiko churn</small>
             <b className={!customer.churnRisk ? 'profile-stat-muted' : ''}>
-              {customer.churnRisk ?? 'Belum dihitung'}
+              {customer.churnRisk ?? 'Belum tersedia'}
             </b>
           </div>
           <div>

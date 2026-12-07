@@ -222,10 +222,7 @@ def _mapped_demo_golden_ids(session: Session) -> list[str]:
         .join(
             SourceIdentityMapping,
             (SourceIdentityMapping.source_customer_id == Customer.customer_code)
-            & (
-                SourceIdentityMapping.golden_customer_id
-                == Customer.golden_customer_id
-            ),
+            & (SourceIdentityMapping.golden_customer_id == Customer.golden_customer_id),
         )
         .filter(Customer.is_demo.is_(False), Customer.golden_customer_id.is_not(None))
         .distinct()
