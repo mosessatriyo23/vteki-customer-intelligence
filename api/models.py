@@ -151,7 +151,7 @@ class Customer(Base):
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    customer_code: Mapped[str] = mapped_column(String(32), unique=True, index=True)
+    customer_code: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     full_name: Mapped[str] = mapped_column(String(128))
     email: Mapped[str] = mapped_column(String(320))
     segment: Mapped[str] = mapped_column(String(64), index=True)
