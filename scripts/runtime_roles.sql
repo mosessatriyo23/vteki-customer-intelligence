@@ -98,8 +98,21 @@ TO vteki_api_runtime;
 
 -- Minimal read-only name projection for Golden Customer 360 (no phone/email PII).
 GRANT USAGE ON SCHEMA source TO vteki_api_runtime;
-GRANT SELECT (crm_customer_id, full_name, source_batch_id)
+-- Column-level only: PII (phone_raw, email_raw, birth_month, gender, member_code)
+-- is never granted. Must match CRM_API_READ_COLUMNS in api/decision_inputs.py.
+GRANT SELECT (crm_customer_id, full_name, source_batch_id, join_date,
+              preferred_branch_code)
     ON source.crm_customers TO vteki_api_runtime;
+-- Decision inputs read by services/nba loaders (api/decision_inputs.py).
+GRANT SELECT ON
+    source.service_cases,
+    source.catalogue_items,
+    source.transactions,
+    source.transaction_items,
+    source.membership_events,
+    source.consent_events,
+    source.branches
+TO vteki_api_runtime;
 
 -- Worker schema access for campaign execution and Moses score reads.
 GRANT USAGE ON SCHEMA core, act, gov, ml, msr, stg TO vteki_worker_runtime;

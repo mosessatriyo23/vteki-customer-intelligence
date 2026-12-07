@@ -244,6 +244,39 @@ jobs:
                           'vteki_api', 'act.campaign_contact_history', 'SELECT'
                       )
                   """,
+                  "API can read CRM columns used by NBA loaders": """
+                      SELECT has_column_privilege(
+                          'vteki_api', 'source.crm_customers', 'crm_customer_id', 'SELECT'
+                      )
+                      AND has_column_privilege(
+                          'vteki_api', 'source.crm_customers', 'join_date', 'SELECT'
+                      )
+                      AND has_column_privilege(
+                          'vteki_api', 'source.crm_customers', 'preferred_branch_code', 'SELECT'
+                      )
+                  """,
+                  "API cannot read CRM PII columns": """
+                      SELECT NOT (
+                          has_column_privilege(
+                              'vteki_api', 'source.crm_customers', 'phone_raw', 'SELECT'
+                          )
+                          OR has_column_privilege(
+                              'vteki_api', 'source.crm_customers', 'email_raw', 'SELECT'
+                          )
+                          OR has_column_privilege(
+                              'vteki_api', 'source.crm_customers', 'birth_month', 'SELECT'
+                          )
+                      )
+                  """,
+                  "API can read NBA decision input tables": """
+                      SELECT has_table_privilege('vteki_api', 'source.service_cases', 'SELECT')
+                      AND has_table_privilege('vteki_api', 'source.catalogue_items', 'SELECT')
+                      AND has_table_privilege('vteki_api', 'source.transactions', 'SELECT')
+                      AND has_table_privilege('vteki_api', 'source.transaction_items', 'SELECT')
+                      AND has_table_privilege('vteki_api', 'source.membership_events', 'SELECT')
+                      AND has_table_privilege('vteki_api', 'source.consent_events', 'SELECT')
+                      AND has_table_privilege('vteki_api', 'source.branches', 'SELECT')
+                  """,
                   "Worker can read audit": """
                       SELECT has_table_privilege(
                           'vteki_worker', 'gov.audit_event', 'SELECT'
