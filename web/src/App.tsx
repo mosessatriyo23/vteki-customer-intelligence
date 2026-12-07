@@ -382,6 +382,9 @@ function scoreServingStatus(
 ): string {
   if (decision.servingReady === true) return 'Skor siap dipakai NBA'
   if (decision.scoreUnavailableReason === 'SCORE_ROW_MISSING') return 'Skor belum tersedia'
+  if (decision.scoreUnavailableReason === 'SCORE_CONTRACT_NOT_SERVING') return 'Skor belum memenuhi kontrak; belum dapat dipakai NBA'
+  if (decision.scoreUnavailableReason === 'SCORE_EXPIRED') return 'Skor sudah kedaluwarsa'
+  if (decision.scoreUnavailableReason === 'SCORE_CUSTOMER_MISMATCH') return 'ID skor tidak cocok dengan pelanggan'
   if (decision.modelReviewStatus === 'pending_review') return 'Skor tersedia, menunggu pemeriksaan reviewer'
   if (decision.modelReviewStatus === 'rejected') return 'Skor ditolak saat review'
   if (decision.scoreUnavailableReason === 'MODEL_RUN_REVIEWED_BY_SUBMITTER') return 'Review tidak sah; reviewer harus orang berbeda'
@@ -1282,6 +1285,9 @@ function PageHeading({
     <div className="page-heading">
       <div>
         <span className="eyebrow">{eyebrow}</span>
+        <span className="simulated-data-badge" role="note">
+          Data Contoh / Simulasi Demo
+        </span>
         <h1>{title}</h1>
         <p>{subtitle}</p>
       </div>
