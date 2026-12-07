@@ -13,10 +13,15 @@ htmlcov/
 
 # Environment variables & secrets (TRD §13.7)
 .env
+.env.*
+!.env.example
 .env.local
 .env.*.local
 *.pem
 *.key
+*.p12
+*.pfx
+secrets/
 
 # Node / Frontend
 web/node_modules/
@@ -68,3 +73,6 @@ Thumbs.db
 /vteki-api-debug.zip
 /vteki_contract_fix.zip
 /web/src/*.backup_*
+
+# Paket serah terima iterasi (arsip lokal, bukan sumber)
+/iterasi*_modified_files.zip

@@ -20,6 +20,7 @@ from api.models import (
     User,
 )
 from api.security import require_roles
+from api.synthetic_feed import synthetic_feed_enabled
 from services.data.ingestion.source_tables import SOURCE_TABLES
 
 router = APIRouter(prefix="/customers/golden", tags=["golden customer 360"])
@@ -46,6 +47,8 @@ class GoldenCustomerResponse(BaseModel):
     crm_customer_name: str | None = None
     crm_customer_code: str | None = None
     identity_mapping_status: str = "UNLINKED"
+    # True bila deployment ini menyajikan data sintetis demo (gerbang demo aktif).
+    is_simulated: bool = False
 
 
 def _lookup_source_crm_identity(
@@ -150,6 +153,7 @@ def _response(
         crm_customer_name=crm_customer_name,
         crm_customer_code=crm_customer_code,
         identity_mapping_status=identity_mapping_status,
+        is_simulated=synthetic_feed_enabled(),
     )
 
 
