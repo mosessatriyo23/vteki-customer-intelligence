@@ -1,3 +1,5 @@
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
@@ -81,31 +83,31 @@ def decisions_summary(
     return summarize_for_api(db)
 
 
-@router.post("/next-best-actions/evaluate", status_code=201)
-def evaluate_customer_next_best_action(
-    payload: DecisionEvaluationRequest,
-    request: Request,
-    db: Session = Depends(get_db),
-    actor: User = Depends(require_roles("admin", "analyst")),
-) -> dict[str, object]:
-    customer = (
-        db.query(Customer)
-        .filter(Customer.id == payload.customer_id, Customer.is_demo.is_(False))
-        .first()
-    )
-    if customer is None:
-        raise HTTPException(status_code=404, detail="Customer not found")
+class IdentityNotApprovedError(ValueError):
+    """Pelanggan tidak punya pemetaan Golden Customer yang approved dan pasti."""
 
+
+def run_nba_evaluation(
+    db: Session,
+    customer: Customer,
+    *,
+    actor_id: int,
+    correlation_id: str,
+    request_id: str,
+) -> tuple[NBADecision, Any]:
+    """Evaluasi NBA satu pelanggan dan catat keputusan, trace, serta audit (caller commit).
+
+    Dipakai bersama oleh endpoint evaluate dan skrip deployment agar jalurnya identik.
+    """
     identity_ref = load_approved_customer_golden_refs(db, [customer]).get(customer.id)
     if identity_ref is None:
-        raise HTTPException(
-            status_code=409,
-            detail="Customer requires an exact, approved Golden Customer mapping.",
+        raise IdentityNotApprovedError(
+            "Customer requires an exact, approved Golden Customer mapping."
         )
     score_row = load_serving_score_row(db, identity_ref)
     output = evaluate_customer(
         customer_ref=identity_ref,
-        correlation_id=request.state.correlation_id,
+        correlation_id=correlation_id,
         score_row=score_row,
         consent_doc=load_customer_consent_doc(db, golden_ref=identity_ref),
         complaint_tickets=load_complaint_tickets(db, golden_ref=identity_ref),
@@ -123,10 +125,10 @@ def evaluate_customer_next_best_action(
     db.flush()
     record_audit_event(
         db,
-        request_id=request.state.request_id,
-        correlation_id=request.state.correlation_id,
+        request_id=request_id,
+        correlation_id=correlation_id,
         event_type="nba.engine_evaluated",
-        actor_id=actor.id,
+        actor_id=actor_id,
         entity_type="customer",
         entity_id=customer.id,
         details={
@@ -139,5 +141,32 @@ def evaluate_customer_next_best_action(
         },
     )
     db.add(DecisionTrace(**output.to_trace_row(customer_code=customer.customer_code)))
+    return decision, output
+
+
+@router.post("/next-best-actions/evaluate", status_code=201)
+def evaluate_customer_next_best_action(
+    payload: DecisionEvaluationRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+    actor: User = Depends(require_roles("admin", "analyst")),
+) -> dict[str, object]:
+    customer = (
+        db.query(Customer)
+        .filter(Customer.id == payload.customer_id, Customer.is_demo.is_(False))
+        .first()
+    )
+    if customer is None:
+        raise HTTPException(status_code=404, detail="Customer not found")
+    try:
+        decision, output = run_nba_evaluation(
+            db,
+            customer,
+            actor_id=actor.id,
+            correlation_id=request.state.correlation_id,
+            request_id=request.state.request_id,
+        )
+    except IdentityNotApprovedError as error:
+        raise HTTPException(status_code=409, detail=str(error)) from error
     db.commit()
     return output.to_api_response(decision_id=decision.id, status=decision.status)

@@ -399,6 +399,42 @@ function forecastStatusLabel(forecast: ApiForecast | null): string {
   return 'Proyeksi belum tersambung'
 }
 
+function RevenueForecastChart({ forecast }: { forecast: ApiForecast | null }) {
+  // /forecasts belum menyajikan titik nilai (status AWAITING_OUTCOMES). Grafik hanya
+  // menampilkan kerangka horizon 1-3 bulan dan label asumsi, tanpa angka karangan.
+  const horizons = forecast?.horizons_months?.length ? forecast.horizons_months : [1, 2, 3]
+  const width = 360
+  const height = 150
+  const barWidth = 64
+  const gap = (width - horizons.length * barWidth) / (horizons.length + 1)
+  return (
+    <section className="panel" aria-label="Proyeksi pendapatan 1 sampai 3 bulan">
+      <div className="panel-kicker" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        PROYEKSI PENDAPATAN 1–3 BULAN
+        <span className="provenance-pill provenance-pill-provisional">ASSUMPTION_ONLY</span>
+        <SimulatedBadge />
+      </div>
+      <svg viewBox={`0 0 ${width} ${height + 28}`} role="img" aria-label="Grafik proyeksi kosong: menunggu hasil kampanye" style={{ width: '100%', maxWidth: 520, marginTop: 12 }}>
+        <line x1={0} y1={height} x2={width} y2={height} stroke="currentColor" strokeOpacity={0.25} />
+        {horizons.map((month, index) => {
+          const x = gap + index * (barWidth + gap)
+          return (
+            <g key={month}>
+              <rect x={x} y={height - 60} width={barWidth} height={60} fill="none" stroke="currentColor" strokeOpacity={0.35} strokeDasharray="4 4" rx={4} />
+              <text x={x + barWidth / 2} y={height - 66} textAnchor="middle" fontSize={11} fill="currentColor" opacity={0.7}>Kosong</text>
+              <text x={x + barWidth / 2} y={height + 18} textAnchor="middle" fontSize={12} fill="currentColor">Bulan +{month}</text>
+            </g>
+          )
+        })}
+      </svg>
+      <p className="muted" style={{ marginTop: 8 }}>
+        Status: {forecastStatusLabel(forecast)}
+        {forecast?.reason ? ` — ${forecast.reason}` : ''}. Angka proyeksi muncul setelah hasil pengukuran kampanye tersedia.
+      </p>
+    </section>
+  )
+}
+
 function DecisionSummaryStrip({ summary }: { summary: ApiDecisionsSummary }) {
   const evText =
     summary.expected_value_total === null ? 'Belum tersedia' : formatIdr(summary.expected_value_total)
@@ -683,7 +719,9 @@ function App() {
       ? api.modelPredictionRuns(sessionToken)
       : Promise.resolve([] as ApiModelPredictionRun[])
 
-    const [customerData, goldenData, campaignData, reviewData, decisionData, monitoring, runsData] = await Promise.all([
+    // Resiliensi: setiap bagian dimuat sendiri. Kegagalan satu endpoint memakai nilai
+    // cadangan kosong dan dilaporkan, tidak mengosongkan seluruh halaman.
+    const settled = await Promise.allSettled([
       api.customers(sessionToken, { limit: 100 }),
       api.goldenCustomers(sessionToken, { limit: 100 }),
       api.campaigns(sessionToken),
@@ -692,6 +730,28 @@ function App() {
       api.monitoring(sessionToken),
       modelRunsRequest,
     ])
+    const failedSections: string[] = []
+    const pick = <T,>(index: number, fallback: T, label: string): T => {
+      const result = settled[index]
+      if (result.status === 'fulfilled') return result.value as T
+      failedSections.push(label)
+      return fallback
+    }
+    const customerData = pick(0, [] as Awaited<ReturnType<typeof api.customers>>, 'daftar pelanggan')
+    const goldenData = pick(1, [] as ApiGoldenCustomer[], 'Golden Customer')
+    const campaignData = pick(2, [] as Awaited<ReturnType<typeof api.campaigns>>, 'kampanye')
+    const reviewData = pick(3, [] as Awaited<ReturnType<typeof api.reviews>>, 'antrean identitas')
+    const decisionData = pick(4, [] as ApiDecision[], 'keputusan NBA')
+    const monitoring = pick(5, { drift: [], campaign_measurements: [], audit: [], pipeline_runs: [] } as {
+      drift: Array<Record<string, unknown>>
+      campaign_measurements: Array<Record<string, unknown>>
+      audit: Array<Record<string, unknown>>
+      pipeline_runs: Array<Record<string, unknown>>
+    }, 'monitoring')
+    const runsData = pick(6, [] as ApiModelPredictionRun[], 'model')
+    if (failedSections.length > 0) {
+      setApiError(`Sebagian data belum dapat dimuat (${failedSections.join(', ')}). Bagian lain tetap ditampilkan.`)
+    }
     setModelRuns(runsData)
 
     const goldenById = new Map(goldenData.map((snap) => [snap.golden_customer_id, snap]))
@@ -1532,7 +1592,7 @@ function Dashboard({
       <section className="dashboard-hero">
         <div className="dashboard-hero-copy">
           <span className="eyebrow">V-TEKI · CUSTOMER INTELLIGENCE</span>
-          {(decisionSummary?.is_simulated || decisionSummary?.score_overview.is_simulated) && <SimulatedBadge />}
+          {(decisionSummary?.is_simulated || decisionSummary?.score_overview.is_simulated || goldenSnapshots.some((snap) => snap.is_simulated)) && <SimulatedBadge />}
           <h1>Kenali pelanggan. Ambil langkah berikutnya.</h1>
           <p>
             Ringkasan operasional pelanggan, evaluasi Next-Best-Action, persetujuan kampanye, dan tata kelola model dalam satu platform teraudit.
@@ -1550,6 +1610,7 @@ function Dashboard({
           )}
         </div>
       </section>
+      <RevenueForecastChart forecast={forecast} />
 
       <section className="metric-grid" aria-label="Ringkasan data">
         <Metric
@@ -1596,7 +1657,7 @@ function Dashboard({
         {goldenCount > 0 && primarySnapshot ? (
           <>
             <div className="provenance-strip" role="status">
-              <span className="provenance-pill provenance-pill-synthetic">SINTETIS — hasil generator</span>
+              {goldenSnapshots.some((snap) => snap.is_simulated) && <SimulatedBadge />}
               <span className="provenance-pill provenance-pill-provisional">
                 Status: {Object.entries(statusCounts).map(([st, cnt]) => `${st} (${cnt})`).join(' · ')}
               </span>
@@ -2745,6 +2806,7 @@ function CustomerProfile({
         <div className="profile-name-row">
           <div>
             <h2>{customer.name}</h2>
+            {activeGolden?.is_simulated && <SimulatedBadge />}
             <small className="profile-subtitle">
               {customer.id} ·{' '}
               {customer.since === 'Belum tersedia'
@@ -2781,7 +2843,7 @@ function CustomerProfile({
           <>
             <div className="profile-section-title">RINGKASAN GOLDEN SNAPSHOT (SCHEMA-V2)</div>
             <div className="provenance-strip" style={{ marginBottom: 10 }}>
-              <span className="provenance-pill provenance-pill-synthetic">SINTETIS — hasil generator</span>
+              {activeGolden.is_simulated && <SimulatedBadge />}
               <span className="provenance-pill provenance-pill-provisional">
                 {activeGolden.identity_status}
               </span>
