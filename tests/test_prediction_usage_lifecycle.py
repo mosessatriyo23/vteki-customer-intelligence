@@ -253,16 +253,15 @@ def test_complete_synthetic_score_requires_review_and_usage_then_revocation(
     ready = evaluate(client, customer_id, headers["decider"])
     assert ready["score_state"] == "SCORE_READY"
     assert ready["score_unavailable_reason"] is None
-    assert (
-        ready["serving_ready"] is False
-    )  # consent, complaints and eligibility are not wired
+    # Iterasi 4: pelanggan ini belum punya baris CRM/consent, jadi consent dan
+    # eligibility tetap tidak tersambung (fail-closed). Riwayat komplain dan
+    # suitability produk sekarang tersambung lewat loader.
+    assert ready["serving_ready"] is False
     assert ready["expected_value"] is None
-    assert {
-        "consent",
-        "complaint_history",
-        "eligibility",
-        "product_suitability",
-    } <= set(ready["unavailable_sources"])
+    unavailable = set(ready["unavailable_sources"])
+    assert {"consent", "eligibility"} <= unavailable
+    assert "complaint_history" not in unavailable
+    assert "product_suitability" not in unavailable
 
     revoked = client.post(
         f"/model-predictions/runs/{run_id}/usage",

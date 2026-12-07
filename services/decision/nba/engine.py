@@ -186,6 +186,8 @@ class ProductSuitability:
 
     available_action_ids: List[str] = field(default_factory=list)
     unsuitable_action_ids: List[str] = field(default_factory=list)
+    # True hanya bila nilai berasal dari sampel demo sintetis (gerbang demo aktif).
+    is_simulated: bool = False
 
 
 # ---------------------------------------------------------------------------

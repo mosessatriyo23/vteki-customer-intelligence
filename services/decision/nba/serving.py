@@ -334,6 +334,8 @@ class DecisionOutput:
     score_explanation: Optional[Mapping[str, Any]] = None
     # Faktor konteks bisnis (aturan deterministik, BUKAN kontribusi model). Tidak memengaruhi aksi.
     context_factors: tuple[ContextFactor, ...] = ()
+    # Keputusan memakai data sintetis demo (CR-DEMO-01). Wajib tampil sebagai label di UI.
+    is_simulated: bool = False
 
     @property
     def selected_action_id(self) -> str:
@@ -379,6 +381,7 @@ class DecisionOutput:
             "score_state": self.score_lookup.state,
             "score_missing_fields": list(self.score_lookup.missing_fields),
             "context_factors": [factor.as_dict() for factor in self.context_factors],
+            "is_simulated": self.is_simulated,
             # Angka EV hanya ditulis bila skor nyata dipakai; selain itu null (kosong).
             "expected_value": (
                 record.expected_value
@@ -446,6 +449,7 @@ class DecisionOutput:
             "serving_ready": payload["serving_ready"],
             "identity_ref": self.customer_ref,
             "unavailable_sources": payload["unavailable_sources"],
+            "is_simulated": self.is_simulated,
         }
 
     def to_api_response(
@@ -466,6 +470,7 @@ class DecisionOutput:
             "expected_value": payload["expected_value"],
             "unavailable_sources": payload["unavailable_sources"],
             "score_state": payload["score_state"],
+            "is_simulated": self.is_simulated,
             "score_unavailable_reason": payload["score_unavailable_reason"],
             # Status review run model apa adanya (pending_review / rejected / reviewed / None):
             # kode alasan MODEL_RUN_NOT_REVIEWED sama untuk "menunggu" dan "ditolak".
@@ -484,6 +489,19 @@ def _plain_unavailable_sentence(sources: Sequence[str]) -> str:
     return (
         f"Belum ada keputusan promosi karena sumber data berikut belum tersambung: "
         f"{names}. Data yang kosong ditampilkan kosong, tidak diisi angka contoh."
+    )
+
+
+def _uses_simulated_inputs(
+    score_row: Optional[Mapping[str, Any]],
+    consent_doc: Optional[Mapping[str, Any]],
+    product_suitability: Optional[ProductSuitability],
+) -> bool:
+    """True bila salah satu masukan berasal dari data sintetis demo (flag eksplisit)."""
+    return (
+        (score_row or {}).get("is_simulated") is True
+        or (consent_doc or {}).get("is_simulated") is True
+        or getattr(product_suitability, "is_simulated", False) is True
     )
 
 
@@ -514,6 +532,7 @@ def evaluate_customer(
     when = evaluation_date or datetime.now(timezone.utc)
     nba = engine or NBAEngine()
     lookup = lookup_scores(score_row, customer_id=customer_ref)
+    simulated = _uses_simulated_inputs(score_row, consent_doc, product_suitability)
     if (
         lookup.ai_scores is not None
         and lookup.unavailable_reason is None
@@ -551,6 +570,7 @@ def evaluate_customer(
             unavailable_sources=unavailable,
             evaluated_at=when,
             context_factors=factors,
+            is_simulated=simulated,
         )
 
     assert consent_doc is not None  # dipersempit oleh pemeriksaan di atas
@@ -584,4 +604,5 @@ def evaluate_customer(
         evaluated_at=when,
         score_explanation=score_explanation,
         context_factors=factors,
+        is_simulated=simulated,
     )

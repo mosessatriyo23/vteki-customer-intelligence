@@ -19,11 +19,22 @@ from api.synthetic_feed import SIMULATED_LABEL, synthetic_feed_enabled
 from services.data.ingestion.source_tables import SOURCE_TABLES
 from services.data.models.prediction_review import CONTRACT_STATUSES
 from services.data.safety_adapters import consent_to_k10, service_cases_to_tickets
-from services.decision.nba.engine import EligibilityProfile
+from services.decision.nba.engine import EligibilityProfile, ProductSuitability
 from services.decision.policy.fatigue import ContactRecord
 from services.decision.policy.suppression import ComplaintStatus
 
 CHURN_PREDICTION_TYPE = "CHURN"
+
+CR_DEMO_01 = "CR-DEMO-01"
+"""Otorisasi demo (docs/christ_business/reference/CR_DEMO_01_K04_SERVING.md).
+
+Hanya berlaku bila gerbang demo sintetis aktif, run berlabel sintetis, dan run sudah
+`usage_approved = True`. Tidak pernah berlaku di produksi.
+"""
+
+# Hanya SCHEMA_PARTIAL yang bisa dimaafkan CR-DEMO-01. INVALID_SCORE (nilai di luar
+# rentang/NaN) tetap ditolak walau sintetis.
+CR_DEMO_EXEMPTABLE_STATUSES = frozenset({"SCHEMA_PARTIAL"})
 
 
 def load_approved_customer_golden_refs(
@@ -72,11 +83,24 @@ def _aware_instant(value: object) -> datetime | None:
     return parsed if parsed.utcoffset() is not None else None
 
 
-def load_serving_score_row(db: Session, customer_ref: str) -> dict[str, Any] | None:
+def _is_simulated_row(record: ModelPredictionRecord, run: ModelPredictionRun) -> bool:
+    """Label sintetis harus ada di manifest run DAN di baris (dua sisi, bukan tebakan)."""
+    manifest = run.manifest if isinstance(run.manifest, dict) else {}
+    source = record.source_record if isinstance(record.source_record, dict) else {}
+    return manifest.get("is_simulated") is True and source.get("is_simulated") is True
+
+
+def load_serving_score_row(
+    db: Session, customer_ref: str, env: Mapping[str, str] | None = None
+) -> dict[str, Any] | None:
     """Return the latest stored prediction row for the exact customer identity.
 
     The service applies the independent-review and completeness gates. Missing
     score fields remain ``None`` so an incomplete Moses contract fails closed.
+
+    CR-DEMO-01: a synthetic run that is approved for use is served as
+    CONTRACT_COMPLIANT only while the synthetic demo gate is open. Outside that
+    gate the producer status is returned unchanged and fails closed.
     """
     # cutoff_at is stored as text, so SQL cannot order it chronologically. Load
     # only this customer's CHURN history (small, indexed by customer_id) and
@@ -112,6 +136,23 @@ def load_serving_score_row(db: Session, customer_ref: str) -> dict[str, Any] | N
     reason_codes = [
         item.get("code") if isinstance(item, dict) else item for item in raw_reasons
     ]
+    contract_status = (
+        record.contract_status
+        if record.contract_status in CONTRACT_STATUSES
+        # Rows stored before the importer enforced a status ("unknown") must not
+        # become serving-ready once their run is approved.
+        else "SCHEMA_PARTIAL"
+    )
+    simulated = _is_simulated_row(record, run)
+    exemption: str | None = None
+    if (
+        simulated
+        and contract_status in CR_DEMO_EXEMPTABLE_STATUSES
+        and run.usage_approved is True
+        and synthetic_feed_enabled(env)
+    ):
+        contract_status = "CONTRACT_COMPLIANT"
+        exemption = CR_DEMO_01
     return {
         "customer_id": record.customer_id,
         "churn_score": record.score,
@@ -125,13 +166,9 @@ def load_serving_score_row(db: Session, customer_ref: str) -> dict[str, Any] | N
         # from import time (which could incorrectly renew an old score).
         "score_generated_at": record.cutoff_at,
         "reason_codes": reason_codes,
-        # Rows stored before the importer enforced a status ("unknown") must not
-        # become serving-ready once their run is approved.
-        "contract_status": (
-            record.contract_status
-            if record.contract_status in CONTRACT_STATUSES
-            else "SCHEMA_PARTIAL"
-        ),
+        "contract_status": contract_status,
+        "contract_exemption": exemption,
+        "is_simulated": simulated,
         "model_version": run.model_version,
         "review_status": run.review_status,
         "reviewed_by": run.reviewed_by,
@@ -334,14 +371,45 @@ def load_complaint_tickets(
     return tickets
 
 
+def _purchase_categories(db: Session, source_ids: list[str]) -> set[str] | None:
+    """Kategori katalog yang pernah dibeli pelanggan (riwayat transaksi); None bila tak terbaca."""
+    transactions = SOURCE_TABLES["transactions"]
+    items = SOURCE_TABLES["transaction_items"]
+    catalogue = SOURCE_TABLES["catalogue_items"]
+    try:
+        with db.begin_nested():
+            item_codes: set[str] = set(
+                db.execute(
+                    select(items.c.item_code)
+                    .join(
+                        transactions,
+                        transactions.c.source_transaction_id
+                        == items.c.source_transaction_id,
+                    )
+                    .where(transactions.c.source_customer_ref.in_(source_ids))
+                ).scalars()
+            )
+            if not item_codes:
+                return set()
+            categories: set[str] = set(
+                db.execute(
+                    select(catalogue.c.category).where(
+                        catalogue.c.item_code.in_(item_codes)
+                    )
+                ).scalars()
+            )
+    except SQLAlchemyError:
+        return None
+    return {str(category) for category in categories}
+
+
 def load_eligibility_profile(
     db: Session, *, golden_ref: str, cutoff: datetime | None = None
 ) -> EligibilityProfile | None:
-    """Tenure and membership from CRM and membership events; None if unavailable.
+    """Tenure, membership, and purchase categories; None if unavailable.
 
-    purchased_categories stays empty and days_until_replenishment stays None:
-    no approved purchase-history or replenishment source is wired here, so
-    rules that need them remain not eligible (fail-closed).
+    days_until_replenishment stays None: no approved replenishment-cycle source is
+    wired, so SERVICE_REMINDER remains not eligible (fail-closed).
     """
     source_ids = _mapped_source_ids(db, golden_ref)
     if not source_ids:
@@ -371,6 +439,10 @@ def load_eligibility_profile(
     active = latest_expiry is not None and latest_expiry > when
     remaining = max(0, (latest_expiry - when).days) if active and latest_expiry else 0
 
+    purchased = _purchase_categories(db, source_ids)
+    if purchased is None:
+        return None
+
     win_back = (
         db.query(CampaignContactHistory.id)
         .filter(
@@ -385,18 +457,189 @@ def load_eligibility_profile(
         tenure_days=tenure_days,
         membership_days_remaining=remaining,
         has_active_membership=active,
-        purchased_categories=[],
+        purchased_categories=sorted(purchased),
         has_active_win_back_offer=win_back,
         days_until_replenishment=None,
     )
 
 
-def load_product_suitability(db: Session, *, golden_ref: str) -> None:
-    """Not wired: no approved mapping from catalogue items to NBA action IDs exists.
+# ---------------------------------------------------------------------------
+# Product suitability (FRD §10.1 & TRD §6.1). Aturan pemetaan kategori.
+# ---------------------------------------------------------------------------
 
-    catalogue_items carries availability_flag and suitability_flags, but nothing
-    in the repo maps them to action_id. Returning a list here would invent
-    eligibility, so this loader stays None (fail-closed) until that mapping is
-    approved by the owner.
+PRODUCT_BOUND_ACTIONS: frozenset[str] = frozenset(
+    {"RETENTION_OUTREACH", "SERVICE_REMINDER", "CROSS_SELL", "UPSELL"}
+)
+"""Aksi yang membutuhkan item katalog tertentu agar bisa ditawarkan."""
+
+CATALOGUE_FREE_ACTIONS: tuple[str, ...] = (
+    "COMPLAINT_RESOLUTION",
+    "RELATIONSHIP_MANAGER_CONTACT",
+    "RENEWAL_REMINDER",
+    "EDUCATION",
+    "LOYALTY_REWARD",
+    "WIN_BACK_OFFER",
+)
+"""Aksi yang tidak merujuk item katalog; selalu lolos gerbang suitability produk."""
+
+ADJACENT_CATEGORIES: dict[str, frozenset[str]] = {
+    # PROVISIONAL: peta kategori bersebelahan belum disetujui (menunggu Christ).
+    "HAIR_CARE": frozenset({"PERSONAL_CARE", "ACCESSORIES"}),
+    "PERSONAL_CARE": frozenset({"HAIR_CARE", "NAIL_CARE"}),
+    "NAIL_CARE": frozenset({"PERSONAL_CARE"}),
+    "ACCESSORIES": frozenset({"HAIR_CARE"}),
+}
+
+
+def _suitability_from_catalogue(
+    items: list[dict[str, Any]], history_categories: set[str]
+) -> ProductSuitability:
+    """Terjemahkan katalog ACTIVE + riwayat kategori menjadi daftar aksi tersedia.
+
+    Gerbang produk di engine memperlakukan daftar `available` kosong sebagai
+    "tanpa batasan". Karena itu aksi yang tidak terpenuhi dimasukkan ke
+    `unsuitable` secara eksplisit, dan aksi tanpa rujukan katalog selalu tersedia,
+    sehingga daftar available tidak pernah kosong (fail-closed).
     """
-    return None
+    available_items = [item for item in items if item["availability_flag"] is True]
+    categories_available = {item["category"] for item in available_items}
+    adjacent_pool: set[str] = set()
+    for category in history_categories:
+        adjacent_pool |= ADJACENT_CATEGORIES.get(category, frozenset())
+
+    satisfied: set[str] = set()
+    if categories_available & history_categories:
+        satisfied.add("RETENTION_OUTREACH")
+    if any(
+        item["item_type"] == "PRODUCT" and item["category"] in history_categories
+        for item in available_items
+    ):
+        satisfied.add("SERVICE_REMINDER")
+    if any(
+        item["category"] in adjacent_pool and item["category"] not in history_categories
+        for item in available_items
+    ):
+        satisfied.add("CROSS_SELL")
+    if any(item["item_type"] == "SERVICE" for item in available_items):
+        satisfied.add("UPSELL")
+
+    unsuitable = sorted(PRODUCT_BOUND_ACTIONS - satisfied)
+    available = sorted(satisfied | set(CATALOGUE_FREE_ACTIONS))
+    return ProductSuitability(
+        available_action_ids=available,
+        unsuitable_action_ids=unsuitable,
+        is_simulated=False,
+    )
+
+
+def _demo_product_suitability() -> ProductSuitability:
+    """Sampel demo: semua aksi bisnis tersedia, ditandai sintetis (bukan data nyata)."""
+    return ProductSuitability(
+        available_action_ids=sorted(
+            PRODUCT_BOUND_ACTIONS | set(CATALOGUE_FREE_ACTIONS)
+        ),
+        unsuitable_action_ids=[],
+        is_simulated=True,
+    )
+
+
+def load_product_suitability(
+    db: Session,
+    *,
+    golden_ref: str,
+    env: Mapping[str, str] | None = None,
+) -> ProductSuitability | None:
+    """ProductSuitability untuk satu Golden customer; None bila belum tersambung.
+
+    - Tanpa pemetaan identitas yang pasti -> None (fail-closed).
+    - Katalog berisi data -> dihitung dari availability_flag, status ACTIVE, dan
+      riwayat kategori pelanggan.
+    - Katalog kosong dan gerbang demo sintetis aktif -> sampel ber-flag
+      is_simulated=True. Di luar gerbang demo -> None.
+    """
+    source_ids = _mapped_source_ids(db, golden_ref)
+    if not source_ids:
+        return None
+
+    catalogue = SOURCE_TABLES["catalogue_items"]
+    try:
+        with db.begin_nested():
+            total_rows = db.execute(select(catalogue.c.item_code).limit(1)).first()
+            rows = (
+                db.execute(
+                    select(
+                        catalogue.c.item_code,
+                        catalogue.c.item_type,
+                        catalogue.c.category,
+                        catalogue.c.availability_flag,
+                    ).where(catalogue.c.status == "ACTIVE")
+                )
+                .mappings()
+                .all()
+            )
+    except SQLAlchemyError:
+        return None
+
+    if total_rows is None:
+        if synthetic_feed_enabled(env):
+            return _demo_product_suitability()
+        return None
+
+    history = _purchase_categories(db, source_ids)
+    if history is None:
+        return None
+    items = [
+        {
+            "item_code": str(row["item_code"]),
+            "item_type": str(row["item_type"]),
+            "category": str(row["category"]),
+            "availability_flag": bool(row["availability_flag"]),
+        }
+        for row in rows
+    ]
+    return _suitability_from_catalogue(items, history)
+
+
+# ---------------------------------------------------------------------------
+# Fact package kampanye (variabel whitelist template nudge). Hanya nilai dari
+# sumber nyata atau dari konfigurasi kampanye K-08; tidak ada teks karangan.
+# ---------------------------------------------------------------------------
+
+
+def load_campaign_fact_package(
+    db: Session, *, golden_ref: str, offer_validity: str | None
+) -> dict[str, str]:
+    """Fakta pesan untuk satu Golden customer; kunci yang tidak tersedia dihilangkan.
+
+    - first_name: token pertama nama CRM (sumber: source.crm_customers).
+    - preferred_branch: nama cabang preferensi (source.branches).
+    - offer_validity: diisi pemanggil dari jendela konversi K-08 kampanye.
+    - points_balance: tidak ada sumber yang disetujui -> selalu dihilangkan.
+    Template yang membutuhkan kunci hilang akan ditolak generator (fail-closed).
+    """
+    facts: dict[str, str] = {}
+    source_ids = _mapped_source_ids(db, golden_ref)
+    if not source_ids:
+        return facts
+    crm_rows = _read_source_table(db, "crm_customers", source_ids, "crm_customer_id")
+    if crm_rows:
+        first_token = str(crm_rows[0]["full_name"]).strip().split(" ")[0]
+        if first_token:
+            facts["first_name"] = first_token
+        branch_code = crm_rows[0].get("preferred_branch_code")
+        if branch_code:
+            branches = SOURCE_TABLES["branches"]
+            try:
+                with db.begin_nested():
+                    branch_name = db.execute(
+                        select(branches.c.branch_name).where(
+                            branches.c.branch_code == branch_code
+                        )
+                    ).scalar()
+            except SQLAlchemyError:
+                branch_name = None
+            if branch_name:
+                facts["preferred_branch"] = str(branch_name)
+    if offer_validity:
+        facts["offer_validity"] = offer_validity
+    return facts

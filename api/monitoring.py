@@ -8,6 +8,7 @@ from starlette.requests import Request
 
 from api.audit import record_audit_event
 from api.database import get_db
+from api.decision_metrics import monitoring_metrics_for_api
 from api.models import (
     AuditEvent,
     Campaign,
@@ -192,6 +193,17 @@ def dashboard(
             for item in pipeline_runs
         ],
     }
+
+
+@router.get("/metrics")
+def monitoring_metrics(
+    db: Session = Depends(get_db),
+    _: User = Depends(
+        require_roles("admin", "analyst", "operator", "campaign_manager")
+    ),
+) -> dict:
+    """Metrik agregat Modul B: aksi teratas, NO_ACTION vs aktif, supresi, proyeksi EV."""
+    return monitoring_metrics_for_api(db)
 
 
 @router.post("/drift", status_code=201)
