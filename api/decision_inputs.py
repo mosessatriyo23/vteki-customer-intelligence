@@ -1,9 +1,9 @@
 """Database adapters for the pure NBA decision services."""
 
 from datetime import datetime, timezone
-from typing import Any, Iterable
+from typing import Any, Iterable, Mapping
 
-from sqlalchemy import and_
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from api.models import (
@@ -14,7 +14,10 @@ from api.models import (
     ModelPredictionRun,
     SourceIdentityMapping,
 )
+from api.synthetic_feed import SIMULATED_LABEL, synthetic_feed_enabled
+from services.data.ingestion.source_tables import SOURCE_TABLES
 from services.data.models.prediction_review import CONTRACT_STATUSES
+from services.data.safety_adapters import consent_to_k10
 from services.decision.policy.fatigue import ContactRecord
 
 CHURN_PREDICTION_TYPE = "CHURN"
@@ -160,3 +163,80 @@ def load_contact_history(
         )
         for row in rows
     ]
+
+
+# Demo-only global consent assumption (CR Christ, Iterasi 1). Used ONLY when the
+# synthetic feed gate is open; channel rows still decide each channel.
+DEMO_GLOBAL_CONSENT_STATUS = "OPT_IN"
+
+
+def _json_safe_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """Adapter K-10 parses ISO-8601 strings with an offset; SQLite returns naive datetimes."""
+    safe: dict[str, Any] = {}
+    for key, value in row.items():
+        if isinstance(value, datetime):
+            aware = (
+                value
+                if value.tzinfo is not None
+                else value.replace(tzinfo=timezone.utc)
+            )
+            safe[key] = aware.isoformat()
+        else:
+            safe[key] = value
+    return safe
+
+
+def load_customer_consent_doc(
+    db: Session,
+    *,
+    golden_ref: str,
+    cutoff: datetime | None = None,
+    env: Mapping[str, str] | None = None,
+) -> dict[str, Any] | None:
+    """Return a K-10 consent document from the synthetic demo feed, or None.
+
+    None (fail-closed) when: the gate is closed, no exact approved source mapping
+    exists, the feed has no rows for the customer, or the rows fail adapter checks.
+    """
+    if not synthetic_feed_enabled(env):
+        return None
+    effective_cutoff = cutoff or datetime.now(timezone.utc)
+    source_ids = sorted(
+        {
+            str(source_id)
+            for source_id in db.execute(
+                select(SourceIdentityMapping.source_customer_id).where(
+                    SourceIdentityMapping.golden_customer_id == golden_ref
+                )
+            ).scalars()
+        }
+    )
+    if not source_ids:
+        return None
+    consent = SOURCE_TABLES["consent_events"]
+    rows = [
+        _json_safe_row(dict(row))
+        for row in db.execute(
+            select(consent).where(consent.c.source_customer_ref.in_(source_ids))
+        ).mappings()
+    ]
+    if not rows:
+        return None
+    try:
+        doc = consent_to_k10(
+            rows,
+            customer_id=golden_ref,
+            verified_source_to_golden={
+                source_id: golden_ref for source_id in source_ids
+            },
+            cutoff=effective_cutoff,
+            global_status=DEMO_GLOBAL_CONSENT_STATUS,
+            purpose="MARKETING",
+        )
+    except ValueError:
+        return None
+    if doc is None:
+        return None
+    doc["is_simulated"] = True
+    doc["simulated_label"] = SIMULATED_LABEL
+    return doc

@@ -45,6 +45,20 @@ DEMO_ACCOUNT_SPECS: tuple[DemoAccountSpec, ...] = (
         default_email="decider.demo@example.com",
         role_name="admin",
     ),
+    DemoAccountSpec(
+        key="operator",
+        email_env="DEMO_OPERATOR_EMAIL",
+        password_env="DEMO_OPERATOR_PASSWORD",
+        default_email="operator.demo@example.com",
+        role_name="operator",
+    ),
+    DemoAccountSpec(
+        key="campaign_manager",
+        email_env="DEMO_CAMPAIGN_MANAGER_EMAIL",
+        password_env="DEMO_CAMPAIGN_MANAGER_PASSWORD",
+        default_email="campaign.demo@example.com",
+        role_name="campaign_manager",
+    ),
 )
 
 
