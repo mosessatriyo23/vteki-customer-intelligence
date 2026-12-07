@@ -72,3 +72,29 @@ def _finite_nonnegative(name: str, value: int | float) -> float:
     if not math.isfinite(number) or number < 0:
         raise ValueError(f"{name} must be a finite nonnegative number")
     return number
+
+
+# Retention 12 bulan per segmen: HANYA untuk gerbang demo (CR Christ, Iterasi 2).
+# Bukan hasil kalibrasi; selalu diberi label. Di luar demo, caller harus fail-closed.
+DEMO_RETENTION_FACTORS_12M: dict[str, float] = {
+    "ACTIVE": 0.75,
+    "LOYAL": 0.85,
+    "AT_RISK": 0.45,
+    "DORMANT": 0.20,
+    "NEW": 0.50,
+}
+DEMO_RETENTION_LABEL = "asumsi demo, bukan hasil kalibrasi"
+
+
+def demo_retention_factor(segment: str, *, demo_enabled: bool) -> dict | None:
+    """Return the demo retention assumption for a segment, or None when gated off."""
+    if not demo_enabled:
+        return None
+    factor = DEMO_RETENTION_FACTORS_12M.get(segment)
+    if factor is None:
+        return None
+    return {
+        "retention_factor": factor,
+        "provenance": "DEMO_ASSUMPTION",
+        "label": DEMO_RETENTION_LABEL,
+    }

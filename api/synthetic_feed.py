@@ -11,6 +11,7 @@ import os
 from typing import Mapping, Optional
 
 DEMO_FLAG_ENV = "VTEKI_DEMO_SYNTHETIC_FEED"
+DEMO_FLAG_ALIASES = (DEMO_FLAG_ENV, "VTEKI_ALLOW_SYNTHETIC_DEMO")
 PRODUCTION_ENV_VARS = ("APP_ENV", "VERCEL_ENV")
 SIMULATED_LABEL = "Data Contoh / Simulasi Demo"
 
@@ -27,4 +28,6 @@ def synthetic_feed_enabled(env: Optional[Mapping[str, str]] = None) -> bool:
     source = os.environ if env is None else env
     if _is_production(source):
         return False
-    return (source.get(DEMO_FLAG_ENV) or "").strip().lower() == "true"
+    return any(
+        (source.get(name) or "").strip().lower() == "true" for name in DEMO_FLAG_ALIASES
+    )

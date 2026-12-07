@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
 from sqlalchemy import and_, select
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api.models import (
@@ -17,8 +18,10 @@ from api.models import (
 from api.synthetic_feed import SIMULATED_LABEL, synthetic_feed_enabled
 from services.data.ingestion.source_tables import SOURCE_TABLES
 from services.data.models.prediction_review import CONTRACT_STATUSES
-from services.data.safety_adapters import consent_to_k10
+from services.data.safety_adapters import consent_to_k10, service_cases_to_tickets
+from services.decision.nba.engine import EligibilityProfile
 from services.decision.policy.fatigue import ContactRecord
+from services.decision.policy.suppression import ComplaintStatus
 
 CHURN_PREDICTION_TYPE = "CHURN"
 
@@ -240,3 +243,160 @@ def load_customer_consent_doc(
     doc["is_simulated"] = True
     doc["simulated_label"] = SIMULATED_LABEL
     return doc
+
+
+# ---------------------------------------------------------------------------
+# Loader komplain, eligibility, dan suitability (Iterasi 2, CR Christ).
+# Setiap loader mengembalikan None bila sumber belum tersambung (fail-closed).
+# ---------------------------------------------------------------------------
+
+# Pemetaan (severity sumber, status sumber) -> (status kebijakan, severity kebijakan).
+# Sesuai CR: SEVERE terbuka/sedang ditangani -> OPEN_SEVERE; severity lain yang
+# terbuka/sedang ditangani -> tiket komplain aktif (OPEN_MILD) untuk RM_CONTACT dan
+# faktor konteks UNRESOLVED_COMPLAINT; RESOLVED tidak aktif.
+SERVICE_CASE_CLASSIFICATION: dict[tuple[str, str], tuple[ComplaintStatus, str]] = {}
+for _severity in ("LOW", "MEDIUM", "HIGH", "SEVERE"):
+    for _status in ("OPEN", "IN_PROGRESS"):
+        SERVICE_CASE_CLASSIFICATION[(_severity, _status)] = (
+            (ComplaintStatus.OPEN_SEVERE, "SEVERE")
+            if _severity == "SEVERE"
+            else (ComplaintStatus.OPEN_MILD, "MILD")
+        )
+    SERVICE_CASE_CLASSIFICATION[(_severity, "RESOLVED")] = (
+        ComplaintStatus.RESOLVED,
+        "LOW",
+    )
+
+
+def _mapped_source_ids(db: Session, golden_ref: str) -> list[str]:
+    return sorted(
+        {
+            str(source_id)
+            for source_id in db.execute(
+                select(SourceIdentityMapping.source_customer_id).where(
+                    SourceIdentityMapping.golden_customer_id == golden_ref
+                )
+            ).scalars()
+        }
+    )
+
+
+def _read_source_table(
+    db: Session, table_name: str, source_ids: list[str], ref_column: str
+) -> list[dict[str, Any]] | None:
+    """Rows of a source table for the mapped source IDs; None if not connected."""
+    table = SOURCE_TABLES[table_name]
+    try:
+        with db.begin_nested():
+            rows = (
+                db.execute(
+                    select(table).where(getattr(table.c, ref_column).in_(source_ids))
+                )
+                .mappings()
+                .all()
+            )
+    except SQLAlchemyError:
+        return None
+    return [dict(row) for row in rows]
+
+
+def _aware(value: Any) -> datetime | None:
+    if isinstance(value, datetime):
+        return value if value.tzinfo is not None else value.replace(tzinfo=timezone.utc)
+    if isinstance(value, str):
+        return _aware_instant(value)
+    return None
+
+
+def load_complaint_tickets(
+    db: Session, *, golden_ref: str, cutoff: datetime | None = None
+) -> list | None:
+    """ComplaintTicket list for one Golden customer; None if source not connected."""
+    source_ids = _mapped_source_ids(db, golden_ref)
+    if not source_ids:
+        return None
+    rows = _read_source_table(db, "service_cases", source_ids, "source_customer_ref")
+    if rows is None:
+        return None
+    when = cutoff or datetime.now(timezone.utc)
+    try:
+        tickets = service_cases_to_tickets(
+            [_json_safe_row(row) for row in rows],
+            customer_id=golden_ref,
+            verified_source_to_golden={
+                source_id: golden_ref for source_id in source_ids
+            },
+            cutoff=when,
+            classification=SERVICE_CASE_CLASSIFICATION,
+        )
+    except ValueError:
+        return None
+    return tickets
+
+
+def load_eligibility_profile(
+    db: Session, *, golden_ref: str, cutoff: datetime | None = None
+) -> EligibilityProfile | None:
+    """Tenure and membership from CRM and membership events; None if unavailable.
+
+    purchased_categories stays empty and days_until_replenishment stays None:
+    no approved purchase-history or replenishment source is wired here, so
+    rules that need them remain not eligible (fail-closed).
+    """
+    source_ids = _mapped_source_ids(db, golden_ref)
+    if not source_ids:
+        return None
+    crm_rows = _read_source_table(db, "crm_customers", source_ids, "crm_customer_id")
+    if not crm_rows:
+        return None
+    when = cutoff or datetime.now(timezone.utc)
+    join_value = crm_rows[0]["join_date"]
+    join_day = join_value.date() if isinstance(join_value, datetime) else join_value
+    if join_day is None:
+        return None
+    tenure_days = (when.date() - join_day).days
+    if tenure_days < 0:
+        return None
+
+    event_rows = _read_source_table(
+        db, "membership_events", source_ids, "source_customer_ref"
+    )
+    if event_rows is None:
+        return None
+    latest_expiry: datetime | None = None
+    for row in event_rows:
+        expiry = _aware(row["expires_at"])
+        if expiry is not None and (latest_expiry is None or expiry > latest_expiry):
+            latest_expiry = expiry
+    active = latest_expiry is not None and latest_expiry > when
+    remaining = max(0, (latest_expiry - when).days) if active and latest_expiry else 0
+
+    win_back = (
+        db.query(CampaignContactHistory.id)
+        .filter(
+            CampaignContactHistory.customer_ref == golden_ref,
+            CampaignContactHistory.action_id == "WIN_BACK_OFFER",
+        )
+        .first()
+        is not None
+    )
+    return EligibilityProfile(
+        customer_id=golden_ref,
+        tenure_days=tenure_days,
+        membership_days_remaining=remaining,
+        has_active_membership=active,
+        purchased_categories=[],
+        has_active_win_back_offer=win_back,
+        days_until_replenishment=None,
+    )
+
+
+def load_product_suitability(db: Session, *, golden_ref: str) -> None:
+    """Not wired: no approved mapping from catalogue items to NBA action IDs exists.
+
+    catalogue_items carries availability_flag and suitability_flags, but nothing
+    in the repo maps them to action_id. Returning a list here would invent
+    eligibility, so this loader stays None (fail-closed) until that mapping is
+    approved by the owner.
+    """
+    return None
