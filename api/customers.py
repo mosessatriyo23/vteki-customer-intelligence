@@ -43,7 +43,7 @@ class CustomerResponse(BaseModel):
 
 
 class CustomerCreate(BaseModel):
-    customer_code: str = Field(min_length=1, max_length=32, pattern=r"^[^\x00]*$")
+    customer_code: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00]*$")
     full_name: str = Field(min_length=1, max_length=128, pattern=r"^[^\x00]*$")
     email: EmailStr = email_field()
     segment: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00]*$")
