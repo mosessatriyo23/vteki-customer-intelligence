@@ -9,6 +9,7 @@ from api.database import SessionLocal
 from api.decision_inputs import (
     load_approved_customer_golden_refs,
     load_contact_history,
+    load_customer_consent_doc,
     load_serving_score_row,
 )
 from api.models import (
@@ -91,11 +92,12 @@ def campaign_execution(payload: dict[str, Any]) -> dict[str, Any]:
                 continue
             customer_by_ref[customer_ref] = customer
             score_row = load_serving_score_row(session, customer_ref)
+            consent_doc = load_customer_consent_doc(session, golden_ref=customer_ref)
             decision = evaluate_customer(
                 customer_ref=customer_ref,
                 correlation_id=correlation_id,
                 score_row=score_row,
-                consent_doc=None,
+                consent_doc=consent_doc,
                 complaint_tickets=None,
                 contact_history=load_contact_history(
                     session,
@@ -115,11 +117,15 @@ def campaign_execution(payload: dict[str, Any]) -> dict[str, Any]:
                     customer_ref=customer_ref,
                     decision=decision,
                     # Unknown consent is explicit and never grants delivery.
-                    consent_doc={
-                        "customer_id": customer_ref,
-                        "global_consent": {"status": "UNKNOWN"},
-                        "channels": {},
-                    },
+                    consent_doc=(
+                        consent_doc
+                        if consent_doc is not None
+                        else {
+                            "customer_id": customer_ref,
+                            "global_consent": {"status": "UNKNOWN"},
+                            "channels": {},
+                        }
+                    ),
                     fact_package={},
                 )
             )

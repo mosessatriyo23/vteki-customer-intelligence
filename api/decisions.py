@@ -8,6 +8,7 @@ from api.database import get_db
 from api.decision_inputs import (
     load_approved_customer_golden_refs,
     load_contact_history,
+    load_customer_consent_doc,
     load_serving_score_row,
 )
 from api.models import Customer, DecisionTrace, NBADecision, User
@@ -91,7 +92,7 @@ def evaluate_customer_next_best_action(
         customer_ref=identity_ref,
         correlation_id=request.state.correlation_id,
         score_row=score_row,
-        consent_doc=None,
+        consent_doc=load_customer_consent_doc(db, golden_ref=identity_ref),
         complaint_tickets=None,
         contact_history=load_contact_history(
             db, customer_db_id=customer.id, customer_ref=identity_ref

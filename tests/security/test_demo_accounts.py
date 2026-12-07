@@ -80,6 +80,8 @@ def test_provision_demo_accounts_is_idempotent_and_preserves_existing(
             "DEMO_AUTHOR_PASSWORD": "AuthorDemoPassword#2026",
             "DEMO_REVIEWER_PASSWORD": "ReviewerDemoPassword#2026",
             "DEMO_ADMIN_PASSWORD": "DifferentNewPassword#2026",
+            "DEMO_OPERATOR_PASSWORD": "OperatorDemoPassword#2026",
+            "DEMO_CAMPAIGN_MANAGER_PASSWORD": "CampaignDemoPassword#2026",
         }
 
         first_run = provision_demo_accounts(db, env=env)
@@ -88,6 +90,8 @@ def test_provision_demo_accounts_is_idempotent_and_preserves_existing(
             "created",
             "created",
             "exists_skipped",
+            "created",
+            "created",
         ]
 
         refreshed_admin = (
@@ -97,12 +101,8 @@ def test_provision_demo_accounts_is_idempotent_and_preserves_existing(
         assert verify_password(existing_admin_password, refreshed_admin.password_hash)
 
         second_run = provision_demo_accounts(db, env=env)
-        assert [item["status"] for item in second_run] == [
-            "exists_skipped",
-            "exists_skipped",
-            "exists_skipped",
-        ]
-        assert db.query(User).count() == 3
+        assert [item["status"] for item in second_run] == ["exists_skipped"] * 5
+        assert db.query(User).count() == 5
 
 
 def test_three_demo_accounts_rbac_and_author_reviewer_decider_workflow(
@@ -122,6 +122,8 @@ def test_three_demo_accounts_rbac_and_author_reviewer_decider_workflow(
                 "DEMO_AUTHOR_PASSWORD": author_pw,
                 "DEMO_REVIEWER_PASSWORD": reviewer_pw,
                 "DEMO_ADMIN_PASSWORD": decider_pw,
+                "DEMO_OPERATOR_PASSWORD": "OperatorDemoPassword#2026",
+                "DEMO_CAMPAIGN_MANAGER_PASSWORD": "CampaignDemoPassword#2026",
             },
         )
         db.add(
