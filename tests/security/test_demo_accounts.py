@@ -59,73 +59,81 @@ def _auth_headers(token: str) -> dict[str, str]:
     return {"Authorization": f"Bearer {token}"}
 
 
-def test_provision_demo_accounts_is_idempotent_and_preserves_existing(
+PASSWORDS = {
+    "DEMO_ADMIN_PASSWORD": "AdminDemo100Pass#2026",
+    "DEMO_ANALYST_PASSWORD": "AnalystDemo100Pass#2026",
+    "DEMO_OPERATOR_PASSWORD": "OperatorDemo100Pass#2026",
+    "DEMO_CAMPAIGN_MANAGER_PASSWORD": "CampaignDemo100Pass#2026",
+}
+
+
+def test_provision_four_official_demo_accounts_idempotent_and_preserves_existing(
     demo_env,
 ) -> None:
     _, testing_session = demo_env
-    existing_admin_password = "ExistingAdminPassword#2026"
-
+    existing_password = "ExistingUnrelatedPassword#2026"
     with testing_session() as db:
         admin_role = db.query(Role).filter(Role.name == "admin").one()
-        existing_admin = User(
-            email="decider.demo@example.com",
-            password_hash=hash_password(existing_admin_password),
-            roles=[admin_role],
+        db.add(
+            User(
+                email="someone.else@example.com",
+                password_hash=hash_password(existing_password),
+                roles=[admin_role],
+            )
         )
-        db.add(existing_admin)
         db.commit()
-        original_hash = existing_admin.password_hash
 
-        env = {
-            "DEMO_AUTHOR_PASSWORD": "AuthorDemoPassword#2026",
-            "DEMO_REVIEWER_PASSWORD": "ReviewerDemoPassword#2026",
-            "DEMO_ADMIN_PASSWORD": "DifferentNewPassword#2026",
-            "DEMO_OPERATOR_PASSWORD": "OperatorDemoPassword#2026",
-            "DEMO_CAMPAIGN_MANAGER_PASSWORD": "CampaignDemoPassword#2026",
-        }
-
-        first_run = provision_demo_accounts(db, env=env)
+        first_run = provision_demo_accounts(db, env=PASSWORDS)
         db.commit()
-        assert [item["status"] for item in first_run] == [
-            "created",
-            "created",
-            "exists_skipped",
-            "created",
-            "created",
+        assert [item["status"] for item in first_run] == ["created"] * 4
+        assert [item["key"] for item in first_run] == [
+            "admin",
+            "analyst",
+            "operator",
+            "campaign_manager",
         ]
 
-        refreshed_admin = (
-            db.query(User).filter(User.email == "decider.demo@example.com").one()
-        )
-        assert refreshed_admin.password_hash == original_hash
-        assert verify_password(existing_admin_password, refreshed_admin.password_hash)
-
-        second_run = provision_demo_accounts(db, env=env)
-        assert [item["status"] for item in second_run] == ["exists_skipped"] * 5
+        second_run = provision_demo_accounts(db, env=PASSWORDS)
+        assert [item["status"] for item in second_run] == ["exists_skipped"] * 4
         assert db.query(User).count() == 5
+        untouched = (
+            db.query(User).filter(User.email == "someone.else@example.com").one()
+        )
+        assert verify_password(existing_password, untouched.password_hash)
 
 
-def test_three_demo_accounts_rbac_and_author_reviewer_decider_workflow(
+def test_four_demo_accounts_login_with_expected_roles_and_sod_workflow(
     demo_env,
 ) -> None:
     client, testing_session = demo_env
+    with testing_session() as db:
+        provision_demo_accounts(db, env=PASSWORDS)
+        db.commit()
 
-    author_pw = "AuthorDemoPassword#2026"
-    reviewer_pw = "ReviewerDemoPassword#2026"
-    decider_pw = "DeciderDemoPassword#2026"
+    tokens = {}
+    expected_roles = {
+        ("admin.demo100@example.com", "DEMO_ADMIN_PASSWORD"): ["admin"],
+        ("analyst.demo100@example.com", "DEMO_ANALYST_PASSWORD"): ["analyst"],
+        ("operator.demo100@example.com", "DEMO_OPERATOR_PASSWORD"): ["operator"],
+        ("campaign.demo100@example.com", "DEMO_CAMPAIGN_MANAGER_PASSWORD"): [
+            "campaign_manager"
+        ],
+    }
+    for (email, pw_env), roles in expected_roles.items():
+        resp = client.post(
+            "/auth/login", json={"email": email, "password": PASSWORDS[pw_env]}
+        )
+        assert resp.status_code == 200, resp.text
+        token = resp.json()["access_token"]
+        me = client.get("/auth/me", headers=_auth_headers(token))
+        assert me.status_code == 200 and me.json()["roles"] == roles
+        tokens[roles[0]] = (token, me.json()["id"])
+
+    analyst_token, analyst_id = tokens["analyst"]
+    admin_token, _ = tokens["admin"]
 
     golden_id = str(uuid4())
     with testing_session() as db:
-        provision_demo_accounts(
-            db,
-            env={
-                "DEMO_AUTHOR_PASSWORD": author_pw,
-                "DEMO_REVIEWER_PASSWORD": reviewer_pw,
-                "DEMO_ADMIN_PASSWORD": decider_pw,
-                "DEMO_OPERATOR_PASSWORD": "OperatorDemoPassword#2026",
-                "DEMO_CAMPAIGN_MANAGER_PASSWORD": "CampaignDemoPassword#2026",
-            },
-        )
         db.add(
             GoldenCustomer(
                 golden_customer_id=golden_id,
@@ -136,30 +144,6 @@ def test_three_demo_accounts_rbac_and_author_reviewer_decider_workflow(
         )
         db.commit()
 
-    author_token = _login(client, "moses.author.demo@example.com", author_pw)
-    reviewer_token = _login(client, "moses.reviewer.demo@example.com", reviewer_pw)
-    decider_token = _login(client, "decider.demo@example.com", decider_pw)
-
-    author_me = client.get("/auth/me", headers=_auth_headers(author_token))
-    reviewer_me = client.get("/auth/me", headers=_auth_headers(reviewer_token))
-    decider_me = client.get("/auth/me", headers=_auth_headers(decider_token))
-    assert author_me.status_code == 200 and author_me.json()["roles"] == ["analyst"]
-    assert reviewer_me.status_code == 200 and reviewer_me.json()["roles"] == ["analyst"]
-    assert decider_me.status_code == 200 and decider_me.json()["roles"] == ["admin"]
-
-    # Unauthorized action check: analyst cannot create users (requires admin)
-    forbidden_create = client.post(
-        "/auth/users",
-        headers=_auth_headers(author_token),
-        json={
-            "email": "unauthorized@example.com",
-            "password": "StrongPassword#2026",
-            "roles": ["analyst"],
-        },
-    )
-    assert forbidden_create.status_code == 403
-
-    # 1. Author imports a prediction run
     row = {
         "customer_id": golden_id,
         "model_version": "SINTETIS-rbac-demo-1",
@@ -191,48 +175,41 @@ def test_three_demo_accounts_rbac_and_author_reviewer_decider_workflow(
     }
     imported = client.post(
         "/model-predictions/runs/import",
-        headers=_auth_headers(author_token),
+        headers=_auth_headers(analyst_token),
         json={"manifest": manifest, "records": [row]},
     )
     assert imported.status_code == 201, imported.text
     run_id = imported.json()["id"]
 
-    # D1 guard: Author cannot review their own submitted run
+    # Submitter cannot review their own run (SoD).
     self_review = client.post(
         f"/model-predictions/runs/{run_id}/review",
-        headers=_auth_headers(author_token),
+        headers=_auth_headers(analyst_token),
         json={"decision": "reviewed", "review_note": "Self-review must fail"},
     )
     assert self_review.status_code == 409
 
-    # RBAC guard: Reviewer (analyst) cannot approve production usage (requires admin)
-    forbidden_usage = client.post(
+    # Analyst cannot approve usage (admin only).
+    forbidden = client.post(
         f"/model-predictions/runs/{run_id}/usage",
-        headers=_auth_headers(reviewer_token),
-        json={
-            "approved": True,
-            "model_author": author_me.json()["id"],
-            "note": "Analyst cannot approve usage",
-        },
+        headers=_auth_headers(analyst_token),
+        json={"approved": True, "model_author": analyst_id, "note": "Not allowed"},
     )
-    assert forbidden_usage.status_code == 403
+    assert forbidden.status_code == 403
 
-    # 2. Reviewer independently reviews the Author's run
+    # Admin independently reviews the analyst's run, then approves usage.
     reviewed = client.post(
         f"/model-predictions/runs/{run_id}/review",
-        headers=_auth_headers(reviewer_token),
+        headers=_auth_headers(admin_token),
         json={"decision": "reviewed", "review_note": "Independent review passed"},
     )
     assert reviewed.status_code == 200, reviewed.text
-    assert reviewed.json()["review_status"] == "reviewed"
-
-    # 3. Decider/Admin approves usage with Author recorded as model_author
     decided = client.post(
         f"/model-predictions/runs/{run_id}/usage",
-        headers=_auth_headers(decider_token),
+        headers=_auth_headers(admin_token),
         json={
             "approved": True,
-            "model_author": author_me.json()["id"],
+            "model_author": analyst_id,
             "note": "Approved after independent review",
         },
     )

@@ -21,43 +21,44 @@ class DemoAccountSpec:
     password_env: str
     default_email: str
     role_name: str
+    sod_note: str
 
 
+# Four official demo accounts (Reviewer Feedback V-TEKI). Passwords come only
+# from environment variables; the repository holds no plaintext secret except
+# the documented demo values in .env.example and the mentor email draft.
 DEMO_ACCOUNT_SPECS: tuple[DemoAccountSpec, ...] = (
     DemoAccountSpec(
-        key="author",
-        email_env="DEMO_AUTHOR_EMAIL",
-        password_env="DEMO_AUTHOR_PASSWORD",
-        default_email="moses.author.demo@example.com",
-        role_name="analyst",
-    ),
-    DemoAccountSpec(
-        key="reviewer",
-        email_env="DEMO_REVIEWER_EMAIL",
-        password_env="DEMO_REVIEWER_PASSWORD",
-        default_email="moses.reviewer.demo@example.com",
-        role_name="analyst",
-    ),
-    DemoAccountSpec(
-        key="decider",
+        key="admin",
         email_env="DEMO_ADMIN_EMAIL",
         password_env="DEMO_ADMIN_PASSWORD",
-        default_email="decider.demo@example.com",
+        default_email="admin.demo100@example.com",
         role_name="admin",
+        sod_note="System Admin & Model Approver (SoD: reviewer != submitter)",
+    ),
+    DemoAccountSpec(
+        key="analyst",
+        email_env="DEMO_ANALYST_EMAIL",
+        password_env="DEMO_ANALYST_PASSWORD",
+        default_email="analyst.demo100@example.com",
+        role_name="analyst",
+        sod_note="Data Scientist & Model Submitter",
     ),
     DemoAccountSpec(
         key="operator",
         email_env="DEMO_OPERATOR_EMAIL",
         password_env="DEMO_OPERATOR_PASSWORD",
-        default_email="operator.demo@example.com",
+        default_email="operator.demo100@example.com",
         role_name="operator",
+        sod_note="CS / RM / Customer 360 Operator",
     ),
     DemoAccountSpec(
         key="campaign_manager",
         email_env="DEMO_CAMPAIGN_MANAGER_EMAIL",
         password_env="DEMO_CAMPAIGN_MANAGER_PASSWORD",
-        default_email="campaign.demo@example.com",
+        default_email="campaign.demo100@example.com",
         role_name="campaign_manager",
+        sod_note="Marketing & Campaign Approver",
     ),
 )
 
@@ -66,7 +67,7 @@ def provision_demo_accounts(
     session: Session,
     env: Mapping[str, str] | None = None,
 ) -> list[dict[str, str]]:
-    """Idempotently create missing demo accounts (Author, Reviewer, Decider).
+    """Idempotently create missing demo accounts (admin, analyst, operator, campaign_manager).
 
     Existing accounts are never overwritten or duplicated. Passwords are read
     from environment variables and never hardcoded or logged.
