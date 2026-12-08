@@ -98,11 +98,42 @@ TO vteki_api_runtime;
 
 -- Minimal read-only name projection for Golden Customer 360 (no phone/email PII).
 GRANT USAGE ON SCHEMA source TO vteki_api_runtime;
-GRANT SELECT (crm_customer_id, full_name, source_batch_id)
+-- Column-level only: PII (phone_raw, email_raw, birth_month, gender, member_code)
+-- is never granted. Must match CRM_API_READ_COLUMNS in api/decision_inputs.py.
+GRANT SELECT (crm_customer_id, full_name, source_batch_id, join_date,
+              preferred_branch_code)
     ON source.crm_customers TO vteki_api_runtime;
+-- Decision inputs read by services/nba loaders (api/decision_inputs.py).
+GRANT SELECT ON
+    source.service_cases,
+    source.catalogue_items,
+    source.transactions,
+    source.transaction_items,
+    source.membership_events,
+    source.consent_events,
+    source.branches
+TO vteki_api_runtime;
 
--- Worker schema access for campaign execution and Moses score reads.
-GRANT USAGE ON SCHEMA core, act, gov, ml, msr, stg TO vteki_worker_runtime;
+-- Worker schema access for campaign execution, identity verification, and NBA inputs.
+GRANT USAGE ON SCHEMA core, act, gov, ml, msr, stg, identity, source TO vteki_worker_runtime;
+
+-- Worker reads verified Golden mappings and non-PII source inputs for campaign execution.
+GRANT SELECT ON
+    identity.golden_customers,
+    identity.source_identity_mapping
+TO vteki_worker_runtime;
+GRANT SELECT (crm_customer_id, full_name, source_batch_id, join_date,
+              preferred_branch_code)
+    ON source.crm_customers TO vteki_worker_runtime;
+GRANT SELECT ON
+    source.service_cases,
+    source.catalogue_items,
+    source.transactions,
+    source.transaction_items,
+    source.membership_events,
+    source.consent_events,
+    source.branches
+TO vteki_worker_runtime;
 
 -- Worker reads customers for simulated campaign execution.
 GRANT SELECT ON core.customers TO vteki_worker_runtime;
@@ -146,8 +177,8 @@ REVOKE UPDATE, DELETE, TRUNCATE ON gov.audit_event
 -- Runtime accounts must not have DDL privileges.
 REVOKE CREATE ON SCHEMA
     core, act, dec, gov, feat, ml, msr, stg,
-    identity, customer360, segmentation
+    identity, customer360, segmentation, source
 FROM vteki_api_runtime;
 
-REVOKE CREATE ON SCHEMA core, act, gov, ml, msr, stg
+REVOKE CREATE ON SCHEMA core, act, gov, ml, msr, stg, identity, source
 FROM vteki_worker_runtime;

@@ -1,9 +1,11 @@
 """Read-only versioned Golden Customer serving API (not core demo customers)."""
 
+import csv
+import io
 from datetime import datetime
 from typing import Literal
 
-from fastapi import APIRouter, Depends, HTTPException, Path, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import BigInteger, cast, func, literal, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
@@ -549,6 +551,69 @@ def summarize_golden_customers(
         ],
         lifecycle_counts=[LifecycleCount(**bucket) for bucket in buckets["lifecycle"]],
         rfm_counts=[RFMCount(**bucket) for bucket in buckets["rfm_code"]],
+    )
+
+
+GOLDEN_EXPORT_COLUMNS: tuple[str, ...] = (
+    "golden_customer_id",
+    "identity_status",
+    "identity_mapping_status",
+    "crm_customer_code",
+    "crm_customer_name",
+    "source_batch_id",
+    "cutoff_at",
+    "transaction_count",
+    "retained_revenue",
+    "visit_count",
+    "renewal_count",
+    "lifecycle",
+    "rfm_code",
+    "is_simulated",
+)
+
+
+def _csv_safe_cell(value: object) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, datetime):
+        text = value.isoformat()
+    else:
+        text = str(value)
+    if text and text[0] in ("=", "+", "-", "@", "\t", "\r"):
+        return f"'{text}"
+    return text
+
+
+@router.get("/export")
+def export_golden_customers_csv(
+    limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0, le=2_147_483_647),
+    source_batch_id: str | None = Query(
+        default=None, min_length=1, max_length=128, pattern=r"^[A-Za-z0-9._-]+$"
+    ),
+    identity_status: str | None = Query(
+        default=None, pattern=r"^(PROVISIONAL|REVIEW_REQUIRED|APPROVED|REJECTED)$"
+    ),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles(*READ_ROLES)),
+) -> Response:
+    """Export filtered Golden Customer snapshots as CSV consistent with /page."""
+    profiles = list(
+        db.scalars(
+            _winners(source_batch_id, identity_status).offset(offset).limit(limit)
+        ).all()
+    )
+    items, _projection_status = _enrich(db, profiles) if profiles else ([], "available")
+    buffer = io.StringIO()
+    writer = csv.writer(buffer)
+    writer.writerow(GOLDEN_EXPORT_COLUMNS)
+    for item in items:
+        row = item.model_dump()
+        writer.writerow([_csv_safe_cell(row.get(col)) for col in GOLDEN_EXPORT_COLUMNS])
+    return Response(
+        content=buffer.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": 'attachment; filename="golden_customers.csv"'},
     )
 
 
