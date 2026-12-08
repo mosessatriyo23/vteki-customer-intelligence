@@ -30,6 +30,7 @@ from api.models import (  # noqa: E402
     Customer,
     GoldenCustomer,
     IdentityReview,
+    IngestionBatch,
     ModelPredictionRecord,
     ModelPredictionRun,
     NBADecision,
@@ -73,6 +74,21 @@ def seed_schemathesis_fixtures(db: Session) -> dict[str, object]:
         )
         analyst.roles.append(roles_by_name["analyst"])
         db.add(analyst)
+        db.flush()
+
+    if db.get(IngestionBatch, SOURCE_BATCH) is None:
+        db.add(
+            IngestionBatch(
+                batch_id=SOURCE_BATCH,
+                schema_version="ci-schemathesis-v1",
+                as_of_date=now.date(),
+                manifest_payload={"purpose": "ci_schemathesis_fixture"},
+                table_checksums={},
+                status="PUBLISHED",
+                row_counts={},
+                loaded_at=now,
+            )
+        )
         db.flush()
 
     if db.get(RegistryVersion, REGISTRY_VERSION) is None:
