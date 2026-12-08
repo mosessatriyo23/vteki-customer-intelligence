@@ -774,11 +774,29 @@ function App() {
       api.monitoringMetrics(sessionToken),
       api.forecasts(sessionToken),
     ])
-    const iter4Value = <T,>(result: PromiseSettledResult<T>): T | null =>
-      result.status === 'fulfilled' ? result.value : null
-    setDecisionSummary(iter4Value(iter4[0]))
-    setMonitoringMetrics(iter4Value(iter4[1]))
-    setForecast(iter4Value(iter4[2]))
+    const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+      value !== null && typeof value === 'object' && !Array.isArray(value)
+    const iter4Value = <T,>(
+      result: PromiseSettledResult<T>,
+      guard: (value: unknown) => value is T,
+    ): T | null => (result.status === 'fulfilled' && guard(result.value) ? result.value : null)
+    const isDecisionsSummary = (value: unknown): value is ApiDecisionsSummary =>
+      isPlainObject(value) &&
+      typeof value.window_size === 'number' &&
+      typeof value.total_evaluated === 'number' &&
+      typeof value.active_count === 'number' &&
+      typeof value.no_action_count === 'number' &&
+      isPlainObject(value.score_overview)
+    const isMonitoringMetrics = (value: unknown): value is ApiMonitoringMetrics =>
+      isPlainObject(value) &&
+      isPlainObject(value.no_action_vs_active) &&
+      Array.isArray(value.suppression_breakdown) &&
+      isPlainObject(value.ev_projection)
+    const isForecast = (value: unknown): value is ApiForecast =>
+      isPlainObject(value) && typeof value.status === 'string'
+    setDecisionSummary(iter4Value(iter4[0], isDecisionsSummary))
+    setMonitoringMetrics(iter4Value(iter4[1], isMonitoringMetrics))
+    setForecast(iter4Value(iter4[2], isForecast))
     if (iter4.some((result) => result.status === 'rejected')) {
       setApiError((prev) => prev || 'Sebagian ringkasan (dashboard, monitoring, atau proyeksi) belum dapat dimuat.')
     }
@@ -4260,7 +4278,7 @@ function ModelPredictionReviewPage({
       setNotice(`${created.record_count.toLocaleString('id-ID')} baris tersimpan untuk pemeriksaan independen.`)
       await openRun(created)
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Berkas Moses tidak dapat diimpor.')
+      setError(failure instanceof Error ? failure.message : 'Berkas hasil model tidak dapat diimpor.')
     } finally {
       setBusy(false)
     }

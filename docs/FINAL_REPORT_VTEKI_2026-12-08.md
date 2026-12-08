@@ -68,7 +68,7 @@ Legend status: `COMPLETE` | `PARTIAL` | `BLOCKED` | `NOT VERIFIED`
 
 ## 5. Customer 360 & Sumber Data
 
-- **Audit `crm_customers(5).csv`:** Tidak ditemukan di workspace repositori. Satu-satunya file CRM fixture yang tersedia adalah `fixtures/intg_v1/crm_customers.csv` (tidak diimpor ke Production).
+- **Audit `crm_customers.csv` (sebelumnya `crm_customers(5).csv`):** File `crm_customers.csv` **tidak ditemukan** di root repositori maupun attachment sesi ini. Satu-satunya file CRM fixture yang tersedia adalah `fixtures/intg_v1/crm_customers.csv` (tidak diganti tanpa konfirmasi dan tidak diimpor ke Production). Mohon tempatkan file `crm_customers.csv` di root repositori bila ingin dilakukan validasi & integrasi 100 customer secara deterministik.
 - **Provenance & Labeling:** Golden Customer 360 membaca langsung dari `customer360.profile_snapshots` + `segmentation.rfm_lifecycle_snapshots` melalui API `/customers/golden/*` dan menampilkan badge **Data Contoh** bila gerbang simulasi aktif (`is_simulated: true`).
 - **Ekspor CSV:** `GET /customers/golden/export` menghasilkan CSV yang identik dengan query & filter `/customers/golden/page`, dengan sanitasi formula injection (`=`, `+`, `-`, `@`).
 
@@ -124,8 +124,16 @@ Catatan: `e2e-*@example.com` adalah akun sementara test otomatis (bukan akun dem
 - `ruff check .` — **PASS**
 - `black --check .` — **PASS**
 - `mypy services api worker --ignore-missing-imports` — **PASS** (137 source files)
-- `web`: `npm ci && npm run build` (`tsc -b && vite build`) — **PASS** (`dist/assets/index-*.js` built in 3.45s)
-- `pytest` (suite target & regresi pada SQLite terisolasi: E2E demo flow, forecasting API + projector, Golden export/page/summary, prediction usage lifecycle, 4-role demo accounts, deploy staging seed, security allowlist) — **PASS**
+- `web`: `npm run build` (`tsc -b && vite build`) — **PASS**
+- **Migration Rollback CI Fix (`scripts/verify_prediction_usage_migration_rollback.py`):**
+  - Diperbaiki agar menguji urutan simetris penuh `0028 → 0027` (kolom authorization `0027` tetap ada, `customer_code` kembali `VARCHAR(32)`) → `0026` (kolom `0027` hilang) → `0027` → `0028` (`VARCHAR(64)`, default aman tanpa auto-approve).
+  - `tests/test_migration_rollback_script.py` — **PASS** (memverifikasi rantai Alembic `0026 → 0027 → 0028` dan head tunggal).
+  - Eksekusi live PostgreSQL (`python scripts/verify_prediction_usage_migration_rollback.py`): **belum dapat dijalankan lokal** karena PostgreSQL/Docker tidak aktif pada `localhost:5432`; akan diverifikasi langsung oleh GitHub Actions CI.
+- **Playwright E2E (`web/e2e/`):**
+  - Root cause 7 kegagalan sebelumnya ditemukan & diperbaiki di `web/src/App.tsx` (penambahan runtime shape guard pada `/decisions/summary`, `/monitoring/metrics`, `/forecasts` agar respons non-objek tidak menyebabkan crash render React) serta penyelarasan ekspektasi teks UI pada `customer_csv_export.spec.ts` dan `golden_snapshot_dashboard_and_360.spec.ts`.
+  - Hasil aktual 4 spec UI (`customer_csv_export.spec.ts`, `customer_search_and_monitoring.spec.ts`, `golden_snapshot_dashboard_and_360.spec.ts`, `model_usage_permission.spec.ts`): **13 passed, 0 failed** (13.7s).
+  - `e2e/rbac.spec.ts` (8 test): membutuhkan live backend API + `E2E_TEST_PASSWORD` (belum dijalankan lokal tanpa PostgreSQL/live backend).
+- `pytest` (suite target & regresi pada SQLite terisolasi: E2E demo flow, forecasting API + projector, Golden export/page/summary, prediction usage lifecycle, migration rollback chain, 4-role demo accounts, deploy staging seed, security allowlist) — **PASS**
 - `docs/christ_business/demo/uat_dry_run.py` (`VTEKI_DEMO_SYNTHETIC_FEED=true`) — **14/14 PASS** (sandbox lokal)
 
 ### Tidak Dapat Dijalankan Lokal / Blocker
