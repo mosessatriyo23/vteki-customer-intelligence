@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
@@ -222,3 +227,45 @@ def test_openapi_request_validation_and_seeded_stateful_operations():
         )
     finally:
         app.dependency_overrides.clear()
+
+
+def test_seed_and_ingest_scripts_resolve_api_without_pythonpath():
+    """Running scripts directly from repo root must resolve `api` without PYTHONPATH."""
+    repo_root = Path(__file__).resolve().parents[2]
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env["DATABASE_URL"] = "sqlite://"
+    env["JWT_SECRET"] = "test-only-direct-script-import-secret"
+
+    for script_rel in (
+        "scripts/seed_schemathesis_ci.py",
+        "scripts/ingest_crm_csv_100.py",
+    ):
+        probe = (
+            "import importlib.util, sys; "
+            f"sys.path[0] = {str(repo_root / 'scripts')!r}; "
+            f"spec = importlib.util.spec_from_file_location('probe', {str(repo_root / script_rel)!r}); "
+            "mod = importlib.util.module_from_spec(spec); "
+            "sys.modules['probe'] = mod; "
+            "spec.loader.exec_module(mod); "
+            "assert hasattr(mod, 'main')"
+        )
+        res = subprocess.run(
+            [sys.executable, "-c", probe],
+            cwd=str(repo_root),
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+        assert (
+            res.returncode == 0
+        ), f"{script_rel} failed without PYTHONPATH:\n{res.stderr}"
+
+    # Also invoke scripts/ingest_crm_csv_100.py --help directly as a script
+    direct = subprocess.run(
+        [sys.executable, "scripts/ingest_crm_csv_100.py", "--help"],
+        cwd=str(repo_root),
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert direct.returncode == 0, direct.stderr

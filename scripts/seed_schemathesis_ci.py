@@ -13,13 +13,19 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 from datetime import datetime, timezone
+from pathlib import Path
 
-from sqlalchemy import select
-from sqlalchemy.orm import Session
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
-from api.database import SessionLocal
-from api.models import (
+from sqlalchemy import select  # noqa: E402
+from sqlalchemy.orm import Session  # noqa: E402
+
+from api.database import SessionLocal  # noqa: E402
+from api.models import (  # noqa: E402
     Campaign,
     Customer,
     GoldenCustomer,
@@ -34,7 +40,7 @@ from api.models import (
     SourceIdentityMapping,
     User,
 )
-from api.security import hash_password
+from api.security import hash_password  # noqa: E402
 
 GOLDEN_ID = "00000000-0000-4000-8000-000000000101"
 SOURCE_BATCH = "ci-schemathesis-batch-1"

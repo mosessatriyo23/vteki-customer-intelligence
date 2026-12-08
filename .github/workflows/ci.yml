@@ -433,10 +433,10 @@ jobs:
                   print(f"PASS: connects as non-superuser {role}")
           PY
 
-      - name: Verify PostgreSQL Audit and Role Isolation
+      - name: Verify PostgreSQL Audit, Role Isolation, and 100-Customer CSV Ingest
         env:
           VTEKI_TEST_POSTGRES_URL: postgresql+psycopg://postgres:postgres@localhost:5432/vteki_ci
-        run: pytest -q tests/integration/test_postgres_platform.py
+        run: pytest -q tests/integration/test_postgres_platform.py tests/integration/test_postgres_csv_ingest_100.py
 
       - name: Bootstrap CI Administrator
         env:

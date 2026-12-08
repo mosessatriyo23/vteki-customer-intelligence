@@ -15,18 +15,23 @@ import csv
 import hashlib
 import json
 import os
+import sys
 import uuid
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from pydantic import EmailStr, TypeAdapter, ValidationError
-from sqlalchemy import insert, select
-from sqlalchemy.orm import Session
+_REPO_ROOT = str(Path(__file__).resolve().parents[1])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
 
-from api.database import SessionLocal
-from api.models import (
+from pydantic import EmailStr, TypeAdapter, ValidationError  # noqa: E402
+from sqlalchemy import insert, select  # noqa: E402
+from sqlalchemy.orm import Session  # noqa: E402
+
+from api.database import SessionLocal  # noqa: E402
+from api.models import (  # noqa: E402
     Customer,
     GoldenCustomer,
     IngestionBatch,
@@ -34,7 +39,7 @@ from api.models import (
     RegistryVersion,
     SourceIdentityMapping,
 )
-from services.data.ingestion.source_tables import SOURCE_TABLES
+from services.data.ingestion.source_tables import SOURCE_TABLES  # noqa: E402
 
 REQUIRED_HEADERS: tuple[str, ...] = (
     "crm_customer_id",
@@ -160,6 +165,30 @@ def ingest_selected_100(
     resolved_batch_id = batch_id or f"crm-csv-100-{summary.source_sha256[:12]}"
     registry_version = "csv-intake-provisional-v1"
     rule_version = "c360-csv-intake-v1"
+
+    try:
+        return _ingest_selected_100_tx(
+            db,
+            summary,
+            now=now,
+            resolved_batch_id=resolved_batch_id,
+            registry_version=registry_version,
+            rule_version=rule_version,
+        )
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _ingest_selected_100_tx(
+    db: Session,
+    summary: CsvValidationSummary,
+    *,
+    now: datetime,
+    resolved_batch_id: str,
+    registry_version: str,
+    rule_version: str,
+) -> dict[str, Any]:
 
     if db.get(IngestionBatch, resolved_batch_id) is None:
         db.add(
