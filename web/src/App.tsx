@@ -36,6 +36,7 @@ import {
 import { api, ApiError, getStoredToken, storeToken } from './api'
 import type { ApiFixtureCustomer } from './api'
 import { GoldenSnapshotsPanel } from './GoldenSnapshotsPanel'
+import { RevenueForecastPanel, forecastStatusLabel } from './RevenueForecastPanel'
 import { GovernancePage, type GovernanceTab } from './components/GovernancePage'
 import { describeAuditEvent, formatActualTimestamp } from './auditDescriptions'
 import type {
@@ -393,46 +394,8 @@ function clvChurnLabels(summary: ApiDecisionsSummary | null): { clv: string; chu
   return { clv, churn }
 }
 
-function forecastStatusLabel(forecast: ApiForecast | null): string {
-  if (!forecast) return 'Belum tersedia'
-  if (forecast.status === 'AWAITING_OUTCOMES') return 'AWAITING_OUTCOMES: menunggu hasil pengukuran kampanye'
-  return 'Proyeksi belum tersambung'
-}
-
 function RevenueForecastChart({ forecast }: { forecast: ApiForecast | null }) {
-  // /forecasts belum menyajikan titik nilai (status AWAITING_OUTCOMES). Grafik hanya
-  // menampilkan kerangka horizon 1-3 bulan dan label asumsi, tanpa angka karangan.
-  const horizons = forecast?.horizons_months?.length ? forecast.horizons_months : [1, 2, 3]
-  const width = 360
-  const height = 150
-  const barWidth = 64
-  const gap = (width - horizons.length * barWidth) / (horizons.length + 1)
-  return (
-    <section className="panel" aria-label="Proyeksi pendapatan 1 sampai 3 bulan">
-      <div className="panel-kicker" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        PROYEKSI PENDAPATAN 1–3 BULAN
-        <span className="provenance-pill provenance-pill-provisional">ASSUMPTION_ONLY</span>
-        <SimulatedBadge />
-      </div>
-      <svg viewBox={`0 0 ${width} ${height + 28}`} role="img" aria-label="Grafik proyeksi kosong: menunggu hasil kampanye" style={{ width: '100%', maxWidth: 520, marginTop: 12 }}>
-        <line x1={0} y1={height} x2={width} y2={height} stroke="currentColor" strokeOpacity={0.25} />
-        {horizons.map((month, index) => {
-          const x = gap + index * (barWidth + gap)
-          return (
-            <g key={month}>
-              <rect x={x} y={height - 60} width={barWidth} height={60} fill="none" stroke="currentColor" strokeOpacity={0.35} strokeDasharray="4 4" rx={4} />
-              <text x={x + barWidth / 2} y={height - 66} textAnchor="middle" fontSize={11} fill="currentColor" opacity={0.7}>Kosong</text>
-              <text x={x + barWidth / 2} y={height + 18} textAnchor="middle" fontSize={12} fill="currentColor">Bulan +{month}</text>
-            </g>
-          )
-        })}
-      </svg>
-      <p className="muted" style={{ marginTop: 8 }}>
-        Status: {forecastStatusLabel(forecast)}
-        {forecast?.reason ? ` — ${forecast.reason}` : ''}. Angka proyeksi muncul setelah hasil pengukuran kampanye tersedia.
-      </p>
-    </section>
-  )
+  return <RevenueForecastPanel forecast={forecast} />
 }
 
 function DecisionSummaryStrip({ summary }: { summary: ApiDecisionsSummary }) {
@@ -811,11 +774,29 @@ function App() {
       api.monitoringMetrics(sessionToken),
       api.forecasts(sessionToken),
     ])
-    const iter4Value = <T,>(result: PromiseSettledResult<T>): T | null =>
-      result.status === 'fulfilled' ? result.value : null
-    setDecisionSummary(iter4Value(iter4[0]))
-    setMonitoringMetrics(iter4Value(iter4[1]))
-    setForecast(iter4Value(iter4[2]))
+    const isPlainObject = (value: unknown): value is Record<string, unknown> =>
+      value !== null && typeof value === 'object' && !Array.isArray(value)
+    const iter4Value = <T,>(
+      result: PromiseSettledResult<T>,
+      guard: (value: unknown) => value is T,
+    ): T | null => (result.status === 'fulfilled' && guard(result.value) ? result.value : null)
+    const isDecisionsSummary = (value: unknown): value is ApiDecisionsSummary =>
+      isPlainObject(value) &&
+      typeof value.window_size === 'number' &&
+      typeof value.total_evaluated === 'number' &&
+      typeof value.active_count === 'number' &&
+      typeof value.no_action_count === 'number' &&
+      isPlainObject(value.score_overview)
+    const isMonitoringMetrics = (value: unknown): value is ApiMonitoringMetrics =>
+      isPlainObject(value) &&
+      isPlainObject(value.no_action_vs_active) &&
+      Array.isArray(value.suppression_breakdown) &&
+      isPlainObject(value.ev_projection)
+    const isForecast = (value: unknown): value is ApiForecast =>
+      isPlainObject(value) && typeof value.status === 'string'
+    setDecisionSummary(iter4Value(iter4[0], isDecisionsSummary))
+    setMonitoringMetrics(iter4Value(iter4[1], isMonitoringMetrics))
+    setForecast(iter4Value(iter4[2], isForecast))
     if (iter4.some((result) => result.status === 'rejected')) {
       setApiError((prev) => prev || 'Sebagian ringkasan (dashboard, monitoring, atau proyeksi) belum dapat dimuat.')
     }
@@ -4297,7 +4278,7 @@ function ModelPredictionReviewPage({
       setNotice(`${created.record_count.toLocaleString('id-ID')} baris tersimpan untuk pemeriksaan independen.`)
       await openRun(created)
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Berkas Moses tidak dapat diimpor.')
+      setError(failure instanceof Error ? failure.message : 'Berkas hasil model tidak dapat diimpor.')
     } finally {
       setBusy(false)
     }
@@ -4536,7 +4517,12 @@ function ModelPredictionReviewPage({
               </div>
             )}
             {!runsLoading && !runsLoadFailed && !runs.length && (
-              <div className="empty-state">Belum ada hasil model yang diunggah.</div>
+              <div className="empty-state">
+                Belum ada hasil model yang diunggah. Langkah berikutnya: unggah file{' '}
+                <code>contract_manifest.json</code> dan <code>records.jsonl</code> pada formulir di
+                atas sebagai Analyst/Admin, lalu minta reviewer berbeda melakukan peninjauan dan
+                Admin memberikan izin pakai sebelum skor dapat digunakan pada NBA.
+              </div>
             )}
             <div className="model-run-list">
               {runs.map((run) => (

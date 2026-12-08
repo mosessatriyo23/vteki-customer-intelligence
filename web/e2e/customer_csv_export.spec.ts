@@ -118,7 +118,7 @@ test.describe('Customer CSV Export', () => {
     const content = readFileSync(filePath!, 'utf8')
     expect(content.startsWith('\uFEFF')).toBe(true)
     expect(content).toContain('"crm_customer_id","full_name","segment","nilai_pelanggan","golden_customer_id","tercatat"')
-    expect(content).toContain('"CRM-0001","Budi, ""Santoso"" — Éléonore","Gold","Nilai pelanggan: belum dihitung"')
+    expect(content).toContain('"CRM-0001","Budi, ""Santoso"" — Éléonore","Gold","Nilai pelanggan: Belum tersedia"')
     expect(content).not.toContain('secret-token-must-never-appear-in-csv')
     expect(tracker.getExportQueries().length).toBeGreaterThanOrEqual(2)
     await expect(page.getByText(/Ekspor CSV berhasil: 1 pelanggan/i)).toBeVisible()

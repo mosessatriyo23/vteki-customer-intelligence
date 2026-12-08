@@ -1,4 +1,4 @@
-"""Verify migration 0027 upgrade and rollback against a disposable PostgreSQL DB."""
+"""Verify migrations 0027 and 0028 upgrade and rollback against a disposable PostgreSQL DB."""
 
 from __future__ import annotations
 
@@ -13,6 +13,8 @@ from sqlalchemy.engine import make_url
 
 DATABASE_NAME = "vteki_prediction_usage_rollback_fixture"
 BASE_REVISION = "0026_campaign_contact_measurement_status"
+USAGE_REVISION = "0027_prediction_usage_authorization"
+EXPAND_CODE_REVISION = "0028_expand_customer_code"
 USAGE_COLUMNS = {
     "usage_approved",
     "usage_decided_by",
@@ -53,6 +55,20 @@ def get_usage_columns(connection) -> set[str]:
         )
         & USAGE_COLUMNS
     )
+
+
+def get_customer_code_max_length(connection) -> int | None:
+    return connection.execute(
+        text(
+            """
+            SELECT character_maximum_length
+            FROM information_schema.columns
+            WHERE table_schema = 'core'
+              AND table_name = 'customers'
+              AND column_name = 'customer_code'
+            """
+        )
+    ).scalar_one()
 
 
 def main() -> None:
@@ -106,10 +122,11 @@ def main() -> None:
                     """
                 )
             ).scalar_one()
-        run_alembic(database_url, "upgrade", "head")
+        run_alembic(database_url, "upgrade", EXPAND_CODE_REVISION)
 
         with engine.begin() as connection:
             assert get_usage_columns(connection) == USAGE_COLUMNS
+            assert get_customer_code_max_length(connection) == 64
             untouched = connection.execute(
                 text(
                     """
@@ -137,9 +154,35 @@ def main() -> None:
                 {"run_id": legacy_run_id},
             )
 
-        run_alembic(database_url, "downgrade", "-1")
+        # Downgrade 0028 -> 0027: 0027 usage columns must remain intact and
+        # core.customers.customer_code must shrink back symmetrically to VARCHAR(32).
+        run_alembic(database_url, "downgrade", USAGE_REVISION)
+        with engine.begin() as connection:
+            assert get_usage_columns(connection) == USAGE_COLUMNS
+            assert get_customer_code_max_length(connection) == 32
+            preserved_at_0027 = connection.execute(
+                text(
+                    """
+                    SELECT model_version, review_status, submitted_by, usage_approved
+                    FROM ml.prediction_review_runs
+                    WHERE id = :run_id
+                    """
+                ),
+                {"run_id": legacy_run_id},
+            ).one()
+            assert tuple(preserved_at_0027) == (
+                "rollback-fixture-v1",
+                "reviewed",
+                10,
+                True,
+            )
+
+        # Downgrade 0027 -> 0026: only now must 0027 usage columns disappear,
+        # while legacy prediction run data remains intact.
+        run_alembic(database_url, "downgrade", BASE_REVISION)
         with engine.begin() as connection:
             assert get_usage_columns(connection) == set()
+            assert get_customer_code_max_length(connection) == 32
             legacy = connection.execute(
                 text(
                     """
@@ -152,10 +195,13 @@ def main() -> None:
             ).one()
             assert tuple(legacy) == ("rollback-fixture-v1", "reviewed", 10)
 
-        run_alembic(database_url, "upgrade", "head")
+        # Upgrade 0026 -> 0027: usage columns return with safe NULL defaults
+        # (never auto-approving pre-existing runs) and customer_code stays VARCHAR(32).
+        run_alembic(database_url, "upgrade", USAGE_REVISION)
         with engine.connect() as connection:
             assert get_usage_columns(connection) == USAGE_COLUMNS
-            restored = connection.execute(
+            assert get_customer_code_max_length(connection) == 32
+            restored_0027 = connection.execute(
                 text(
                     """
                     SELECT usage_approved, usage_decided_by, usage_decided_at,
@@ -166,11 +212,30 @@ def main() -> None:
                 ),
                 {"run_id": legacy_run_id},
             ).one()
-            assert tuple(restored) == (None, None, None, None, None)
+            assert tuple(restored_0027) == (None, None, None, None, None)
+
+        # Upgrade 0027 -> 0028: customer_code widens symmetrically back to VARCHAR(64)
+        # and usage columns stay safe/unapproved.
+        run_alembic(database_url, "upgrade", EXPAND_CODE_REVISION)
+        with engine.connect() as connection:
+            assert get_usage_columns(connection) == USAGE_COLUMNS
+            assert get_customer_code_max_length(connection) == 64
+            restored_0028 = connection.execute(
+                text(
+                    """
+                    SELECT usage_approved, usage_decided_by, usage_decided_at,
+                           usage_note, model_author
+                    FROM ml.prediction_review_runs
+                    WHERE id = :run_id
+                    """
+                ),
+                {"run_id": legacy_run_id},
+            ).one()
+            assert tuple(restored_0028) == (None, None, None, None, None)
 
         print(
-            "PASS: migration 0027 upgraded, rolled back, and upgraded again "
-            "without changing pre-existing run data."
+            "PASS: migrations 0027 and 0028 upgraded, rolled back (0028->0027->0026), "
+            "and upgraded again (0026->0027->0028) cleanly without mutating legacy data."
         )
     finally:
         if engine is not None:

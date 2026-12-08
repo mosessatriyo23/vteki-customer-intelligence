@@ -244,6 +244,63 @@ jobs:
                           'vteki_api', 'act.campaign_contact_history', 'SELECT'
                       )
                   """,
+                  "API can read CRM columns used by NBA loaders": """
+                      SELECT has_column_privilege(
+                          'vteki_api', 'source.crm_customers', 'crm_customer_id', 'SELECT'
+                      )
+                      AND has_column_privilege(
+                          'vteki_api', 'source.crm_customers', 'join_date', 'SELECT'
+                      )
+                      AND has_column_privilege(
+                          'vteki_api', 'source.crm_customers', 'preferred_branch_code', 'SELECT'
+                      )
+                  """,
+                  "API cannot read CRM PII columns": """
+                      SELECT NOT (
+                          has_column_privilege(
+                              'vteki_api', 'source.crm_customers', 'phone_raw', 'SELECT'
+                          )
+                          OR has_column_privilege(
+                              'vteki_api', 'source.crm_customers', 'email_raw', 'SELECT'
+                          )
+                          OR has_column_privilege(
+                              'vteki_api', 'source.crm_customers', 'birth_month', 'SELECT'
+                          )
+                      )
+                  """,
+                  "API can read NBA decision input tables": """
+                      SELECT has_table_privilege('vteki_api', 'source.service_cases', 'SELECT')
+                      AND has_table_privilege('vteki_api', 'source.catalogue_items', 'SELECT')
+                      AND has_table_privilege('vteki_api', 'source.transactions', 'SELECT')
+                      AND has_table_privilege('vteki_api', 'source.transaction_items', 'SELECT')
+                      AND has_table_privilege('vteki_api', 'source.membership_events', 'SELECT')
+                      AND has_table_privilege('vteki_api', 'source.consent_events', 'SELECT')
+                      AND has_table_privilege('vteki_api', 'source.branches', 'SELECT')
+                  """,
+                  "Worker cannot read CRM PII columns": """
+                      SELECT NOT (
+                          has_column_privilege(
+                              'vteki_worker', 'source.crm_customers', 'phone_raw', 'SELECT'
+                          )
+                          OR has_column_privilege(
+                              'vteki_worker', 'source.crm_customers', 'email_raw', 'SELECT'
+                          )
+                          OR has_column_privilege(
+                              'vteki_worker', 'source.crm_customers', 'birth_month', 'SELECT'
+                          )
+                      )
+                  """,
+                  "Worker can read NBA decision input tables": """
+                      SELECT has_table_privilege('vteki_worker', 'identity.golden_customers', 'SELECT')
+                      AND has_table_privilege('vteki_worker', 'identity.source_identity_mapping', 'SELECT')
+                      AND has_table_privilege('vteki_worker', 'source.service_cases', 'SELECT')
+                      AND has_table_privilege('vteki_worker', 'source.catalogue_items', 'SELECT')
+                      AND has_table_privilege('vteki_worker', 'source.transactions', 'SELECT')
+                      AND has_table_privilege('vteki_worker', 'source.transaction_items', 'SELECT')
+                      AND has_table_privilege('vteki_worker', 'source.membership_events', 'SELECT')
+                      AND has_table_privilege('vteki_worker', 'source.consent_events', 'SELECT')
+                      AND has_table_privilege('vteki_worker', 'source.branches', 'SELECT')
+                  """,
                   "Worker can read audit": """
                       SELECT has_table_privilege(
                           'vteki_worker', 'gov.audit_event', 'SELECT'
@@ -376,15 +433,20 @@ jobs:
                   print(f"PASS: connects as non-superuser {role}")
           PY
 
-      - name: Verify PostgreSQL Audit and Role Isolation
+      - name: Verify PostgreSQL Audit, Role Isolation, and 100-Customer CSV Ingest
         env:
           VTEKI_TEST_POSTGRES_URL: postgresql+psycopg://postgres:postgres@localhost:5432/vteki_ci
-        run: pytest -q tests/integration/test_postgres_platform.py
+        run: pytest -q tests/integration/test_postgres_platform.py tests/integration/test_postgres_csv_ingest_100.py
 
       - name: Bootstrap CI Administrator
         env:
           DATABASE_URL: postgresql+psycopg://vteki_api:ci-only-api-password@localhost:5432/vteki_ci
         run: python -m api.bootstrap
+
+      - name: Seed Deterministic CI Fixtures for Schemathesis
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/vteki_ci
+        run: python scripts/seed_schemathesis_ci.py
 
       - name: Run Schemathesis Coverage, Fuzzing and Stateful Tests
         env:
@@ -393,11 +455,26 @@ jobs:
         run: |
           uvicorn api.main:app --host 127.0.0.1 --port 8000 > /tmp/vteki-api.log 2>&1 &
           SERVER_PID=$!
-          trap 'rc=$?; if [ "$rc" -ne 0 ]; then tail -n 300 /tmp/vteki-api.log; fi; kill "$SERVER_PID" 2>/dev/null || true; exit "$rc"' EXIT
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== API server log (last 300 lines) ==="
+              tail -n 300 /tmp/vteki-api.log || true
+            fi
+            kill "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+            exit "$rc"
+          }
+          trap cleanup EXIT
 
           READY=0
           for attempt in $(seq 1 30); do
-            if curl --fail http://127.0.0.1:8000/health; then
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "API server process exited prematurely"
+              exit 1
+            fi
+            if curl -fsS --max-time 2 http://127.0.0.1:8000/health > /dev/null 2>&1 \
+              && curl -fsS --max-time 2 http://127.0.0.1:8000/openapi.json > /dev/null 2>&1; then
               READY=1
               break
             fi
@@ -405,7 +482,7 @@ jobs:
           done
 
           if [ "$READY" -ne 1 ]; then
-            echo "API did not become ready"
+            echo "API did not become ready within 30s"
             exit 1
           fi
 

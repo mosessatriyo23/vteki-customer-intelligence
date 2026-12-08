@@ -23,10 +23,17 @@ router = APIRouter(prefix="/monitoring", tags=["management monitoring"])
 
 
 class DriftMetricCreate(BaseModel):
-    model_name: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00]*$")
+    model_name: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00]*$")
     metric_name: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00]*$")
     metric_value: float = Field(strict=True, allow_inf_nan=False)
     threshold: float = Field(ge=0, strict=True, allow_inf_nan=False)
+
+    @field_validator("metric_value", "threshold", mode="after")
+    @classmethod
+    def require_finite_drift_values(cls, value: float) -> float:
+        if not math.isfinite(value):
+            raise ValueError("drift metric values must be finite")
+        return value
 
 
 class MeasurementCreate(BaseModel):
