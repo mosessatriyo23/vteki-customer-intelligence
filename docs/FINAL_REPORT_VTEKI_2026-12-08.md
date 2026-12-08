@@ -140,12 +140,21 @@ Catatan: `e2e-*@example.com` adalah akun sementara test otomatis (bukan akun dem
   - Hasil aktual 4 spec UI (`customer_csv_export.spec.ts`, `customer_search_and_monitoring.spec.ts`, `golden_snapshot_dashboard_and_360.spec.ts`, `model_usage_permission.spec.ts`): **13 passed, 0 failed** (13.7s).
   - `e2e/rbac.spec.ts` (8 test): membutuhkan live backend API + `E2E_TEST_PASSWORD` (belum dijalankan lokal tanpa PostgreSQL/live backend).
 - `pytest` (suite target & regresi pada SQLite terisolasi: E2E demo flow, forecasting API + projector, Golden export/page/summary, prediction usage lifecycle, migration rollback chain, 4-role demo accounts, deploy staging seed, security allowlist) — **PASS**
-- **Perbaikan Schemathesis & CI:**
-  - **API Readiness (`.github/workflows/ci.yml`):** polling readiness memeriksa `/health` dan `/openapi.json` secara senyap dengan timeout terbatas, mencetak log API bila gagal, dan menjamin teardown proses Uvicorn lewat `trap cleanup EXIT`.
-  - **`GET /customers/golden/export` (`api/golden_customers.py`):** OpenAPI 200 kini mendokumentasikan `text/csv` (menghapus `application/json`), konsisten dengan header aktual `text/csv; charset=utf-8`.
-  - **`POST /monitoring/drift` (`api/monitoring.py`, `api/models.py`):** memperbaiki akar masalah HTTP 500 `OrNOnK` (`model_name` disinkronkan ke `max_length=64` sesuai `VARCHAR(64)` PostgreSQL + validasi finite) sehingga payload invalid menghasilkan `422` bukan `500`.
-  - **Validasi OpenAPI & Seeding Deterministik (`api/governance.py`, `scripts/seed_schemathesis_ci.py`, `.github/workflows/ci.yml`):** menambahkan guard NUL-byte pada request governance dan seeder deterministik CI untuk Customer, Approved Golden Snapshot, IdentityReview, ModelPredictionRun (oleh analyst terpisah), NBADecision, dan Campaigns (`Draft`/`PendingApproval`/`Approved`).
-  - `tests/security/test_schemathesis_regressions.py` + `tests/data/test_crm_csv_100_ingest.py` + suite target — **11/11 PASS**.
+- **Verifikasi CI GitHub Actions Terbaru (ALL GREEN):**
+  - **Workflow Run:** `https://github.com/mosessatriyo23/vteki-customer-intelligence/actions/runs/48027957739` (commit `3e37f0c9404b1ef99e69ae897d1882455ef53824` pada branch `marvin/revision-integration`)
+  - **Quality, Security and Backend Tests (`147345304590`):** **PASS (4m53s)** — Ruff, Mypy, Black, Security Allowlist, Python Unit & Integration Tests, PostgreSQL Migrations (`0028_expand_customer_code`), Alembic Heads, Populated Historical DB Upgrade, Migration 0027/0028 Upgrade & Rollback (`verify_prediction_usage_migration_rollback.py`), Least-Privilege Runtime Roles, PostgreSQL Audit/Role Isolation + 100-Customer CSV Ingest (`test_postgres_csv_ingest_100.py`), Bootstrap CI Admin, `scripts/seed_schemathesis_ci.py`, serta Schemathesis Coverage, Fuzzing, dan Stateful Tests (`schemathesis-report` artifact).
+  - **Frontend RBAC End-to-End Tests (`147345304157`):** **PASS (1m27s)** — seluruh 21 Playwright E2E test lulus.
+  - **Frontend Production Build (`147345304790`):** **PASS (14s)** — `tsc -b && vite build`.
+- **Status Staging Neon & Vercel (Jujur / Tanpa Klaim Palsu):**
+  - Integrasi 100 customer dari `crm_customers.csv` telah diverifikasi secara deterministik pada database SQLite terisolasi (`tests/data/test_crm_csv_100_ingest.py`) dan pipeline identik telah diverifikasi pada PostgreSQL 15 di CI (`tests/integration/test_postgres_csv_ingest_100.py`).
+  - **Belum di-ingest ke Neon staging / belum diverifikasi pada live Vercel deployment** karena target database staging Neon non-production memerlukan konfirmasi eksplisit serta kredensial staging terpisah (Neon Production tidak disentuh dan deployment Vercel tidak dilakukan pada revisi ini).
+  - **Prosedur Aman Ingest ke Neon Staging (Setelah Branch Staging Dikonfirmasi Bukan Production):**
+    1. Pastikan branch Neon target adalah branch **staging/non-production** terpisah (`APP_ENV=staging`, bukan `production`).
+    2. Ekspor `DATABASE_URL` dan `MIGRATION_DATABASE_URL` menunjuk ke branch staging tersebut (jangan pernah simpan di repo).
+    3. Jalankan `alembic upgrade head` lalu pastikan `alembic heads` menampilkan `0028_expand_customer_code`.
+    4. Pastikan `crm_customers.csv` (SHA-256 `3cfb6c58906e5d50c673f99ecc8fba880acc11d1545cd8a6ea93e3bbf71f5c19`) berada di root repo (ter-gitignore).
+    5. Jalankan `python scripts/ingest_crm_csv_100.py` (idempoten, transaksional dengan rollback otomatis bila gagal, menolak berjalan bila `APP_ENV=production` atau `VERCEL_ENV=production`, tanpa mencetak PII).
+    6. Verifikasi via API staging (`/customers/golden/page`, `/customers/golden/summary`, `/customers/golden/export`, `/customers`) bahwa tepat 100 customer berstatus `PROVISIONAL` dengan CLV/churn `null` tampil tanpa fixture fallback.
 - `docs/christ_business/demo/uat_dry_run.py` (`VTEKI_DEMO_SYNTHETIC_FEED=true`) — **14/14 PASS** (sandbox lokal)
 
 ### Tidak Dapat Dijalankan Lokal / Blocker
