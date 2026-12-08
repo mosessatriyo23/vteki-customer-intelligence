@@ -343,5 +343,10 @@ export const api = {
   decisionsSummary: (token: string) => request<ApiDecisionsSummary>('/decisions/summary', token),
   monitoringMetrics: (token: string) => request<ApiMonitoringMetrics>('/monitoring/metrics', token),
   forecasts: (token: string) => request<ApiForecast>('/forecasts', token),
+  // Company-level baseline from source.transactions, pinned to the generator batch.
+  sourceRevenueForecast: (token: string, horizonMonths = 3) => {
+    const params = new URLSearchParams({ source_batch_id: GENERATOR_BATCH_ID, horizon_months: String(horizonMonths) })
+    return request<unknown>(`/forecasts/revenue?${params.toString()}`, token)
+  },
   reconstruct: (token: string, correlationId: string) => request<Record<string, unknown>>(`/governance/reconstruct/${encodeURIComponent(correlationId)}`, token),
 }

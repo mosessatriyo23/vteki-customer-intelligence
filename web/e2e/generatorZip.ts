@@ -132,6 +132,86 @@ export function loadGeneratorPackage() {
 
 export type GoldenRow = ReturnType<typeof loadGeneratorPackage>['rows'][number]
 
+// Independent TS re-derivation of GET /forecasts/revenue (api/source_revenue.py +
+// services/decision/forecasting/source_baseline.py) from package/transactions.csv.
+// Used as the oracle for UI specs; every number comes from the ZIP at test time.
+export function revenueForecastFromZip(horizon = 3) {
+  const files = unzip(readFileSync(ZIP_PATH))
+  const manifest = JSON.parse(files.get('package/generation_manifest.json')!.toString('utf8'))
+  const rows = parseCsv(files.get('package/transactions.csv')!.toString('utf8'))
+  const { batchId } = loadGeneratorPackage()
+  const fp = ['source_customer_ref', 'source_system', 'branch_code', 'channel_code', 'transaction_datetime', 'gross_amount', 'discount_amount', 'net_amount', 'status']
+  const seen = new Set<string>()
+  const monthly = new Map<string, number>()
+  for (const row of rows) {
+    if (!row.source_customer_ref || !['COMPLETED', 'PARTIAL_REFUND'].includes(row.status)) continue
+    const key = fp.map((f) => row[f]).join('|')
+    if (seen.has(key)) continue
+    seen.add(key)
+    const month = row.transaction_datetime.slice(0, 7) // source cells are +07:00 local
+    monthly.set(month, (monthly.get(month) ?? 0) + Number(row.actual_revenue))
+  }
+  const from: string = manifest.observation_period.from
+  const to: string = manifest.observation_period.to
+  const next = (m: string) => { const [y, mo] = m.split('-').map(Number); return mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}` }
+  const lastDay = (m: string) => { const [y, mo] = m.split('-').map(Number); return new Date(Date.UTC(y, mo, 0)).getUTCDate() }
+  const history: Array<{ month: string; revenue: number | null; observation_status: 'COMPLETE' | 'PARTIAL' | 'NO_DATA' }> = []
+  for (let m = from.slice(0, 7); m <= to.slice(0, 7); m = next(m)) {
+    const complete = (m > from.slice(0, 7) || from.slice(8, 10) === '01') && (m < to.slice(0, 7) || Number(to.slice(8, 10)) === lastDay(m))
+    const revenue = monthly.get(m) ?? null
+    history.push({ month: m, revenue, observation_status: !complete ? 'PARTIAL' : revenue === null ? 'NO_DATA' : 'COMPLETE' })
+  }
+  const series = history.filter((h, i) => {
+    const firstComplete = history.findIndex((x) => x.observation_status !== 'PARTIAL')
+    const lastComplete = history.length - 1 - [...history].reverse().findIndex((x) => x.observation_status !== 'PARTIAL')
+    return i >= firstComplete && i <= lastComplete
+  })
+  const values = series.map((h) => (h.observation_status === 'COMPLETE' ? h.revenue : null))
+  const ma3 = (o: number) => (o < 2 || values.slice(o - 2, o + 1).some((v) => v === null) ? null : (values[o - 2]! + values[o - 1]! + values[o]!) / 3)
+  const sn = (t: number) => (t - 12 < 0 || t - 12 >= values.length || values[t - 12] === null ? null : values[t - 12]!)
+  const errs: Record<string, Array<[number, number]>> = { seasonal_naive: [], moving_average_3: [] }
+  values.forEach((actual, t) => {
+    if (actual === null || actual <= 0) return
+    for (let h = 1; h <= horizon; h++) {
+      const a = ma3(t - h); const s = sn(t)
+      if (a === null || s === null) continue
+      errs.moving_average_3.push([actual, a]); errs.seasonal_naive.push([actual, s])
+    }
+  })
+  const metric = (e: Array<[number, number]>) => e.length === 0
+    ? { points: 0, mae: null, mape: null, max_abs_error: null }
+    : { points: e.length, mae: e.reduce((s, [a, f]) => s + Math.abs(a - f), 0) / e.length, mape: e.reduce((s, [a, f]) => s + Math.abs(a - f) / a, 0) / e.length, max_abs_error: Math.max(...e.map(([a, f]) => Math.abs(a - f))) }
+  const metrics = { seasonal_naive: metric(errs.seasonal_naive), moving_average_3: metric(errs.moving_average_3) }
+  const last = values.length - 1
+  const useMa = ma3(last) !== null && metrics.moving_average_3.points >= 3 && metrics.moving_average_3.mae! < metrics.seasonal_naive.mae!
+  const method = useMa ? 'moving_average_3' : 'seasonal_naive'
+  const spread = metrics[method].points >= 3 ? metrics[method].max_abs_error : null
+  let month = next(series[last].month)
+  const projections = Array.from({ length: horizon }, (_, i) => {
+    const point = useMa ? ma3(last)! : sn(last + i + 1)!
+    const p = { horizon: i + 1, month, point_forecast: point, interval_low: spread === null ? null : Math.max(0, point - spread), interval_high: spread === null ? null : point + spread }
+    month = next(month)
+    return p
+  })
+  return {
+    forecast_id: createHash('sha256').update(`${batchId}:${horizon}`).digest('hex'),
+    label: 'FORECAST_ESTIMATE', scope: 'COMPANY', currency: 'IDR', revenue_basis: 'actual_revenue', horizon_months: horizon,
+    method, method_version: 'source-baseline-v1',
+    input_window: { from: series[0].month, to: series[last].month, months_used: useMa ? series.slice(-3).map((h) => h.month) : projections.map((_, i) => series[last + i + 1 - 12].month) },
+    source: {
+      source_batch_id: batchId, table: 'source.transactions', generator: manifest.generator, as_of_date: manifest.as_of_date,
+      observation_from: from, observation_to: to, timezone: 'Asia/Jakarta (+07:00)', transactions_sha256: manifest.tables['transactions.csv'].sha256,
+      rows_read: rows.length, qualifying_transactions: seen.size,
+    },
+    monthly_history: history,
+    backtest: { kind: 'rolling_origin', horizons: Array.from({ length: horizon }, (_, i) => i + 1), min_points_to_release_challenger: 3, metrics: Object.entries(metrics).map(([m, v]) => ({ method: m, ...v })) },
+    projections,
+    segments: { status: 'NOT_AVAILABLE', reason: 'Segment-level forecast is not implemented; company level only.' },
+    scenario: null,
+    limitations: ['Pendapatan (actual_revenue, sudah dikurangi refund), bukan laba; biaya, biaya diskon dan margin di luar cakupan.'],
+  }
+}
+
 export function apiRow(row: GoldenRow) {
   // The API never returns membership_tier; it only exists here to prove the UI ignores it.
   const { membership_tier: _ignored, ...rest } = row
@@ -192,6 +272,7 @@ export function standardMockResponse(
       is_simulated: false, simulated_count: 0,
     }
   }
+  if (path === '/api/forecasts/revenue') return revenueForecastFromZip(Number(search.get('horizon_months') ?? 3))
   if (path === '/api/forecasts') {
     return { status: 'AWAITING_OUTCOMES', label: 'ASSUMPTION_ONLY', horizons_months: [1, 2, 3], currency: 'IDR', scenarios: null, reason: 'Belum ada hasil kampanye' }
   }
