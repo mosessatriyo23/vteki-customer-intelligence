@@ -37,6 +37,7 @@ import { api, ApiError, getStoredToken, storeToken } from './api'
 import { GENERATOR_BATCH_ID } from './generatorDataset'
 import { GoldenSnapshotsPanel } from './GoldenSnapshotsPanel'
 import { GovernancePage, type GovernanceTab } from './components/GovernancePage'
+import { SourceRevenueForecastPanel } from './components/SourceRevenueForecast'
 import { describeAuditEvent, formatActualTimestamp } from './auditDescriptions'
 import type {
   ApiCampaign,
@@ -385,41 +386,6 @@ function forecastStatusLabel(forecast: ApiForecast | null): string {
   return 'Proyeksi belum tersambung'
 }
 
-function RevenueForecastChart({ forecast }: { forecast: ApiForecast | null }) {
-  // /forecasts belum menyajikan titik nilai (status AWAITING_OUTCOMES). Grafik hanya
-  // menampilkan kerangka horizon 1-3 bulan dan label asumsi, tanpa angka karangan.
-  const horizons = forecast?.horizons_months?.length ? forecast.horizons_months : [1, 2, 3]
-  const width = 360
-  const height = 150
-  const barWidth = 64
-  const gap = (width - horizons.length * barWidth) / (horizons.length + 1)
-  return (
-    <section className="panel" aria-label="Proyeksi pendapatan 1 sampai 3 bulan">
-      <div className="panel-kicker" style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-        PROYEKSI PENDAPATAN 1–3 BULAN
-        <span className="provenance-pill provenance-pill-provisional">ASSUMPTION_ONLY</span>
-      </div>
-      <svg viewBox={`0 0 ${width} ${height + 28}`} role="img" aria-label="Grafik proyeksi kosong: menunggu hasil kampanye" style={{ width: '100%', maxWidth: 520, marginTop: 12 }}>
-        <line x1={0} y1={height} x2={width} y2={height} stroke="currentColor" strokeOpacity={0.25} />
-        {horizons.map((month, index) => {
-          const x = gap + index * (barWidth + gap)
-          return (
-            <g key={month}>
-              <rect x={x} y={height - 60} width={barWidth} height={60} fill="none" stroke="currentColor" strokeOpacity={0.35} strokeDasharray="4 4" rx={4} />
-              <text x={x + barWidth / 2} y={height - 66} textAnchor="middle" fontSize={11} fill="currentColor" opacity={0.7}>Kosong</text>
-              <text x={x + barWidth / 2} y={height + 18} textAnchor="middle" fontSize={12} fill="currentColor">Bulan +{month}</text>
-            </g>
-          )
-        })}
-      </svg>
-      <p className="muted" style={{ marginTop: 8 }}>
-        Status: {forecastStatusLabel(forecast)}
-        {forecast?.reason ? ` — ${forecast.reason}` : ''}. Angka proyeksi muncul setelah hasil pengukuran kampanye tersedia.
-      </p>
-    </section>
-  )
-}
-
 // Malformed API payloads render as unavailable instead of crashing the page.
 function count(value: unknown): string {
   return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('id-ID') : 'Belum tersedia'
@@ -512,7 +478,7 @@ function MonitoringMetricsPanel({
         <p className="muted" style={{ marginTop: 12 }}>Belum tersedia: metrik keputusan belum dapat dimuat.</p>
       )}
       <p className="muted" style={{ marginTop: 12 }}>
-        Proyeksi pendapatan 1–3 bulan: {forecastStatusLabel(forecast)}
+        Skenario kampanye pada proyeksi: {forecastStatusLabel(forecast)}
         {forecast?.reason ? ` — ${forecast.reason}` : ''}
       </p>
     </section>
@@ -1064,6 +1030,8 @@ function App() {
   const canOverrideNBA = user.roles.some((role) => ['admin', 'campaign_manager'].includes(role))
   const canTrace = user.roles.some((role) => ['admin', 'analyst'].includes(role))
   const canAccessModels = user.roles.some((role) => ['admin', 'analyst'].includes(role))
+  // Mirrors api/forecasts.py SOURCE_FORECAST_ROLES (FRD 4.2: LP/RM has no forecast access).
+  const canReadForecast = user.roles.some((role) => ['admin', 'analyst', 'campaign_manager'].includes(role))
   const pendingReviewCount = reviews.filter((r) => r.status === 'Pending').length
   const pendingCampaignCount = campaigns.filter((c) => c.status === 'Pending approval').length
   const hasUnreadAlerts = pendingReviewCount > 0 || pendingCampaignCount > 0
@@ -1261,6 +1229,9 @@ function App() {
               monitoring={monitoringData}
               decisionSummary={decisionSummary}
               forecast={forecast}
+              sessionToken={token ?? ''}
+              canReadForecast={canReadForecast}
+              onSessionExpired={expireSession}
               canManageCampaigns={canManageCampaigns}
               canReadReviews={canReviewIdentity}
               canAccessModels={canAccessModels}
@@ -1548,6 +1519,9 @@ function Dashboard({
   monitoring,
   decisionSummary,
   forecast,
+  sessionToken,
+  canReadForecast,
+  onSessionExpired,
   canManageCampaigns,
   canReadReviews,
   canAccessModels,
@@ -1572,6 +1546,9 @@ function Dashboard({
   }
   decisionSummary: ApiDecisionsSummary | null
   forecast: ApiForecast | null
+  sessionToken: string
+  canReadForecast: boolean
+  onSessionExpired: (forToken: string) => void
   canManageCampaigns: boolean
   canReadReviews: boolean
   canAccessModels: boolean
@@ -1631,7 +1608,7 @@ function Dashboard({
           <p>
             Ringkasan operasional pelanggan, evaluasi Next-Best-Action, persetujuan kampanye, dan tata kelola model dalam satu platform teraudit.
           </p>
-          <p className="muted">Proyeksi pendapatan 1–3 bulan: {forecastStatusLabel(forecast)}</p>
+          <p className="muted">Skenario kampanye pada proyeksi: {forecastStatusLabel(forecast)}</p>
         </div>
         <div className="heading-action">
           <button className="button button-secondary" onClick={() => onNavigate('monitoring')}>
@@ -1644,7 +1621,7 @@ function Dashboard({
           )}
         </div>
       </section>
-      <RevenueForecastChart forecast={forecast} />
+      <SourceRevenueForecastPanel token={sessionToken} canRead={canReadForecast} onSessionExpired={onSessionExpired} />
 
       <section className="metric-grid" aria-label="Ringkasan data">
         <Metric

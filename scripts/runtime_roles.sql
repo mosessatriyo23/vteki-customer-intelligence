@@ -101,6 +101,19 @@ GRANT USAGE ON SCHEMA source TO vteki_api_runtime;
 GRANT SELECT (crm_customer_id, full_name, source_batch_id)
     ON source.crm_customers TO vteki_api_runtime;
 
+-- Source revenue forecast (GET /forecasts/revenue, api/source_revenue.py).
+-- Exact columns read; no names, phones, e-mails, item lines or write privileges.
+-- source_customer_ref is a pseudonymous CRM id used only for the qualification/dedup
+-- fingerprint. Column grants cannot restrict rows: the batch allowlist is enforced
+-- in the API (api/source_forecast_scope.py), not by the database.
+GRANT SELECT (source_customer_ref, source_system, branch_code, channel_code,
+              transaction_datetime, gross_amount, discount_amount, net_amount,
+              status, actual_revenue, source_batch_id)
+    ON source.transactions TO vteki_api_runtime;
+GRANT SELECT (batch_id, schema_version, seed, as_of_date, manifest_payload,
+              table_checksums, status, row_counts, published_at)
+    ON stg.ingestion_batches TO vteki_api_runtime;
+
 -- Worker schema access for campaign execution and Moses score reads.
 GRANT USAGE ON SCHEMA core, act, gov, ml, msr, stg TO vteki_worker_runtime;
 
