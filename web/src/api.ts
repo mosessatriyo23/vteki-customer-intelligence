@@ -228,12 +228,58 @@ export type ApiMonitoringMetrics = {
   simulated_count: number
 }
 
+export type ApiForecastMonth = {
+  month_index: number
+  baseline_revenue: number
+  campaign_revenue: number
+  incremental_revenue: number
+}
+
+export type ApiForecastScenario = {
+  horizon_months: number
+  months: ApiForecastMonth[]
+  baseline_total: number
+  campaign_total: number
+  incremental_total: number
+  incremental_pct_of_baseline: number | null
+  revenue_basis: string
+  is_provisional: boolean
+  assumptions: string[]
+}
+
 export type ApiForecast = {
-  status: 'AWAITING_OUTCOMES' | 'PROJECTION_NOT_WIRED'
+  status:
+    | 'AWAITING_OUTCOMES'
+    | 'INSUFFICIENT_BASELINE_DATA'
+    | 'COMPUTED_SCENARIOS'
+    | 'PROJECTION_NOT_WIRED'
   label: string
   horizons_months: number[]
   currency: string
-  scenarios: null
+  scenarios: {
+    conservative: ApiForecastScenario
+    base: ApiForecastScenario
+    optimistic: ApiForecastScenario
+  } | null
+  assumptions?: string[]
+  data_source?: {
+    computed_measurements?: number
+    baseline_table?: string
+    measurement_table?: string
+    measurement_id?: number
+    campaign_id?: number
+    metric_name?: string
+    source_mode?: string
+    measured_at?: string | null
+    baseline_months_count?: number
+    treated_customers?: number
+  }
+  model_status?: {
+    has_usage_approved_model: boolean
+    approved_run_count: number
+    status: string
+  }
+  is_simulated?: boolean
   reason: string
 }
 

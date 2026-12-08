@@ -113,7 +113,12 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
     <section className="panel golden-panel" aria-label="Golden Customer snapshots">
       <div className="panel-heading">
         <div>
-          <span className="panel-kicker">ID PELANGGAN TERPADU · D4</span>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+            <span className="panel-kicker">ID PELANGGAN TERPADU · D4</span>
+            {snapshots.some((row) => row.is_simulated) && (
+              <span className="provenance-pill provenance-pill-provisional">Data Contoh</span>
+            )}
+          </div>
           <h2>Golden Customer — Snapshot PostgreSQL ({filtered.length})</h2>
           <p className="data-note">
             Data hasil pencocokan identitas dari <code>customer360.profile_snapshots</code>. Status PROVISIONAL berarti belum disetujui.
