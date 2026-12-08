@@ -23,7 +23,9 @@ router = APIRouter(prefix="/monitoring", tags=["management monitoring"])
 
 
 class DriftMetricCreate(BaseModel):
-    model_name: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00]*$")
+    # ml.model_drift_metrics.model_name is VARCHAR(64) in migration 0005;
+    # reject longer names with 422 instead of failing the insert with 500.
+    model_name: str = Field(min_length=1, max_length=64, pattern=r"^[^\x00]*$")
     metric_name: str = Field(min_length=1, max_length=100, pattern=r"^[^\x00]*$")
     metric_value: float = Field(strict=True, allow_inf_nan=False)
     threshold: float = Field(ge=0, strict=True, allow_inf_nan=False)

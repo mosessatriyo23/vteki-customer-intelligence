@@ -265,7 +265,7 @@ class ModelDriftMetric(Base):
     __table_args__ = {"schema": "ml"}
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    model_name: Mapped[str] = mapped_column(String(100), index=True)
+    model_name: Mapped[str] = mapped_column(String(64), index=True)
     metric_name: Mapped[str] = mapped_column(String(100))
     metric_value: Mapped[float] = mapped_column()
     threshold: Mapped[float] = mapped_column()
