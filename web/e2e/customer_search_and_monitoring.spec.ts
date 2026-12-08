@@ -1,4 +1,9 @@
+// MOCK-ONLY: all /api responses are mocked; Golden/decision shapes come from e2e/generatorZip.ts.
 import { expect, test } from '@playwright/test'
+import { loadGeneratorPackage, standardMockResponse } from './generatorZip'
+
+const generatorPkg = loadGeneratorPackage()
+const fallback = (url: URL) => ({ json: standardMockResponse(url.pathname, url.searchParams, generatorPkg) ?? [] })
 
 const CUSTOMERS = [
   {
@@ -28,7 +33,7 @@ const CUSTOMERS = [
 ]
 
 test.describe('Customer search & Monitoring states', () => {
-  test('empty database stays empty when fixture data is available', async ({ page }) => {
+  test('empty CRM database stays empty and never requests fixture data', async ({ page }) => {
     let fixtureRequested = false
     await page.addInitScript(() => {
       window.localStorage.setItem('vteki.access-token', 'mock-admin-token')
@@ -40,26 +45,15 @@ test.describe('Customer search & Monitoring states', () => {
       }
       if (url.pathname.endsWith('/api/customers/fixture-sample')) {
         fixtureRequested = true
-        return route.fulfill({
-          json: {
-            total: 1,
-            catalog_total: 1,
-            source_total: 1,
-            offset: 0,
-            limit: 1,
-            segments: ['DEMO'],
-            items: [{ crm_customer_id: 'FIXTURE-1', full_name: 'Fixture Customer', segment: 'DEMO' }],
-          },
-        })
+        return route.fulfill({ status: 500, json: { detail: 'fixture must not be called' } })
       }
-      if (url.pathname.endsWith('/api/monitoring/dashboard')) {
-        return route.fulfill({ json: { drift: [], campaign_measurements: [], audit: [], pipeline_runs: [] } })
-      }
-      return route.fulfill({ json: [] })
+      if (url.pathname.endsWith('/api/customers')) return route.fulfill({ json: [] })
+      return route.fulfill(fallback(url))
     })
 
     await page.goto('/')
     await page.locator('button.nav-item[title="Customer 360"]').click()
+    await page.getByRole('tab', { name: /Data Sistem/ }).click()
     await expect(page.getByText(/Belum ada data pelanggan CRM asli/)).toBeVisible()
     await expect(page.getByText('Fixture Customer')).toHaveCount(0)
     expect(fixtureRequested).toBe(false)
@@ -105,11 +99,12 @@ test.describe('Customer search & Monitoring states', () => {
         }
         return route.fulfill({ json: { drift: [], campaign_measurements: [], audit: [], pipeline_runs: [] } })
       }
-      return route.fulfill({ json: [] })
+      return route.fulfill(fallback(url))
     })
 
     await page.goto('/')
     await page.locator('button.nav-item[title="Customer 360"]').click()
+    await page.getByRole('tab', { name: /Data Sistem/ }).click()
 
     // Match via Enter & Search button
     const searchInput = page.getByLabel('Search customers')

@@ -1,3 +1,5 @@
+import { GENERATOR_BATCH_ID, validateGoldenPage, validateGoldenRows, validateGoldenSummary } from './generatorDataset'
+
 export type ApiUser = { id: number; email: string; roles: string[] }
 export type ApiAuditEvent = {
   id: number
@@ -25,27 +27,6 @@ export type ApiCustomer = {
   created_at: string
   golden_customer_id: string | null
 }
-export type ApiFixtureCustomer = {
-  crm_customer_id: string
-  full_name: string
-  segment: string
-  city: string | null
-  preferred_branch_code: string | null
-  status: string | null
-  join_date: string | null
-  ltv: number | null
-  churn_risk: string | null
-  next_best_action: string | null
-}
-export type ApiFixtureCustomerPage = {
-  total: number
-  catalog_total: number
-  source_total?: number
-  offset: number
-  limit: number
-  segments: string[]
-  items: ApiFixtureCustomer[]
-}
 export type ApiGoldenCustomer = {
   golden_customer_id: string
   cutoff_at: string
@@ -56,7 +37,7 @@ export type ApiGoldenCustomer = {
   identity_status: string
   source_identity_count: number
   transaction_count: number
-  retained_revenue: number
+  retained_revenue: number | null
   visit_count: number
   renewal_count: number
   lifecycle: string | null
@@ -65,6 +46,26 @@ export type ApiGoldenCustomer = {
   crm_customer_name?: string | null
   crm_customer_code?: string | null
   identity_mapping_status?: string
+}
+type ApiGoldenFilters = { source_batch_id: string | null; identity_status: string | null }
+export type ApiGoldenPage = {
+  items: ApiGoldenCustomer[]
+  total: number
+  limit: number
+  offset: number
+  filters: ApiGoldenFilters
+  source_projection_status: 'available' | 'unavailable'
+}
+export type ApiGoldenSummary = {
+  filters: ApiGoldenFilters
+  total: number
+  transaction_count: number
+  retained_revenue: number
+  visit_count: number
+  renewal_count: number
+  identity_status_counts: Array<{ identity_status: string; count: number }>
+  lifecycle_counts: Array<{ lifecycle: string | null; count: number }>
+  rfm_counts: Array<{ rfm_code: string | null; count: number }>
 }
 export type ApiCampaign = {
   id: number
@@ -262,20 +263,16 @@ async function request<T>(path: string, token?: string | null, init: RequestInit
   return response.json() as Promise<T>
 }
 
+function goldenParams(identityStatus?: string): URLSearchParams {
+  const params = new URLSearchParams()
+  params.set('source_batch_id', GENERATOR_BATCH_ID)
+  if (identityStatus && identityStatus !== 'all') params.set('identity_status', identityStatus)
+  return params
+}
+
 export const api = {
   login: (email: string, password: string) => request<{ access_token: string; token_type: string; expires_in: number; user?: ApiUser }>('/auth/login', null, { method: 'POST', body: JSON.stringify({ email, password }) }),
   me: (token: string) => request<ApiUser>('/auth/me', token),
-  fixtureCustomers: (
-    token: string,
-    opts: { q?: string; segment?: string; limit?: number; offset?: number } = {},
-  ) => {
-    const params = new URLSearchParams()
-    params.set('limit', String(opts.limit ?? 10))
-    if (opts.offset && opts.offset > 0) params.set('offset', String(opts.offset))
-    if (opts.q && opts.q.trim()) params.set('q', opts.q.trim())
-    if (opts.segment && opts.segment !== 'all') params.set('segment', opts.segment)
-    return request<ApiFixtureCustomerPage>(`/customers/fixture-sample?${params.toString()}`, token)
-  },
   customers: (
     token: string,
     queryOrOptions: string | { q?: string; segment?: string; limit?: number; offset?: number } = '',
@@ -290,20 +287,32 @@ export const api = {
   },
   createCustomer: (token: string, payload: { customer_code: string; full_name: string; email: string; segment: string }) => request<ApiCustomer>('/customers', token, { method: 'POST', body: JSON.stringify(payload) }),
   linkGoldenIdentity: (token: string, customerId: number, goldenCustomerId: string) => request<{ customer_id: number; golden_customer_id: string; status: string }>(`/customers/${customerId}/golden-identity`, token, { method: 'PUT', body: JSON.stringify({ golden_customer_id: goldenCustomerId }) }),
+  // Golden reads are always pinned to the generator dataset batch (see generatorDataset.ts).
   goldenCustomers: (
     token: string,
-    opts: { limit?: number; source_batch_id?: string; identity_status?: string } = {},
+    opts: { limit?: number; identity_status?: string } = {},
   ) => {
-    const params = new URLSearchParams()
+    const params = goldenParams(opts.identity_status)
     params.set('limit', String(opts.limit ?? 200))
-    if (opts.source_batch_id && opts.source_batch_id !== 'all') {
-      params.set('source_batch_id', opts.source_batch_id)
-    }
-    if (opts.identity_status && opts.identity_status !== 'all') {
-      params.set('identity_status', opts.identity_status)
-    }
-    return request<ApiGoldenCustomer[]>(`/customers/golden?${params.toString()}`, token)
+    return request<ApiGoldenCustomer[]>(`/customers/golden?${params.toString()}`, token).then((rows) => {
+      validateGoldenRows(rows)
+      return rows
+    })
   },
+  goldenPage: (token: string, opts: { limit: number; offset: number; identity_status?: string }) => {
+    const params = goldenParams(opts.identity_status)
+    params.set('limit', String(opts.limit))
+    params.set('offset', String(opts.offset))
+    return request<ApiGoldenPage>(`/customers/golden/page?${params.toString()}`, token).then((page) => {
+      validateGoldenPage(page)
+      return page
+    })
+  },
+  goldenSummary: (token: string, opts: { identity_status?: string } = {}) =>
+    request<ApiGoldenSummary>(`/customers/golden/summary?${goldenParams(opts.identity_status).toString()}`, token).then((summary) => {
+      validateGoldenSummary(summary)
+      return summary
+    }),
   goldenProvenance: (token: string, goldenId: string) => request<Record<string, unknown>>(`/customers/golden/${encodeURIComponent(goldenId)}/provenance`, token),
   customerProvenance: (token: string, id: number) => request<Record<string, unknown>>(`/customers/${id}/provenance`, token),
   campaigns: (token: string) => request<ApiCampaign[]>('/campaigns', token),

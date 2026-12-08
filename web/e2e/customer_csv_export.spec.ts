@@ -1,5 +1,9 @@
+// MOCK-ONLY: all /api responses are mocked; Golden/decision shapes come from e2e/generatorZip.ts.
 import { readFileSync } from 'node:fs'
 import { expect, test } from '@playwright/test'
+import { loadGeneratorPackage, standardMockResponse } from './generatorZip'
+
+const generatorPkg = loadGeneratorPackage()
 
 type MockBehavior = {
   customers: Array<Record<string, unknown>>
@@ -34,21 +38,6 @@ async function setupExportApi(page: import('@playwright/test').Page, behavior: M
         body: JSON.stringify({ id: 1, email: 'admin@example.com', roles: ['admin'] }),
       })
     }
-    if (path === '/api/customers/fixture-sample') {
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          total: 0,
-          catalog_total: 100,
-          source_total: 2440,
-          offset: 0,
-          limit: 100,
-          segments: [],
-          items: [],
-        }),
-      })
-    }
     if (path === '/api/customers') {
       customerCalls += 1
       exportQueries.push(url.search)
@@ -65,14 +54,8 @@ async function setupExportApi(page: import('@playwright/test').Page, behavior: M
         body: JSON.stringify(behavior.customers),
       })
     }
-    if (path === '/api/monitoring/dashboard') {
-      return route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({ drift: [], campaign_measurements: [], audit: [], pipeline_runs: [] }),
-      })
-    }
-    return route.fulfill({ status: 200, contentType: 'application/json', body: '[]' })
+    const standard = standardMockResponse(path, url.searchParams, generatorPkg)
+    return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(standard ?? []) })
   })
 
   return { getExportQueries: () => exportQueries }
@@ -108,6 +91,8 @@ test.describe('Customer CSV Export', () => {
     })
 
     await loginAndOpenCustomers(page)
+    // Golden is the default tab; CRM export lives on "Data Sistem".
+    await page.getByRole('tab', { name: /Data Sistem/i }).click()
     const downloadPromise = page.waitForEvent('download')
     await page.getByRole('button', { name: /Ekspor CSV/i }).click()
     const download = await downloadPromise
@@ -117,8 +102,8 @@ test.describe('Customer CSV Export', () => {
     expect(filePath).toBeTruthy()
     const content = readFileSync(filePath!, 'utf8')
     expect(content.startsWith('\uFEFF')).toBe(true)
-    expect(content).toContain('"crm_customer_id","full_name","segment","nilai_pelanggan","golden_customer_id","tercatat"')
-    expect(content).toContain('"CRM-0001","Budi, ""Santoso"" — Éléonore","Gold","Nilai pelanggan: belum dihitung"')
+    expect(content).toContain('"crm_customer_id","full_name","lifecycle","nilai_pelanggan","golden_customer_id","tercatat"')
+    expect(content).toContain('"CRM-0001","Budi, ""Santoso"" — Éléonore","Gold","Nilai pelanggan: Belum tersedia"')
     expect(content).not.toContain('secret-token-must-never-appear-in-csv')
     expect(tracker.getExportQueries().length).toBeGreaterThanOrEqual(2)
     await expect(page.getByText(/Ekspor CSV berhasil: 1 pelanggan/i)).toBeVisible()
@@ -135,7 +120,7 @@ test.describe('Customer CSV Export', () => {
     const filePath = await download.path()
     const content = readFileSync(filePath!, 'utf8')
 
-    expect(content).toContain('"crm_customer_id","full_name","segment","nilai_pelanggan","golden_customer_id","tercatat"')
+    expect(content).toContain('"crm_customer_id","full_name","lifecycle","nilai_pelanggan","golden_customer_id","tercatat"')
     await expect(page.getByText(/Ekspor CSV selesai \(0 baris data/i)).toBeVisible()
   })
 
