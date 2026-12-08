@@ -44,6 +44,10 @@ generator/ground_truth/
 # Private local conversation context
 chat.md
 
+# Local customer source CSVs (never commit PII / customer records)
+/crm_customers.csv
+/crm_customers*.csv
+
 # Local Database & Temporary Files
 *.sqlite3
 *.db

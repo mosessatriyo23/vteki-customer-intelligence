@@ -46,17 +46,21 @@ class IdentityResolveRequest(BaseModel):
     decision: Literal["approved", "rejected"] = Field(
         description="approved or rejected"
     )
-    review_note: str | None = Field(default=None, max_length=1000)
+    review_note: str | None = Field(
+        default=None, max_length=1000, pattern=r"^[^\x00]*$"
+    )
 
 
 class NBAOverrideRequest(BaseModel):
-    selected_action: str = Field(min_length=3, max_length=256)
-    override_reason: str = Field(min_length=5, max_length=512)
+    selected_action: str = Field(min_length=3, max_length=256, pattern=r"^[^\x00]*$")
+    override_reason: str = Field(min_length=5, max_length=512, pattern=r"^[^\x00]*$")
 
 
 class CampaignApprovalRequest(BaseModel):
     approved: bool = Field(strict=True)
-    review_comment: str | None = None
+    review_comment: str | None = Field(
+        default=None, max_length=1000, pattern=r"^[^\x00]*$"
+    )
 
 
 class DecisionReconstructionResponse(BaseModel):

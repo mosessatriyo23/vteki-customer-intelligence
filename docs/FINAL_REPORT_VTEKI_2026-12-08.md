@@ -68,7 +68,13 @@ Legend status: `COMPLETE` | `PARTIAL` | `BLOCKED` | `NOT VERIFIED`
 
 ## 5. Customer 360 & Sumber Data
 
-- **Audit `crm_customers.csv` (sebelumnya `crm_customers(5).csv`):** File `crm_customers.csv` **tidak ditemukan** di root repositori maupun attachment sesi ini. Satu-satunya file CRM fixture yang tersedia adalah `fixtures/intg_v1/crm_customers.csv` (tidak diganti tanpa konfirmasi dan tidak diimpor ke Production). Mohon tempatkan file `crm_customers.csv` di root repositori bila ingin dilakukan validasi & integrasi 100 customer secara deterministik.
+- **Integrasi & Provenance `crm_customers.csv`:**
+  - **File sumber:** `crm_customers.csv` (root repo, di-gitignore dan tidak pernah di-commit ke Git).
+  - **SHA-256:** `3cfb6c58906e5d50c673f99ecc8fba880acc11d1545cd8a6ea93e3bbf71f5c19`
+  - **Validasi sumber:** 2.440 baris, 0 `crm_customer_id` kosong, 0 duplikat, seluruh header wajib valid.
+  - **Metode pemilihan deterministik:** `sorted_crm_customer_id_asc_first_100` (tepat 100 customer pertama berdasarkan urutan naik `crm_customer_id`).
+  - **Verifikasi ingest & API (`scripts/ingest_crm_csv_100.py`, `tests/data/test_crm_csv_100_ingest.py`):** 100 record berhasil di-ingest ke database SQLite terisolasi (`source.crm_customers`, `identity.golden_customers`, `customer360.profile_snapshots`, `core.customers`) dengan provenance tersimpan di `stg.ingestion_batches`, seluruh identitas berstatus `PROVISIONAL`, CLV/churn tetap `null` (fail-closed), dan diverifikasi melalui `/customers/golden/page` (100), `/customers/golden/summary` (100), `/customers/golden/export` (100 baris CSV), serta `/customers` + search.
+  - **Catatan database lokal/staging:** Eksekusi ingest ke PostgreSQL lokal/staging belum dijalankan karena PostgreSQL/Docker lokal tidak aktif pada `localhost:5432`; jalankan `python scripts/ingest_crm_csv_100.py` pada lingkungan PostgreSQL lokal/staging terotorisasi (Production tidak disentuh).
 - **Provenance & Labeling:** Golden Customer 360 membaca langsung dari `customer360.profile_snapshots` + `segmentation.rfm_lifecycle_snapshots` melalui API `/customers/golden/*` dan menampilkan badge **Data Contoh** bila gerbang simulasi aktif (`is_simulated: true`).
 - **Ekspor CSV:** `GET /customers/golden/export` menghasilkan CSV yang identik dengan query & filter `/customers/golden/page`, dengan sanitasi formula injection (`=`, `+`, `-`, `@`).
 
@@ -134,6 +140,12 @@ Catatan: `e2e-*@example.com` adalah akun sementara test otomatis (bukan akun dem
   - Hasil aktual 4 spec UI (`customer_csv_export.spec.ts`, `customer_search_and_monitoring.spec.ts`, `golden_snapshot_dashboard_and_360.spec.ts`, `model_usage_permission.spec.ts`): **13 passed, 0 failed** (13.7s).
   - `e2e/rbac.spec.ts` (8 test): membutuhkan live backend API + `E2E_TEST_PASSWORD` (belum dijalankan lokal tanpa PostgreSQL/live backend).
 - `pytest` (suite target & regresi pada SQLite terisolasi: E2E demo flow, forecasting API + projector, Golden export/page/summary, prediction usage lifecycle, migration rollback chain, 4-role demo accounts, deploy staging seed, security allowlist) — **PASS**
+- **Perbaikan Schemathesis & CI:**
+  - **API Readiness (`.github/workflows/ci.yml`):** polling readiness memeriksa `/health` dan `/openapi.json` secara senyap dengan timeout terbatas, mencetak log API bila gagal, dan menjamin teardown proses Uvicorn lewat `trap cleanup EXIT`.
+  - **`GET /customers/golden/export` (`api/golden_customers.py`):** OpenAPI 200 kini mendokumentasikan `text/csv` (menghapus `application/json`), konsisten dengan header aktual `text/csv; charset=utf-8`.
+  - **`POST /monitoring/drift` (`api/monitoring.py`, `api/models.py`):** memperbaiki akar masalah HTTP 500 `OrNOnK` (`model_name` disinkronkan ke `max_length=64` sesuai `VARCHAR(64)` PostgreSQL + validasi finite) sehingga payload invalid menghasilkan `422` bukan `500`.
+  - **Validasi OpenAPI & Seeding Deterministik (`api/governance.py`, `scripts/seed_schemathesis_ci.py`, `.github/workflows/ci.yml`):** menambahkan guard NUL-byte pada request governance dan seeder deterministik CI untuk Customer, Approved Golden Snapshot, IdentityReview, ModelPredictionRun (oleh analyst terpisah), NBADecision, dan Campaigns (`Draft`/`PendingApproval`/`Approved`).
+  - `tests/security/test_schemathesis_regressions.py` + `tests/data/test_crm_csv_100_ingest.py` + suite target — **11/11 PASS**.
 - `docs/christ_business/demo/uat_dry_run.py` (`VTEKI_DEMO_SYNTHETIC_FEED=true`) — **14/14 PASS** (sandbox lokal)
 
 ### Tidak Dapat Dijalankan Lokal / Blocker

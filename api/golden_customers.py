@@ -584,7 +584,20 @@ def _csv_safe_cell(value: object) -> str:
     return text
 
 
-@router.get("/export")
+@router.get(
+    "/export",
+    response_class=Response,
+    responses={
+        200: {
+            "description": "Filtered Golden Customer snapshots exported as UTF-8 CSV.",
+            "content": {
+                "text/csv": {
+                    "schema": {"type": "string"},
+                }
+            },
+        }
+    },
+)
 def export_golden_customers_csv(
     limit: int = Query(default=200, ge=1, le=1000),
     offset: int = Query(default=0, ge=0, le=2_147_483_647),

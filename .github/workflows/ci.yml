@@ -443,6 +443,11 @@ jobs:
           DATABASE_URL: postgresql+psycopg://vteki_api:ci-only-api-password@localhost:5432/vteki_ci
         run: python -m api.bootstrap
 
+      - name: Seed Deterministic CI Fixtures for Schemathesis
+        env:
+          DATABASE_URL: postgresql+psycopg://postgres:postgres@localhost:5432/vteki_ci
+        run: python scripts/seed_schemathesis_ci.py
+
       - name: Run Schemathesis Coverage, Fuzzing and Stateful Tests
         env:
           DATABASE_URL: postgresql+psycopg://vteki_api:ci-only-api-password@localhost:5432/vteki_ci
@@ -450,11 +455,26 @@ jobs:
         run: |
           uvicorn api.main:app --host 127.0.0.1 --port 8000 > /tmp/vteki-api.log 2>&1 &
           SERVER_PID=$!
-          trap 'rc=$?; if [ "$rc" -ne 0 ]; then tail -n 300 /tmp/vteki-api.log; fi; kill "$SERVER_PID" 2>/dev/null || true; exit "$rc"' EXIT
+          cleanup() {
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+              echo "=== API server log (last 300 lines) ==="
+              tail -n 300 /tmp/vteki-api.log || true
+            fi
+            kill "$SERVER_PID" 2>/dev/null || true
+            wait "$SERVER_PID" 2>/dev/null || true
+            exit "$rc"
+          }
+          trap cleanup EXIT
 
           READY=0
           for attempt in $(seq 1 30); do
-            if curl --fail http://127.0.0.1:8000/health; then
+            if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+              echo "API server process exited prematurely"
+              exit 1
+            fi
+            if curl -fsS --max-time 2 http://127.0.0.1:8000/health > /dev/null 2>&1 \
+              && curl -fsS --max-time 2 http://127.0.0.1:8000/openapi.json > /dev/null 2>&1; then
               READY=1
               break
             fi
@@ -462,7 +482,7 @@ jobs:
           done
 
           if [ "$READY" -ne 1 ]; then
-            echo "API did not become ready"
+            echo "API did not become ready within 30s"
             exit 1
           fi
 
