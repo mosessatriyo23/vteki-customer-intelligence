@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { Check, Copy, RotateCcw } from 'lucide-react'
 import { api, type ApiGoldenCustomer } from './api'
+import { GENERATOR_BATCH_ID } from './generatorDataset'
 
 const currency = new Intl.NumberFormat('id-ID', {
   style: 'currency',
@@ -26,7 +27,6 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
   const [copiedId, setCopiedId] = useState('')
   const [query, setQuery] = useState('')
   const [statusFilter, setStatusFilter] = useState('all')
-  const [batchFilter, setBatchFilter] = useState('all')
   const [pageIndex, setPageIndex] = useState(0)
   const [reloadTick, setReloadTick] = useState(0)
 
@@ -54,7 +54,6 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
       .goldenCustomers(token, {
         limit: 200,
         identity_status: statusFilter === 'all' ? undefined : statusFilter,
-        source_batch_id: batchFilter === 'all' ? undefined : batchFilter,
       })
       .then((rows) => {
         if (active) setSnapshots(Array.isArray(rows) ? rows : [])
@@ -71,12 +70,7 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
     return () => {
       active = false
     }
-  }, [token, statusFilter, batchFilter, reloadTick])
-
-  const batchOptions = useMemo(
-    () => [...new Set(snapshots.map((row) => row.source_batch_id).filter(Boolean))].sort(),
-    [snapshots],
-  )
+  }, [token, statusFilter, reloadTick])
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
@@ -146,23 +140,10 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
               <option value="APPROVED">APPROVED</option>
               <option value="REJECTED">REJECTED</option>
             </select>
-            {batchOptions.length > 0 && (
-              <select
-                aria-label="Filter batch Golden Snapshot"
-                value={batchFilter}
-                onChange={(event) => {
-                  setBatchFilter(event.target.value)
-                  setPageIndex(0)
-                }}
-              >
-                <option value="all">Semua batch ({batchOptions.length})</option>
-                {batchOptions.map((batchId) => (
-                  <option key={batchId} value={batchId}>
-                    Batch {batchId.slice(0, 12)}…
-                  </option>
-                ))}
-              </select>
-            )}
+            {/* Batch is pinned globally (generatorDataset.ts); shown as a fixed label, not a filter. */}
+            <span className="provenance-pill" title={`Batch: ${GENERATOR_BATCH_ID}`}>
+              Dataset generator · batch {GENERATOR_BATCH_ID.slice(0, 8)}…
+            </span>
             <button
               type="button"
               className="button button-secondary"
@@ -211,7 +192,6 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
               onClick={() => {
                 setQuery('')
                 setStatusFilter('all')
-                setBatchFilter('all')
                 setPageIndex(0)
               }}
             >
@@ -258,7 +238,7 @@ export function GoldenSnapshotsPanel({ token, canReview }: { token: string | nul
                     </td>
                     <td className="customer-date-cell">{formatSnapshotDate(row.cutoff_at)}</td>
                     <td>
-                      <b>{currency.format(row.retained_revenue)}</b>
+                      <b>{row.retained_revenue === null ? 'Belum tersedia' : currency.format(row.retained_revenue)}</b>
                       <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>
                         {row.transaction_count.toLocaleString('id-ID')} trx · {row.visit_count} kunjungan · {row.renewal_count} renewal
                       </div>
