@@ -137,7 +137,9 @@ def main() -> None:
                 {"run_id": legacy_run_id},
             )
 
-        run_alembic(database_url, "downgrade", "-1")
+        # Target 0026 explicitly: later migrations (e.g. 0028) sit above 0027,
+        # so a relative "-1" from head no longer rolls back 0027.
+        run_alembic(database_url, "downgrade", BASE_REVISION)
         with engine.begin() as connection:
             assert get_usage_columns(connection) == set()
             legacy = connection.execute(
