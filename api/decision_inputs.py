@@ -36,6 +36,53 @@ Hanya berlaku bila gerbang demo sintetis aktif, run berlabel sintetis, dan run s
 # rentang/NaN) tetap ditolak walau sintetis.
 CR_DEMO_EXEMPTABLE_STATUSES = frozenset({"SCHEMA_PARTIAL"})
 
+# Exact source columns the NBA/nudge loaders read. scripts/runtime_roles.sql grants
+# vteki_api SELECT on these columns only (no phone, email, raw payload);
+# tests/security/test_source_column_grants.py keeps both lists in sync.
+# crm_customers.full_name is the existing Golden 360 name projection grant; the
+# fact package uses only its first token.
+SOURCE_COLUMNS_READ: dict[str, tuple[str, ...]] = {
+    "consent_events": (
+        "source_consent_id",
+        "source_customer_ref",
+        "purpose",
+        "channel_code",
+        "state",
+        "captured_at",
+        "expires_at",
+    ),
+    "service_cases": (
+        "source_case_id",
+        "source_customer_ref",
+        "category",
+        "severity",
+        "status",
+        "opened_at",
+        "closed_at",
+    ),
+    "crm_customers": (
+        "crm_customer_id",
+        "full_name",
+        "join_date",
+        "preferred_branch_code",
+    ),
+    "membership_events": ("source_customer_ref", "expires_at"),
+    "transactions": ("source_transaction_id", "source_customer_ref"),
+    "transaction_items": ("source_transaction_id", "item_code"),
+    "catalogue_items": (
+        "item_code",
+        "item_type",
+        "category",
+        "availability_flag",
+        "status",
+    ),
+    "branches": ("branch_code", "branch_name"),
+}
+
+
+def _columns(table: Any, table_name: str) -> list[Any]:
+    return [table.c[name] for name in SOURCE_COLUMNS_READ[table_name]]
+
 
 def load_approved_customer_golden_refs(
     db: Session, customers: Iterable[Customer]
@@ -257,7 +304,9 @@ def load_customer_consent_doc(
     rows = [
         _json_safe_row(dict(row))
         for row in db.execute(
-            select(consent).where(consent.c.source_customer_ref.in_(source_ids))
+            select(*_columns(consent, "consent_events")).where(
+                consent.c.source_customer_ref.in_(source_ids)
+            )
         ).mappings()
     ]
     if not rows:
@@ -321,13 +370,18 @@ def _mapped_source_ids(db: Session, golden_ref: str) -> list[str]:
 def _read_source_table(
     db: Session, table_name: str, source_ids: list[str], ref_column: str
 ) -> list[dict[str, Any]] | None:
-    """Rows of a source table for the mapped source IDs; None if not connected."""
+    """Rows of a source table for the mapped source IDs; None if not connected.
+
+    Only the columns in SOURCE_COLUMNS_READ are selected (least privilege).
+    """
     table = SOURCE_TABLES[table_name]
     try:
         with db.begin_nested():
             rows = (
                 db.execute(
-                    select(table).where(getattr(table.c, ref_column).in_(source_ids))
+                    select(*_columns(table, table_name)).where(
+                        getattr(table.c, ref_column).in_(source_ids)
+                    )
                 )
                 .mappings()
                 .all()

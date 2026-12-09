@@ -28,9 +28,21 @@ PACKAGE_SHA256 = "c88fb8ee48b001bf2d20eaefdeb413e85650f0b14308f716f5f36c5be1b644
 CUTOFF = datetime.fromisoformat("2026-09-06T23:59:59+07:00")
 
 
-def extract_source_package(archive: Path, destination: Path) -> Path:
+#: Delivered packages the publisher accepts: ZIP name -> (SHA-256, inclusive cutoff).
+KNOWN_PACKAGES = {
+    "SINTETIS-demo100-20261203.zip": (PACKAGE_SHA256, CUTOFF),
+    "SINTETIS-demo100-20261205.zip": (
+        "3f03f130d1a2eb39f7e3f9f49b56ec4f95982bed24ffd6b2d594ba4bafd94e56",
+        datetime.fromisoformat("2026-12-05T23:59:59+07:00"),
+    ),
+}
+
+
+def extract_source_package(
+    archive: Path, destination: Path, expected_sha256: str | None = None
+) -> Path:
     """Verify the delivered ZIP before reading; copy only 11 source members."""
-    if sha256(archive) != PACKAGE_SHA256:
+    if sha256(archive) != (expected_sha256 or PACKAGE_SHA256):
         raise ValueError("Demo ZIP checksum mismatch")
     expected = {"package/" + name for name in TABLES} | {
         "package/generation_manifest.json"
@@ -49,14 +61,24 @@ def extract_source_package(archive: Path, destination: Path) -> Path:
     return destination
 
 
-def run(session_factory, *, isolated_database: bool = False) -> dict:
-    """Load the pinned synthetic package and return verified persisted evidence.
+def run(
+    session_factory,
+    *,
+    isolated_database: bool = False,
+    package_name: str = PACKAGE.name,
+) -> dict:
+    """Load a pinned synthetic package and return verified persisted evidence.
 
+    ``package_name`` must be one of ``KNOWN_PACKAGES`` (pinned hash + cutoff).
     This is a retrospective development snapshot, not historical PIT evidence or
     identity approval. Importing this module never initializes API DB settings.
     """
     if isolated_database is not True:
         raise ValueError("Explicit isolated_database=True acknowledgement required")
+    if package_name not in KNOWN_PACKAGES:
+        raise ValueError("Unknown demo package; only pinned packages are accepted")
+    package = PACKAGE.with_name(package_name)
+    package_sha256, cutoff = KNOWN_PACKAGES[package_name]
 
     # Lazy imports: no ambient DATABASE_URL is used to choose the target.
     from sqlalchemy import func, select, text
@@ -120,7 +142,7 @@ def run(session_factory, *, isolated_database: bool = False) -> dict:
 
     with tempfile.TemporaryDirectory(prefix="synthetic-isolated-") as temp:
         root = Path(temp)
-        source = extract_source_package(PACKAGE, root / "package")
+        source = extract_source_package(package, root / "package", package_sha256)
         validation = BatchValidator().validate(source)
         if not validation.valid:
             raise ValueError(f"Invalid source package: {validation.to_dict()}")
@@ -174,8 +196,8 @@ def run(session_factory, *, isolated_database: bool = False) -> dict:
             raise ValueError(
                 "Rebuilt resolver mapping differs from persistent registry"
             )
-        profiles = build_profiles(source, resolution, CUTOFF, identity_mapping=mapping)
-        segments = build_segments(source, resolution, CUTOFF)
+        profiles = build_profiles(source, resolution, cutoff, identity_mapping=mapping)
+        segments = build_segments(source, resolution, cutoff)
         if {r["identity_status"] for r in profiles + segments} != {"PROVISIONAL"}:
             raise ValueError("Only PROVISIONAL demo snapshots may be published")
         published = publish_serving_snapshots(
@@ -243,7 +265,7 @@ def run(session_factory, *, isolated_database: bool = False) -> dict:
             **published,
             "source_counts": counts,
             "mapped_sources": len(mapping),
-            "zip_sha256": PACKAGE_SHA256,
+            "zip_sha256": package_sha256,
             "readback_verified": True,
             "repeat_policy": "REJECT_NONEMPTY_BEFORE_WRITES",
         }

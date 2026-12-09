@@ -1,5 +1,5 @@
 // MOCK-ONLY test data. Values are read at test time from the committed generator package
-// fixtures/demo_packages/SINTETIS-demo100-20261203.zip and reshaped into the exact response
+// fixtures/demo_packages/SINTETIS-demo100-20261205.zip and reshaped into the exact response
 // shapes of api/golden_customers.py (/customers/golden/page, /summary, /provenance).
 // No Neon/cloud access: these responses are what the API *would* serve for that batch.
 import { createHash } from 'node:crypto'
@@ -8,8 +8,8 @@ import { resolve } from 'node:path'
 import { inflateRawSync } from 'node:zlib'
 
 // Playwright runs from web/ (see playwright.config.ts); the package lives at repo root.
-const ZIP_PATH = resolve(process.cwd(), '../fixtures/demo_packages/SINTETIS-demo100-20261203.zip')
-export const ZIP_SHA256 = 'c88fb8ee48b001bf2d20eaefdeb413e85650f0b14308f716f5f36c5be1b6449d'
+const ZIP_PATH = resolve(process.cwd(), '../fixtures/demo_packages/SINTETIS-demo100-20261205.zip')
+export const ZIP_SHA256 = '3f03f130d1a2eb39f7e3f9f49b56ec4f95982bed24ffd6b2d594ba4bafd94e56'
 // Tables included in services/data/ingestion/contracts.py TABLES (compute_batch_id scope).
 const BATCH_TABLES = [
   'app_events.csv', 'branches.csv', 'catalogue_items.csv', 'consent_events.csv', 'crm_customers.csv',

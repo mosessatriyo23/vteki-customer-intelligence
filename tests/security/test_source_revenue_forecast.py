@@ -32,7 +32,7 @@ from services.data.ingestion.source_tables import SOURCE_TABLES
 
 ZIP = (
     Path(__file__).resolve().parents[2]
-    / "fixtures/demo_packages/SINTETIS-demo100-20261203.zip"
+    / "fixtures/demo_packages/SINTETIS-demo100-20261205.zip"
 )
 TX = SOURCE_TABLES["transactions"]
 FP = (

@@ -1,5 +1,5 @@
 // MOCK-ONLY: no Neon, cloud, or credentials. Golden rows, CRM names and branches come from
-// fixtures/demo_packages/SINTETIS-demo100-20261203.zip; the CHURN record values (score, band,
+// fixtures/demo_packages/SINTETIS-demo100-20261205.zip; the CHURN record values (score, band,
 // reason codes, model version, cutoff, calibration) come from the committed
 // fixtures/demo_packages/SINTETIS-churn-review79-20261203.zip. That package has no customer
 // overlap with demo100, so its first record is re-keyed onto a demo100 Golden ID; it carries no
@@ -22,7 +22,7 @@ const churnRecords = churnFiles
   .split('\n')
   .filter(Boolean)
   .map((line) => JSON.parse(line) as Record<string, any>)
-const demoFiles = unzip(readFileSync(resolve(process.cwd(), '../fixtures/demo_packages/SINTETIS-demo100-20261203.zip')))
+const demoFiles = unzip(readFileSync(resolve(process.cwd(), '../fixtures/demo_packages/SINTETIS-demo100-20261205.zip')))
 const branches = new Map(parseCsv(demoFiles.get('package/branches.csv')!.toString('utf8')).map((row) => [row.branch_code, row.branch_name]))
 const crm = new Map(parseCsv(demoFiles.get('package/crm_customers.csv')!.toString('utf8')).map((row) => [row.crm_customer_id, row]))
 

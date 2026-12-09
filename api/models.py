@@ -224,7 +224,7 @@ class IdentityReview(Base):
     correlation_id: Mapped[str | None] = mapped_column(
         String(128), nullable=True, index=True
     )
-    customer_code: Mapped[str] = mapped_column(String(32))
+    customer_code: Mapped[str] = mapped_column(String(64))
     full_name: Mapped[str] = mapped_column(String(128))
     flagged_reason: Mapped[str] = mapped_column(String(256))
     match_confidence: Mapped[float] = mapped_column()
@@ -390,7 +390,7 @@ class DecisionTrace(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     correlation_id: Mapped[str] = mapped_column(String(128), index=True)
-    customer_code: Mapped[str] = mapped_column(String(32), index=True)
+    customer_code: Mapped[str] = mapped_column(String(64), index=True)
     trigger_event: Mapped[str] = mapped_column(String(128))
     decision_output: Mapped[str] = mapped_column(String(256))
     step_logs: Mapped[list] = mapped_column(JSON)

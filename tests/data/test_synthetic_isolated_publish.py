@@ -46,6 +46,26 @@ def test_extracts_only_verified_source_files(tmp_path):
     assert not (source / "mapping.csv").exists()
 
 
+def test_refreshed_package_is_pinned_and_extracts_only_source_files(tmp_path):
+    from scripts.run_synthetic_isolated_publish import KNOWN_PACKAGES
+
+    name = "SINTETIS-demo100-20261205.zip"
+    digest, cutoff = KNOWN_PACKAGES[name]
+    assert cutoff.isoformat() == "2026-12-05T23:59:59+07:00"
+    source = extract_source_package(PACKAGE.with_name(name), tmp_path / "s", digest)
+    assert len(list(source.iterdir())) == 11
+    with pytest.raises(ValueError, match="checksum"):
+        extract_source_package(PACKAGE, tmp_path / "other", digest)
+
+
+def test_unknown_package_name_is_rejected_before_session_access():
+    def forbidden():
+        pytest.fail("must not open a database session")
+
+    with pytest.raises(ValueError, match="Unknown demo package"):
+        run(forbidden, isolated_database=True, package_name="other.zip")
+
+
 def test_traversal_rejected_even_with_matching_checksum(tmp_path, monkeypatch):
     import hashlib
 
