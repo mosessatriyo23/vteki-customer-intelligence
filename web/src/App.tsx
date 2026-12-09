@@ -39,6 +39,10 @@ import { GoldenSnapshotsPanel } from './GoldenSnapshotsPanel'
 import { GovernancePage, type GovernanceTab } from './components/GovernancePage'
 import { GoldenConsentSection } from './GoldenConsentSection'
 import { NudgeVersionsPanel } from './components/NudgeVersionsPanel'
+import { AudiencePreviewPanel } from './components/AudiencePreviewPanel'
+import { IngestionBatchStatusPanel } from './components/IngestionBatchStatusPanel'
+import { ForecastRunsPanel } from './components/ForecastRunsPanel'
+import { CampaignResultsPanel } from './components/CampaignResultsPanel'
 import { IdentityReviewQueuePanel } from './components/IdentityReviewQueuePanel'
 import { GoldenIdentityApproval } from './components/GoldenIdentityApproval'
 import { SourceRevenueForecastPanel } from './components/SourceRevenueForecast'
@@ -1122,6 +1126,7 @@ function App() {
   const canAccessModels = user.roles.some((role) => ['admin', 'analyst'].includes(role))
   // Mirrors api/forecasts.py SOURCE_FORECAST_ROLES (FRD 4.2: LP/RM has no forecast access).
   const canReadForecast = user.roles.some((role) => ['admin', 'analyst', 'campaign_manager'].includes(role))
+  const canViewIngestion = user.roles.some((role) => ['admin', 'analyst'].includes(role))
   const pendingReviewCount = reviews.filter((r) => r.status === 'Pending').length
   const pendingCampaignCount = campaigns.filter((c) => c.status === 'Pending approval').length
   const hasUnreadAlerts = pendingReviewCount > 0 || pendingCampaignCount > 0
@@ -1347,6 +1352,7 @@ function App() {
               onNavigate={(p) => setPage(p)}
             />
           )}
+          {page === 'customers' && canViewIngestion && <IngestionBatchStatusPanel token={token} />}
           {page === 'customers' && (
             <>
               <CustomerPage
@@ -1717,6 +1723,7 @@ function Dashboard({
         </div>
       </section>
       <SourceRevenueForecastPanel token={sessionToken} canRead={canReadForecast} onSessionExpired={onSessionExpired} />
+      <ForecastRunsPanel token={sessionToken} canRun={canReadForecast} />
 
       <section className="metric-grid" aria-label="Ringkasan data">
         <Metric
@@ -3405,6 +3412,8 @@ function CampaignPage({
         />
       )}
 
+      <AudiencePreviewPanel token={token} />
+      <CampaignResultsPanel token={token} campaigns={campaigns} />
       <section className="panel">
         <div className="data-table-wrap">
           <table className="campaign-table" style={{ minWidth: 780 }}>

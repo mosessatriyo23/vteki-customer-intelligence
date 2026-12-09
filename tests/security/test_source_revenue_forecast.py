@@ -233,7 +233,9 @@ def test_method_selection_and_projection_follow_backtest(api, dataset):
     assert [p["horizon"] for p in body["projections"]] == [1, 2, 3]
     assert body["projections"][0]["month"] > body["input_window"]["to"]
     assert body["scenario"] is None
-    assert body["segments"]["status"] == "NOT_AVAILABLE"
+    # Segmen kini tersedia (lifecycle terkini). Kontrak lama NOT_AVAILABLE sudah diganti.
+    assert body["segments"]["status"] == "AVAILABLE"
+    assert body["segments"]["reconciliation"]["matches_company_total"] is True
     assert any("bukan laba" in line for line in body["limitations"])
 
 

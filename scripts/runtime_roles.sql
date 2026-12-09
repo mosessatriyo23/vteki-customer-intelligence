@@ -208,3 +208,9 @@ FROM vteki_api_runtime;
 
 REVOKE CREATE ON SCHEMA core, act, gov, ml, msr, stg
 FROM vteki_worker_runtime;
+
+-- Item #8: forecast disimpan utuh (append-only) dan outcome kampanye nyata.
+GRANT SELECT, INSERT ON msr.forecast_runs TO vteki_api_runtime;
+GRANT SELECT, INSERT ON msr.campaign_outcomes TO vteki_api_runtime;
+GRANT USAGE ON SEQUENCE msr.forecast_runs_id_seq TO vteki_api_runtime;
+GRANT USAGE ON SEQUENCE msr.campaign_outcomes_id_seq TO vteki_api_runtime;
