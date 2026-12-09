@@ -114,6 +114,30 @@ GRANT SELECT (batch_id, schema_version, seed, as_of_date, manifest_payload,
               table_checksums, status, row_counts, published_at)
     ON stg.ingestion_batches TO vteki_api_runtime;
 
+-- NBA / nudge source loaders (api/decision_inputs.py SOURCE_COLUMNS_READ).
+-- Exact columns only: consent/case/membership status and timestamps, join date,
+-- branch and catalogue attributes, and item lines' item codes. No phone, email,
+-- address, capture source or raw payload. Rows are scoped in the API by the
+-- approved Golden -> source mapping, not by the database.
+GRANT SELECT (source_consent_id, source_customer_ref, purpose, channel_code,
+              state, captured_at, expires_at)
+    ON source.consent_events TO vteki_api_runtime;
+GRANT SELECT (source_case_id, source_customer_ref, category, severity, status,
+              opened_at, closed_at)
+    ON source.service_cases TO vteki_api_runtime;
+GRANT SELECT (join_date, preferred_branch_code)
+    ON source.crm_customers TO vteki_api_runtime;
+GRANT SELECT (source_customer_ref, expires_at)
+    ON source.membership_events TO vteki_api_runtime;
+GRANT SELECT (source_transaction_id)
+    ON source.transactions TO vteki_api_runtime;
+GRANT SELECT (source_transaction_id, item_code)
+    ON source.transaction_items TO vteki_api_runtime;
+GRANT SELECT (item_code, item_type, category, availability_flag, status)
+    ON source.catalogue_items TO vteki_api_runtime;
+GRANT SELECT (branch_code, branch_name)
+    ON source.branches TO vteki_api_runtime;
+
 -- Worker schema access for campaign execution and Moses score reads.
 GRANT USAGE ON SCHEMA core, act, gov, ml, msr, stg TO vteki_worker_runtime;
 

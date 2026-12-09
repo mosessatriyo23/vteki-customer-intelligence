@@ -373,9 +373,54 @@ jobs:
                               f"FAILED: vteki_api has table-wide {privilege} on {table}"
                           )
                   print(f"PASS: vteki_api column-scoped forecast read on {table}")
+              # NBA / nudge loaders: exact column SELECT. Mirrors
+              # api/decision_inputs.py SOURCE_COLUMNS_READ (synced by
+              # tests/security/test_source_column_grants.py).
+              nba_columns = {
+                  "consent_events": (
+                      "source_consent_id", "source_customer_ref", "purpose",
+                      "channel_code", "state", "captured_at", "expires_at",
+                  ),
+                  "service_cases": (
+                      "source_case_id", "source_customer_ref", "category",
+                      "severity", "status", "opened_at", "closed_at",
+                  ),
+                  "crm_customers": (
+                      "crm_customer_id", "full_name", "join_date",
+                      "preferred_branch_code",
+                  ),
+                  "membership_events": ("source_customer_ref", "expires_at"),
+                  "transactions": ("source_transaction_id", "source_customer_ref"),
+                  "transaction_items": ("source_transaction_id", "item_code"),
+                  "catalogue_items": (
+                      "item_code", "item_type", "category", "availability_flag",
+                      "status",
+                  ),
+                  "branches": ("branch_code", "branch_name"),
+              }
+              for name, columns in nba_columns.items():
+                  table = f"source.{name}"
+                  for column in columns:
+                      if not connection.execute(
+                          "SELECT has_column_privilege('vteki_api', %s, %s, 'SELECT')",
+                          (table, column),
+                      ).fetchone()[0]:
+                          raise SystemExit(f"FAILED: vteki_api SELECT {table}.{column}")
+                  if connection.execute(
+                      "SELECT has_table_privilege('vteki_api', %s, 'SELECT')",
+                      (table,),
+                  ).fetchone()[0]:
+                      raise SystemExit(f"FAILED: vteki_api has table-wide SELECT on {table}")
+                  print(f"PASS: vteki_api column-scoped NBA read on {table}")
               for table, column in (
                   ("source.crm_customers", "phone_raw"),
                   ("source.crm_customers", "email_raw"),
+                  ("source.crm_customers", "birth_month"),
+                  ("source.crm_customers", "gender"),
+                  ("source.crm_customers", "city"),
+                  ("source.crm_customers", "member_code"),
+                  ("source.consent_events", "capture_source"),
+                  ("source.membership_events", "member_code"),
                   ("stg.ingestion_raw_rows", "payload"),
               ):
                   if connection.execute(
