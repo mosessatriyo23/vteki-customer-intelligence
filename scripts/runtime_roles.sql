@@ -152,6 +152,14 @@ GRANT SELECT ON
     ml.prediction_review_records
 TO vteki_worker_runtime;
 
+-- Worker resolves approved Golden Customer references for campaign execution
+-- (api.decision_inputs.load_approved_customer_golden_refs). Read-only, two tables.
+GRANT USAGE ON SCHEMA identity TO vteki_worker_runtime;
+GRANT SELECT ON
+    identity.golden_customers,
+    identity.source_identity_mapping
+TO vteki_worker_runtime;
+
 -- Worker checks contact frequency and persists contacts produced by simulation.
 GRANT SELECT, INSERT ON act.campaign_contact_history TO vteki_worker_runtime;
 

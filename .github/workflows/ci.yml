@@ -269,6 +269,37 @@ jobs:
                           'vteki_worker', 'core.users', 'SELECT'
                       )
                   """,
+                  "Worker can resolve approved Golden identities": """
+                      SELECT has_schema_privilege(
+                          'vteki_worker', 'identity', 'USAGE'
+                      )
+                      AND has_table_privilege(
+                          'vteki_worker', 'identity.golden_customers', 'SELECT'
+                      )
+                      AND has_table_privilege(
+                          'vteki_worker', 'identity.source_identity_mapping', 'SELECT'
+                      )
+                  """,
+                  "Worker identity access stays read-only and narrow": """
+                      SELECT NOT has_schema_privilege(
+                          'vteki_worker', 'identity', 'CREATE'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_worker', 'identity.registry_versions', 'SELECT'
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM information_schema.role_table_grants
+                          WHERE grantee IN ('vteki_worker', 'vteki_worker_runtime')
+                            AND table_schema = 'identity'
+                            AND (
+                                privilege_type <> 'SELECT'
+                                OR table_name NOT IN (
+                                    'golden_customers',
+                                    'source_identity_mapping'
+                                )
+                            )
+                      )
+                  """,
                   "Worker can read reviewed Moses scores": """
                       SELECT has_table_privilege(
                           'vteki_worker', 'ml.prediction_review_runs', 'SELECT'
