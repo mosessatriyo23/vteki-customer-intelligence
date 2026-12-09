@@ -2362,7 +2362,8 @@ function CustomerPage({
       .goldenLatestPredictions(token, pagedGoldenIds)
       .then((states) => {
         if (!active) return
-        setPredictions((prev) => ({ ...prev, ...Object.fromEntries(states.map((state) => [state.golden_customer_id, state])) }))
+        const byId = new Map(Array.isArray(states) ? states.map((state) => [state.golden_customer_id, state]) : [])
+        setPredictions((prev) => ({ ...prev, ...Object.fromEntries(pagedGoldenIds.map((id) => [id, byId.get(id) ?? null])) }))
       })
       .catch((failure: unknown) => {
         if (!active) return
