@@ -1,5 +1,5 @@
 // MOCK-ONLY: no Neon, cloud, or credentials. The /api/forecasts/revenue body is an
-// independent re-derivation from fixtures/demo_packages/SINTETIS-demo100-20261203.zip
+// independent re-derivation from fixtures/demo_packages/SINTETIS-demo100-20261205.zip
 // (see generatorZip.ts revenueForecastFromZip); expected numbers are computed here too.
 import { expect, test, type Page } from '@playwright/test'
 import { loadGeneratorPackage, revenueForecastFromZip, standardMockResponse } from './generatorZip'

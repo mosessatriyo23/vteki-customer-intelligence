@@ -1,6 +1,6 @@
 // MOCK-ONLY: no Neon, cloud, or credentials. Every /api response is mocked with the exact
 // shapes of api/golden_customers.py; all values are derived at test time from
-// fixtures/demo_packages/SINTETIS-demo100-20261203.zip (see e2e/generatorZip.ts).
+// fixtures/demo_packages/SINTETIS-demo100-20261205.zip (see e2e/generatorZip.ts).
 import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
 import { apiRow, loadGeneratorPackage, pageFor, summaryFor, ZIP_SHA256, type GoldenRow } from './generatorZip'
@@ -131,7 +131,7 @@ const pagination = (page: Page) => page.locator('.customer-layout .pagination-ba
 test.describe('Customer 360 — generator dataset (mock-only, values from generator ZIP)', () => {
   test('generator ZIP is the pinned package', () => {
     expect(pkg.zipSha256).toBe(ZIP_SHA256)
-    expect(pkg.batchId).toBe('96c661afeeadbafd9e892ef0c271e30beac5f5d4ca9dbafc962e5f4d2a43d1ea')
+    expect(pkg.batchId).toBe('159972783102139e427e8c3d86c4a398f750e56a866a043e934e90b4d9a09345')
     expect(pkg.rows.length).toBe(pkg.evidence.profiles)
   })
 

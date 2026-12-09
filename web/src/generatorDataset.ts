@@ -1,14 +1,14 @@
 // Pinned scope of the user's generator dataset served from Neon.
-// Source: fixtures/demo_packages/SINTETIS-demo100-20261203.zip
-//   ZIP SHA256 c88fb8ee48b001bf2d20eaefdeb413e85650f0b14308f716f5f36c5be1b6449d
+// Source: fixtures/demo_packages/SINTETIS-demo100-20261205.zip
+//   ZIP SHA256 3f03f130d1a2eb39f7e3f9f49b56ec4f95982bed24ffd6b2d594ba4bafd94e56
 //   batch id = PostgresIngestionLoader.compute_batch_id(package/generation_manifest.json)
-//   (services/data/ingestion/pg_loader.py), recomputed offline 2026-12-08.
+//   (services/data/ingestion/pg_loader.py), recomputed offline 2026-12-09.
 // Scope metadata only: never customer rows, counts, or scores.
 // The pin is GLOBAL: every Golden read in the web app (Dashboard Golden panel, Customer 360
 // list/page/summary, GoldenSnapshotsPanel) is restricted to this batch via api.ts goldenParams.
 // Rows from any other batch are rejected by the validators below. Changing datasets means
 // changing this one constant.
-export const GENERATOR_BATCH_ID = '96c661afeeadbafd9e892ef0c271e30beac5f5d4ca9dbafc962e5f4d2a43d1ea'
+export const GENERATOR_BATCH_ID = '159972783102139e427e8c3d86c4a398f750e56a866a043e934e90b4d9a09345'
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value)
