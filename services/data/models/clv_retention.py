@@ -52,8 +52,8 @@ def _mapping(resolution: Path) -> dict[str, str]:
 
 def qualifying_transactions(
     inbound: Path, resolution: Path
-) -> list[tuple[str, datetime]]:
-    """(golden id, moment) of deduplicated COMPLETED/PARTIAL_REFUND POS rows."""
+) -> list[tuple[str, datetime, int]]:
+    """(golden id, moment, actual_revenue) of deduplicated qualifying rows."""
     mapping = _mapping(resolution)
     seen, events = set(), []
     for row in read(Path(inbound) / "transactions.csv"):
@@ -67,7 +67,11 @@ def qualifying_transactions(
             continue
         seen.add(fingerprint)
         events.append(
-            (mapping[ref], datetime.fromisoformat(row["transaction_datetime"]))
+            (
+                mapping[ref],
+                datetime.fromisoformat(row["transaction_datetime"]),
+                int(row["actual_revenue"]),
+            )
         )
     return events
 
@@ -136,7 +140,7 @@ def build_retention_table(
     segments = build_segments(inbound, resolution, cutoff)
     lifecycle = {r["golden_customer_id"]: r["lifecycle"] for r in segments}
     purchases = qualifying_transactions(inbound, resolution)
-    retained = {g for g, t in purchases if cutoff < t <= end and g in lifecycle}
+    retained = {g for g, t, _ in purchases if cutoff < t <= end and g in lifecycle}
     active = retained | {
         g
         for g, t in _other_activity(inbound, resolution)

@@ -80,7 +80,7 @@ def test_table_counts_every_customer_once_and_rates_match_transactions(generated
     end = datetime.fromisoformat("2026-12-05T23:59:59+07:00")
     future = {
         golden
-        for golden, moment in qualifying_transactions(inbound, resolution)
+        for golden, moment, _ in qualifying_transactions(inbound, resolution)
         if HISTORICAL < moment <= end
     }
     assert sum(cell["retained"] for cell in segments.values()) == len(
