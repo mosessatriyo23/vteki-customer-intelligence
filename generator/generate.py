@@ -556,10 +556,14 @@ def transaction_dates(
                 day = min(rng.integer(1, 29), 28)
                 moment = datetime(year, month, day, tzinfo=start.tzinfo)
                 if start <= moment <= end:
-                    dates.extend(
+                    # Draw every jitter as before, then drop burst dates that would
+                    # land after the inclusive as-of end. Outputs that never had such
+                    # dates (e.g. as-of 2026-09-06) stay byte-identical.
+                    burst = [
                         moment + timedelta(days=rng.integer(5))
                         for _ in range(rng.integer(2, 5))
-                    )
+                    ]
+                    dates.extend(value for value in burst if value <= end)
     elif trajectory == "NEW":
         activation = start + timedelta(days=int(span_days * 0.55))
         cursor = activation

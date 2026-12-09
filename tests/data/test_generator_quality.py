@@ -220,6 +220,40 @@ class GeneratorQualityTests(unittest.TestCase):
                         all(r[ref] in customers for r in rows(inbound / name))
                     )
 
+    def test_early_december_as_of_keeps_seasonal_jitter_inside_window(self):
+        # SEASONAL December bursts used to jitter past an early-December as-of.
+        from services.data.ingestion.validator import BatchValidator
+
+        with tempfile.TemporaryDirectory() as directory:
+            inbound = Path(directory) / "inbound"
+            result = subprocess.run(
+                [
+                    sys.executable,
+                    str(GENERATOR),
+                    "--as-of-date",
+                    "2026-12-05",
+                    "--customers",
+                    "300",
+                    "--output-dir",
+                    str(inbound),
+                    "--ground-truth-dir",
+                    str(Path(directory) / "truth"),
+                ],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            end = datetime.fromisoformat("2026-12-05T23:59:59+07:00")
+            late = [
+                r["transaction_datetime"]
+                for r in rows(inbound / "transactions.csv")
+                if datetime.fromisoformat(r["transaction_datetime"]) > end
+            ]
+            self.assertEqual(late, [])
+            report = BatchValidator().validate(inbound)
+            self.assertTrue(report.valid, report.errors)
+
     def test_audit_detects_corruption_even_with_updated_manifest_checksum(self):
         with tempfile.TemporaryDirectory() as directory:
             inbound, truth, manifest = self.generate(Path(directory) / "case", 20)
