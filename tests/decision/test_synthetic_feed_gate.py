@@ -95,6 +95,35 @@ def test_gate_is_always_closed_in_production(production_env):
     assert synthetic_feed_enabled(env=env) is False
 
 
+OVERRIDE = {"VTEKI_ALLOW_SYNTHETIC_DEMO_IN_PRODUCTION": "true"}
+
+
+@pytest.mark.parametrize(
+    "production_env", [{"APP_ENV": "production"}, {"VERCEL_ENV": "production"}]
+)
+def test_owner_override_opens_gate_in_production_only_with_demo_flag(production_env):
+    assert synthetic_feed_enabled(env={**ON, **production_env, **OVERRIDE}) is True
+    assert (
+        synthetic_feed_enabled(
+            env={"VTEKI_ALLOW_SYNTHETIC_DEMO": "true", **production_env, **OVERRIDE}
+        )
+        is True
+    )
+    # The override alone never opens the gate.
+    assert synthetic_feed_enabled(env={**production_env, **OVERRIDE}) is False
+    assert synthetic_feed_enabled(env=OVERRIDE) is False
+
+
+@pytest.mark.parametrize("value", ["", "false", "1", "yes", "TRUE "])
+def test_override_requires_explicit_true(value):
+    env = {**ON, "VERCEL_ENV": "production", PRODUCTION_OVERRIDE: value}
+    expected = value.strip().lower() == "true"
+    assert synthetic_feed_enabled(env=env) is expected
+
+
+PRODUCTION_OVERRIDE = "VTEKI_ALLOW_SYNTHETIC_DEMO_IN_PRODUCTION"
+
+
 def test_loader_returns_simulated_k10_document_when_gate_open(db):
     golden_id = str(uuid4())
     _map(db, golden_id, "CRM-SYN-1")
