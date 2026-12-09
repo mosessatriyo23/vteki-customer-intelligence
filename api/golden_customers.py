@@ -1,11 +1,10 @@
 """Read-only versioned Golden Customer serving API (not core demo customers)."""
 
-import re
 from datetime import datetime, timezone
-from typing import Literal
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import BigInteger, cast, func, literal, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -567,15 +566,18 @@ def _can_read_models(user: User) -> bool:
 
 @router.get("/latest-predictions")
 def golden_latest_predictions(
-    golden_id: list[str] = Query(default=[], max_length=200),
+    golden_id: list[
+        Annotated[
+            str,
+            StringConstraints(min_length=1, max_length=36, pattern=GOLDEN_ID_PATTERN),
+        ]
+    ] = Query(default=[], max_length=200),
     db: Session = Depends(get_db),
     user: User = Depends(require_roles(*READ_ROLES)),
 ) -> list[dict]:
     """Latest approved CHURN state for a page of Golden IDs (C360 table column)."""
+    # Format is validated by the query schema, so bad IDs get the standard 422.
     ids = list(dict.fromkeys(golden_id))
-    for value in ids:
-        if not value or len(value) > 36 or not re.match(GOLDEN_ID_PATTERN, value):
-            raise HTTPException(status_code=422, detail="Invalid golden_id")
     if not _can_read_models(user):
         return [restricted(value) for value in ids]
     now = datetime.now(timezone.utc)

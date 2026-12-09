@@ -292,7 +292,7 @@ def test_save_refuses_blocked_draft_and_non_draft_campaign(ctx):
         f"/campaigns/{campaign_id}/nudge-draft", headers=headers["admin"]
     )
     assert blocked.status_code == 409
-    assert blocked.json()["detail"]["reason"] == "CONSENT_UNAVAILABLE"
+    assert blocked.json()["detail"] == "Nudge draft blocked: CONSENT_UNAVAILABLE"
     with factory.begin() as db:
         db.get(Campaign, campaign_id).status = "PendingApproval"
     _consent(factory, "OPT_IN")

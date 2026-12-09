@@ -191,7 +191,12 @@ def save_campaign_nudge(
         )
     preview = build_preview(db, campaign)
     if preview["status"] != STATUS_GENERATED_DRAFT:
-        raise HTTPException(status_code=409, detail=preview)
+        # Keep the documented string detail; the full blocked preview is
+        # available from /nudge-preview.
+        raise HTTPException(
+            status_code=409,
+            detail=f"Nudge draft blocked: {preview.get('reason') or preview['status']}",
+        )
     campaign.message_draft = preview["body"]
     record_audit_event(
         db,
