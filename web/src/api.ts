@@ -238,6 +238,53 @@ export type ApiForecast = {
   reason: string
 }
 
+// api/customer_prediction.py: latest CHURN record of a reviewed AND usage-approved run.
+export type ApiLatestPrediction = {
+  golden_customer_id: string
+  status: 'SCORED' | 'NOT_SCORED' | 'RESTRICTED'
+  reason: 'NO_APPROVED_RUN' | 'NOT_IN_RUN' | 'EXPIRED' | 'INSUFFICIENT_ROLE' | null
+  run_id?: number
+  model_version?: string
+  cutoff_at?: string
+  valid_until?: string
+  validity_days?: number
+  churn_score?: number | null
+  churn_band?: string | null
+  reason_codes?: string[]
+  reason_texts?: string[]
+  contract_status?: string
+  calibration_version?: string | null
+  score_is_calibrated?: boolean
+  propensity_purchase?: number | null
+  propensity_renew?: number | null
+  lifecycle_stage?: string | null
+  clv_amount?: number | null
+  clv_tier?: string | null
+  clv_tier_frd?: string | null
+  clv_fields?: Record<string, string | number | null>
+  is_simulated?: boolean
+}
+
+// api/campaign_nudge.py: template-only draft (no LLM) rebuilt server-side from DB facts.
+export type ApiNudgePreview = {
+  campaign_id: number
+  channel: string
+  action_id: string | null
+  golden_customer_id: string | null
+  status: string
+  reason: string | null
+  detail: string
+  body: string | null
+  variables_used: Record<string, string>
+  missing_facts: string[]
+  violations: Array<{ rule_id: string; description: string }>
+  inputs: Record<string, unknown>
+  requires_human_approval: boolean
+  generator: string
+  escalation?: string | null
+  saved?: boolean
+}
+
 async function request<T>(path: string, token?: string | null, init: RequestInit = {}): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
@@ -314,6 +361,14 @@ export const api = {
       return summary
     }),
   goldenProvenance: (token: string, goldenId: string) => request<Record<string, unknown>>(`/customers/golden/${encodeURIComponent(goldenId)}/provenance`, token),
+  goldenLatestPrediction: (token: string, goldenId: string) => request<ApiLatestPrediction>(`/customers/golden/${encodeURIComponent(goldenId)}/latest-prediction`, token),
+  goldenLatestPredictions: (token: string, goldenIds: string[]) => {
+    const params = new URLSearchParams()
+    for (const id of goldenIds) params.append('golden_id', id)
+    return request<ApiLatestPrediction[]>(`/customers/golden/latest-predictions?${params.toString()}`, token)
+  },
+  campaignNudgePreview: (token: string, id: number) => request<ApiNudgePreview>(`/campaigns/${id}/nudge-preview`, token, { method: 'POST' }),
+  saveCampaignNudge: (token: string, id: number) => request<ApiNudgePreview>(`/campaigns/${id}/nudge-draft`, token, { method: 'POST' }),
   customerProvenance: (token: string, id: number) => request<Record<string, unknown>>(`/customers/${id}/provenance`, token),
   campaigns: (token: string) => request<ApiCampaign[]>('/campaigns', token),
   createCampaign: (token: string, payload: { name: string; target_segment: string; channel: string; message_draft: string; nba_decision_id?: number | null }) => request<ApiCampaign>('/campaigns', token, { method: 'POST', body: JSON.stringify(payload) }),

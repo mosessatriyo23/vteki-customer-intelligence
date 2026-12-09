@@ -47,7 +47,9 @@ import type {
   ApiForecast,
   ApiGoldenCustomer,
   ApiGoldenSummary,
+  ApiLatestPrediction,
   ApiModelPredictionRecord,
+  ApiNudgePreview,
   ApiModelPredictionRun,
   ApiMonitoringMetrics,
   ApiReview,
@@ -578,12 +580,114 @@ function describeNbaReason(decision: Decision): string {
 }
 
 function formatMeasurementValue(value: unknown, status?: unknown): string {
-  if (String(status ?? '').toUpperCase() === 'AWAITING_OUTCOMES' || value === null || value === undefined) return 'Kosong'
+  if (String(status ?? '').toUpperCase() === 'AWAITING_OUTCOMES') return 'Menunggu hasil (AWAITING_OUTCOMES)'
+  if (value === null || value === undefined) return 'Belum tersedia'
   return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('id-ID') : String(value)
 }
 
 function formatPersistedCount(value: unknown): string {
-  return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('id-ID') : 'Kosong'
+  return typeof value === 'number' && Number.isFinite(value) ? value.toLocaleString('id-ID') : 'belum tercatat'
+}
+
+function isAwaitingOutcomes(status: unknown): boolean {
+  return String(status ?? '').toUpperCase() === 'AWAITING_OUTCOMES'
+}
+
+// Attribution (FR uplift): what is missing before incremental revenue can be computed.
+const ATTRIBUTION_AWAITING_TEXT =
+  'AWAITING_OUTCOMES: atribusi belum dapat dihitung. Dibutuhkan (1) data paparan/exposure pesan simulasi per pelanggan, ' +
+  '(2) data konversi (transaksi) dalam jendela konversi kampanye 30 hari (K-08/K-09), dan (3) grup holdout/control yang ' +
+  'tidak menerima pesan sebagai pembanding. Nilai inkremental muncul setelah ketiganya tersedia; tidak ada angka contoh.'
+
+function AttributionStatusNote({ status }: { status: unknown }) {
+  const code = String(status ?? '').toUpperCase()
+  if (code === 'AWAITING_OUTCOMES') {
+    return (
+      <small className="attribution-status-note" data-status="AWAITING_OUTCOMES">
+        {ATTRIBUTION_AWAITING_TEXT}
+      </small>
+    )
+  }
+  if (code === 'CONTROL_GROUP_EMPTY') {
+    return (
+      <small className="attribution-status-note" data-status="CONTROL_GROUP_EMPTY">
+        CONTROL_GROUP_EMPTY: grup holdout/control kosong, sehingga uplift tidak dapat dibandingkan.
+      </small>
+    )
+  }
+  return null
+}
+
+// Exact NBA reason codes (services/decision/nba/serving.py + engine.py) in Indonesian.
+const NBA_REASON_CODE_LABELS: Record<string, string> = {
+  SCORE_ROW_MISSING: 'Belum ada baris skor model untuk pelanggan ini.',
+  MODEL_RUN_NOT_REVIEWED: 'Run model belum direview.',
+  MODEL_RUN_REVIEWED_BY_SUBMITTER: 'Review tidak sah: reviewer sama dengan pengirim model.',
+  MODEL_USAGE_NOT_APPROVED: 'Run model sudah direview tetapi belum disetujui untuk dipakai.',
+  SCORE_FIELDS_INCOMPLETE: 'Field skor wajib (churn, propensity, CLV, lifecycle) belum lengkap.',
+  SCORE_VALUES_INVALID: 'Nilai skor di luar rentang yang sah.',
+  SCORE_CONTRACT_NOT_SERVING: 'Status kontrak skor bukan untuk serving (mis. SCHEMA_PARTIAL).',
+  SCORE_EXPIRED: 'Skor lewat masa berlaku 30 hari sejak cutoff.',
+  SCORE_CUSTOMER_MISMATCH: 'ID pelanggan pada skor tidak cocok.',
+  INPUT_SOURCE_UNAVAILABLE: 'Sebagian sumber data keputusan belum tersedia.',
+  OPT_OUT_SUPPRESSED: 'Pelanggan menolak dihubungi (opt-out).',
+  FREQ_CAP_SUPPRESSED: 'Batas frekuensi kontak sudah tercapai.',
+  ALL_CANDIDATES_BLOCKED: 'Semua aksi kandidat terblokir aturan kelayakan.',
+  BELOW_MIN_EV: 'Nilai harapan semua aksi di bawah ambang minimum.',
+}
+
+function nbaReasonCodes(decision: Decision): Array<{ code: string; label: string }> {
+  const codes = [decision.scoreUnavailableReason, decision.noActionReason].filter(
+    (code, index, all): code is string => typeof code === 'string' && code !== '' && all.indexOf(code) === index,
+  )
+  return codes.map((code) => ({ code, label: NBA_REASON_CODE_LABELS[code] ?? 'Kode alasan dari API.' }))
+}
+
+const PREDICTION_REASON_LABELS: Record<string, string> = {
+  NO_APPROVED_RUN: 'belum ada run CHURN yang direview dan disetujui untuk dipakai',
+  NOT_IN_RUN: 'pelanggan tidak ada di run CHURN yang disetujui',
+  EXPIRED: 'skor lewat masa berlaku 30 hari sejak cutoff',
+  INSUFFICIENT_ROLE: 'peran Anda tidak memiliki akses data model',
+}
+
+function predictionReasonLabel(prediction: ApiLatestPrediction | null | undefined): string {
+  if (!prediction) return 'status skor belum dapat dimuat'
+  if (prediction.status === 'SCORED') return 'run yang disetujui tidak memuat tier CLV FRD'
+  return PREDICTION_REASON_LABELS[prediction.reason ?? ''] ?? 'status skor tidak dikenal'
+}
+
+function formatProbability(value: number | null | undefined): string | null {
+  return typeof value === 'number' && Number.isFinite(value)
+    ? value.toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 3 })
+    : null
+}
+
+function clvField(prediction: ApiLatestPrediction | null | undefined, pattern: RegExp): string | null {
+  const fields = prediction?.clv_fields ?? {}
+  const key = Object.keys(fields).sort().find((name) => pattern.test(name))
+  const value = key ? fields[key] : null
+  return value === null || value === undefined || value === '' ? null : String(value)
+}
+
+function clvTierLabel(prediction: ApiLatestPrediction | null | undefined): string | null {
+  if (prediction?.status !== 'SCORED' || !prediction.clv_tier_frd) return null
+  const amount = typeof prediction.clv_amount === 'number' ? ` · ${formatIdr(prediction.clv_amount)}` : ''
+  return `${prediction.clv_tier_frd}${amount}`
+}
+
+const NUDGE_REASON_LABELS: Record<string, string> = {
+  NO_NBA_DECISION: 'Kampanye tidak berasal dari rekomendasi NBA; draf personal butuh satu pelanggan target dari NBA.',
+  NO_PROMOTION_ACTION: 'Aksi NBA ini tidak memiliki template pesan otomatis.',
+  NO_TARGET_CUSTOMER: 'Kampanye belum memiliki pelanggan target.',
+  IDENTITY_NOT_APPROVED: 'Golden ID pelanggan belum disetujui; fakta pesan tidak boleh dipakai.',
+  CONSENT_UNAVAILABLE: 'Data izin kontak (consent K-10) tidak tersedia; draf tidak dibuat (fail-closed).',
+  CHANNEL_NOT_CONSENTED: 'Pelanggan tidak memberi izin untuk kanal kampanye ini.',
+  CATALOGUE_UNAVAILABLE: 'Katalog produk belum tersambung; kesesuaian aksi tidak dapat diperiksa.',
+  ACTION_NOT_SUITABLE: 'Katalog aktif tidak mendukung aksi ini untuk pelanggan tersebut.',
+  DRAFT_REJECTED_MISSING_FACTS: 'Fakta wajib template belum tersedia di sumber data.',
+  MESSAGE_BLOCKED_BY_GUARDRAIL: 'Draf diblokir Safety Scanner.',
+  CHANNEL_NOT_ALLOWED: 'Kanal kampanye tidak diizinkan untuk aksi ini.',
+  NO_TEMPLATE_FOR_ACTION: 'Aksi ini tidak memiliki template pesan otomatis.',
 }
 
 function App() {
@@ -1277,6 +1381,11 @@ function App() {
           )}
           {page === 'campaigns' && (
             <CampaignPage
+              token={token}
+              onNudgeSaved={() => {
+                void refreshWorkspace(token, user.roles)
+                setNotice('Draf nudge tersimpan pada kampanye. Persetujuan manusia tetap diperlukan.')
+              }}
               campaigns={campaigns}
               canManage={canManageCampaigns}
               onNew={() => {
@@ -1791,6 +1900,7 @@ function Dashboard({
                     Teramati: <b>{formatMeasurementValue(item.observed, item.measurement_status ?? item.status)}</b> · Inkremental:{' '}
                     <b>{formatMeasurementValue(item.incremental, item.measurement_status ?? item.status)}</b>
                   </small>
+                  <AttributionStatusNote status={item.measurement_status ?? item.status} />
                 </div>
               ))}
             </div>
@@ -2241,6 +2351,49 @@ function CustomerPage({
   const rangeStart = rowCount === 0 ? 0 : safePage * pageSize + 1
   const rangeEnd = Math.min(rowCount, safePage * pageSize + pagedRows.length)
 
+  // Churn/CLV state per visible Golden ID (null = could not be loaded; absent = loading).
+  const [predictions, setPredictions] = useState<Record<string, ApiLatestPrediction | null>>({})
+  const pagedGoldenIds = [...new Set(pagedRows.map((row) => row.goldenCustomerId).filter((id): id is string => Boolean(id)))]
+  const pagedGoldenKey = pagedGoldenIds.join(',')
+  useEffect(() => {
+    if (!pagedGoldenIds.length) return
+    let active = true
+    api
+      .goldenLatestPredictions(token, pagedGoldenIds)
+      .then((states) => {
+        if (!active) return
+        setPredictions((prev) => ({ ...prev, ...Object.fromEntries(states.map((state) => [state.golden_customer_id, state])) }))
+      })
+      .catch((failure: unknown) => {
+        if (!active) return
+        if (failure instanceof ApiError && failure.status === 401) onSessionExpired()
+        setPredictions((prev) => ({ ...prev, ...Object.fromEntries(pagedGoldenIds.map((id) => [id, null])) }))
+      })
+    return () => {
+      active = false
+    }
+  }, [token, pagedGoldenKey])
+
+  const selectedGoldenId = selected?.goldenCustomerId ?? null
+  const selectedPredictionKnown = selectedGoldenId !== null && selectedGoldenId in predictions
+  useEffect(() => {
+    if (!selectedGoldenId || selectedPredictionKnown || pagedGoldenIds.includes(selectedGoldenId)) return
+    let active = true
+    api
+      .goldenLatestPrediction(token, selectedGoldenId)
+      .then((state) => {
+        if (active) setPredictions((prev) => ({ ...prev, [selectedGoldenId]: state }))
+      })
+      .catch((failure: unknown) => {
+        if (!active) return
+        if (failure instanceof ApiError && failure.status === 401) onSessionExpired()
+        setPredictions((prev) => ({ ...prev, [selectedGoldenId]: null }))
+      })
+    return () => {
+      active = false
+    }
+  }, [token, selectedGoldenId, selectedPredictionKnown, pagedGoldenKey])
+
   useEffect(() => {
     if (searchLoading || rows.length === 0) return
     const selectedStillInRows =
@@ -2540,8 +2693,9 @@ function CustomerPage({
           </div>
 
           <p className="data-note" style={{ margin: '0 0 12px' }}>
-            Tier CLV belum dihitung (belum ada run CLV). {CLV_SCOPE_NOTE}. Pendapatan teramati adalah retained revenue
-            hingga cutoff, bukan CLV.
+            Churn band dan Tier CLV hanya dari run CHURN yang sudah direview dan disetujui untuk dipakai; tanpa itu
+            ditulis "Belum diskor" / "Belum dihitung" beserta alasannya. {CLV_SCOPE_NOTE}. Pendapatan teramati adalah
+            retained revenue hingga cutoff, bukan CLV.
           </p>
           {searchLoading && (
             <div className="sync-note" role="status" style={{ margin: '0 0 12px' }}>
@@ -2561,7 +2715,7 @@ function CustomerPage({
               </button>
             </div>
           ) : pagedRows.length > 0 ? (
-            <CustomerTable rows={pagedRows} onSelect={onSelect} selectedId={selected?.id} />
+            <CustomerTable rows={pagedRows} onSelect={onSelect} selectedId={selected?.id} predictions={predictions} />
           ) : (
             <div className="empty-state">
               {appliedSearch
@@ -2622,6 +2776,7 @@ function CustomerPage({
             customer={selected}
             provenance={provenance}
             goldenSnapshot={selectedGoldenSnapshot}
+            prediction={selected.goldenCustomerId ? predictions[selected.goldenCustomerId] : null}
           />
         )}
       </div>
@@ -2629,14 +2784,33 @@ function CustomerPage({
   )
 }
 
+function ChurnBandCell({ prediction }: { prediction: ApiLatestPrediction | null | undefined }) {
+  if (prediction === undefined) return <td className="churn-band-cell muted-inline">Memuat…</td>
+  if (prediction?.status === 'SCORED' && prediction.churn_band) {
+    return (
+      <td className="churn-band-cell" title={`Model ${prediction.model_version ?? '-'} · berlaku s.d. ${formatCustomerDate(prediction.valid_until, 'date')}`}>
+        <span className="segment-chip">{prediction.churn_band}</span>
+      </td>
+    )
+  }
+  return (
+    <td className="churn-band-cell muted-inline" title={predictionReasonLabel(prediction)}>
+      {prediction?.status === 'RESTRICTED' ? 'Akses terbatas' : 'Belum diskor'}
+      {prediction?.reason ? <small className="churn-band-reason"> ({prediction.reason})</small> : null}
+    </td>
+  )
+}
+
 function CustomerTable({
   rows,
   onSelect,
   selectedId,
+  predictions,
 }: {
   rows: Customer[]
   onSelect?: (customer: Customer) => void
   selectedId?: string
+  predictions?: Record<string, ApiLatestPrediction | null>
 }) {
   const [copiedRowId, setCopiedRowId] = useState<string | null>(null)
 
@@ -2661,7 +2835,8 @@ function CustomerTable({
             <th>Pelanggan</th>
             <th>Golden ID</th>
             <th>Lifecycle</th>
-            <th title="Belum ada run CLV. CLV: horizon 12 bulan; pendapatan, bukan laba.">Tier CLV</th>
+            {predictions && <th title="Band churn dari run CHURN yang direview dan disetujui untuk dipakai">Churn band</th>}
+            <th title="Tier CLV FRD dari run yang disetujui. CLV: horizon 12 bulan; pendapatan, bukan laba.">Tier CLV</th>
             <th>Pendapatan teramati (bukan CLV)</th>
             <th>Tercatat</th>
           </tr>
@@ -2704,8 +2879,21 @@ function CustomerTable({
                 {/* CRM segment holds the generator lifecycle; Golden snapshot wins when linked. */}
                 <span className="segment-chip">{customer.goldenSnapshot?.lifecycle || customer.segment || 'Belum tersedia'}</span>
               </td>
-              {/* No CLV run exists; tier is never derived from membership tier or revenue. */}
-              <td className="clv-tier-cell muted-inline">Belum dihitung</td>
+              {predictions && (
+                <ChurnBandCell
+                  prediction={customer.goldenCustomerId ? predictions[customer.goldenCustomerId] : null}
+                />
+              )}
+              {/* Tier only from an approved run's FRD CLV tier; never from membership tier or revenue. */}
+              {(() => {
+                const prediction = customer.goldenCustomerId ? predictions?.[customer.goldenCustomerId] : null
+                const tier = clvTierLabel(prediction)
+                return tier ? (
+                  <td className="clv-tier-cell" title={CLV_SCOPE_NOTE}>{tier}</td>
+                ) : (
+                  <td className="clv-tier-cell muted-inline" title={predictionReasonLabel(prediction)}>Belum dihitung</td>
+                )
+              })()}
               <td className={`observed-revenue-cell ${customer.goldenSnapshot?.retained_revenue == null ? 'muted-inline' : ''}`}>
                 {formatIdr(customer.goldenSnapshot?.retained_revenue)}
               </td>
@@ -2718,14 +2906,93 @@ function CustomerTable({
   )
 }
 
+function PredictionSection({ prediction }: { prediction: ApiLatestPrediction | null | undefined }) {
+  if (prediction === undefined) {
+    return (
+      <div className="profile-meta-list prediction-section" style={{ marginBottom: 12 }}>
+        <span className="muted-inline">Memuat status skor model…</span>
+      </div>
+    )
+  }
+  if (prediction?.status !== 'SCORED') {
+    return (
+      <div className="profile-meta-list prediction-section" style={{ marginBottom: 12 }} data-status={prediction?.status ?? 'UNAVAILABLE'}>
+        <div className="profile-meta-row">
+          <span className="profile-meta-label">Status skor</span>
+          <span className="muted-inline">
+            {prediction?.status === 'RESTRICTED' ? 'Akses terbatas' : 'Belum diskor'}
+            {prediction?.reason ? ` (${prediction.reason})` : ''}: {predictionReasonLabel(prediction)}.
+          </span>
+        </div>
+        {prediction?.reason === 'EXPIRED' && (
+          <div className="profile-meta-row">
+            <span className="profile-meta-label">Berlaku sampai</span>
+            <span>
+              {formatCustomerDate(prediction.valid_until, 'date')} (cutoff {formatCustomerDate(prediction.cutoff_at, 'date')} + {prediction.validity_days} hari) · model {prediction.model_version}
+            </span>
+          </div>
+        )}
+      </div>
+    )
+  }
+  const purchase = formatProbability(prediction.propensity_purchase)
+  const renew = formatProbability(prediction.propensity_renew)
+  const calibration = prediction.calibration_version
+    ? `kalibrasi ${prediction.calibration_version}`
+    : 'skor mentah, belum terkalibrasi'
+  const horizon = clvField(prediction, /horizon/)
+  const method = clvField(prediction, /method/)
+  return (
+    <div className="profile-meta-list prediction-section" style={{ marginBottom: 12 }} data-status="SCORED">
+      <div className="profile-meta-row">
+        <span className="profile-meta-label">Skor churn</span>
+        <b>
+          {formatProbability(prediction.churn_score) ?? 'Belum tersedia'} · band {prediction.churn_band ?? 'Belum tersedia'}
+        </b>
+      </div>
+      <div className="profile-meta-row">
+        <span className="profile-meta-label">Alasan skor</span>
+        <span>{prediction.reason_codes?.length ? prediction.reason_codes.join(', ') : 'Belum tersedia'}</span>
+      </div>
+      <div className="profile-meta-row">
+        <span className="profile-meta-label">Versi model / cutoff</span>
+        <span>
+          {prediction.model_version} · cutoff {formatCustomerDate(prediction.cutoff_at, 'date')} · berlaku s.d.{' '}
+          {formatCustomerDate(prediction.valid_until, 'date')}
+        </span>
+      </div>
+      <div className="profile-meta-row propensity-row">
+        <span className="profile-meta-label">Propensity</span>
+        <span>
+          Pembelian: {purchase ?? 'Belum tersedia'} · Perpanjangan: {renew ?? 'Belum tersedia'} · {calibration} · model{' '}
+          {prediction.model_version} · booking: belum didukung sumber data
+        </span>
+      </div>
+      <div className="profile-meta-row">
+        <span className="profile-meta-label">Nilai CLV</span>
+        {clvTierLabel(prediction) ? (
+          <span title={CLV_SCOPE_NOTE}>
+            {clvTierLabel(prediction)} · pendapatan, bukan laba · horizon {horizon ? `${horizon} bulan` : '12 bulan'}
+            {method ? ` · metode ${method}` : ''}
+          </span>
+        ) : (
+          <span className="muted-inline">Belum dihitung: run yang disetujui tidak memuat tier CLV FRD</span>
+        )}
+      </div>
+    </div>
+  )
+}
+
 function CustomerProfile({
   customer,
   provenance,
   goldenSnapshot,
+  prediction,
 }: {
   customer: Customer
   provenance: Record<string, unknown> | null
   goldenSnapshot?: ApiGoldenCustomer | null
+  prediction?: ApiLatestPrediction | null
 }) {
   const [copiedGolden, setCopiedGolden] = useState(false)
   const listOf = (value: unknown) => (Array.isArray(value) ? (value as Array<Record<string, unknown>>) : [])
@@ -2782,8 +3049,14 @@ function CustomerProfile({
           </div>
           <div>
             <small>Risiko churn</small>
-            <b className={!customer.churnRisk ? 'profile-stat-muted' : ''}>
-              {customer.churnRisk ?? 'Belum tersedia'}
+            <b className={prediction?.status === 'SCORED' && prediction.churn_band ? '' : 'profile-stat-muted'} data-testid="profile-churn">
+              {prediction?.status === 'SCORED' && prediction.churn_band
+                ? prediction.churn_band
+                : prediction?.status === 'RESTRICTED'
+                  ? 'Akses terbatas'
+                  : prediction?.reason
+                    ? `Belum diskor (${prediction.reason})`
+                    : 'Belum tersedia'}
             </b>
           </div>
           <div>
@@ -2829,7 +3102,13 @@ function CustomerProfile({
               </div>
               <div className="profile-meta-row">
                 <span className="profile-meta-label">Tier CLV</span>
-                <span className="muted-inline" title={CLV_SCOPE_NOTE}>Belum dihitung</span>
+                {clvTierLabel(prediction) ? (
+                  <span title={CLV_SCOPE_NOTE}>{clvTierLabel(prediction)}</span>
+                ) : (
+                  <span className="muted-inline" title={CLV_SCOPE_NOTE}>
+                    Belum dihitung ({predictionReasonLabel(prediction)})
+                  </span>
+                )}
               </div>
               <div className="profile-meta-row">
                 <span className="profile-meta-label">Jumlah kunjungan</span>
@@ -2859,6 +3138,15 @@ function CustomerProfile({
               </div>
             </div>
           </>
+        )}
+
+        <div className="profile-section-title">SKOR MODEL: CHURN, PROPENSITY, CLV</div>
+        {customer.goldenCustomerId ? (
+          <PredictionSection prediction={prediction} />
+        ) : (
+          <div className="profile-meta-list prediction-section" style={{ marginBottom: 12 }}>
+            <span className="muted-inline">Belum diskor: Golden ID belum terhubung, skor model tidak dapat dicocokkan.</span>
+          </div>
         )}
 
         <div className="profile-section-title">IDENTITAS PELANGGAN</div>
@@ -3006,17 +3294,112 @@ function CustomerProfile({
   )
 }
 
+function NudgeDraftPanel({
+  token,
+  campaign,
+  onSaved,
+  onClose,
+}: {
+  token: string
+  campaign: Campaign
+  onSaved: () => void
+  onClose: () => void
+}) {
+  const [preview, setPreview] = useState<ApiNudgePreview | null>(null)
+  const [error, setError] = useState('')
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    setPreview(null)
+    setError('')
+    api
+      .campaignNudgePreview(token, campaign.apiId)
+      .then((result) => active && setPreview(result))
+      .catch((failure: unknown) => active && setError(failure instanceof Error ? failure.message : 'Gagal membuat pratinjau draf.'))
+    return () => {
+      active = false
+    }
+  }, [token, campaign.apiId])
+
+  async function save() {
+    setSaving(true)
+    setError('')
+    try {
+      await api.saveCampaignNudge(token, campaign.apiId)
+      onSaved()
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : 'Gagal menyimpan draf.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const ready = preview?.status === 'GENERATED_DRAFT'
+  const reasonCode = preview?.reason ?? null
+  return (
+    <section className="panel nudge-draft-panel" aria-label={`Draf nudge untuk ${campaign.name}`} style={{ marginBottom: 14 }}>
+      <div className="panel-heading">
+        <div>
+          <span className="panel-kicker">DRAF NUDGE DARI TEMPLATE (TANPA LLM)</span>
+          <h2>{campaign.name}</h2>
+        </div>
+        <button className="icon-button" aria-label="Tutup draf nudge" onClick={onClose}>
+          <X size={18} />
+        </button>
+      </div>
+      {!preview && !error && <p className="muted">Menyusun draf dari data pelanggan…</p>}
+      {error && (
+        <div className="api-alert" role="alert">
+          <span>{error}</span>
+        </div>
+      )}
+      {preview && (
+        <>
+          {ready ? (
+            <blockquote className="nudge-draft-body">{preview.body}</blockquote>
+          ) : (
+            <p className="nudge-draft-blocked" role="status">
+              <b>Draf tidak dibuat ({reasonCode ?? preview.status}).</b>{' '}
+              {NUDGE_REASON_LABELS[reasonCode ?? preview.status] ?? preview.detail}
+              {preview.missing_facts.length > 0 && ` Fakta belum tersedia: ${preview.missing_facts.join(', ')}.`}
+              {preview.violations.length > 0 && ` Aturan: ${preview.violations.map((item) => item.rule_id).join(', ')}.`}
+            </p>
+          )}
+          <small className="campaign-execution-note">
+            Aksi {preview.action_id ?? 'belum ada'} · kanal {preview.channel} · {preview.generator} · persetujuan manusia
+            tetap wajib sebelum dikirim (simulasi).
+          </small>
+          {ready && (
+            <div className="action-cell" style={{ marginTop: 10 }}>
+              <button className="button button-primary" disabled={saving} onClick={() => void save()}>
+                <Check size={14} /> {saving ? 'Menyimpan…' : 'Pakai draf ini'}
+              </button>
+            </div>
+          )}
+        </>
+      )}
+    </section>
+  )
+}
+
 function CampaignPage({
+  token,
   campaigns,
   canManage,
   onNew,
   onTransition,
+  onNudgeSaved,
 }: {
+  token: string
   campaigns: Campaign[]
   canManage: boolean
   onNew: () => void
   onTransition: (campaignId: number, status: Campaign['status']) => void
+  onNudgeSaved: () => void
 }) {
+  const [nudgeCampaignId, setNudgeCampaignId] = useState<number | null>(null)
+  const nudgeCampaign = campaigns.find((item) => item.apiId === nudgeCampaignId) ?? null
   const [activeFilter, setActiveFilter] = useState('All campaigns')
   const [query, setQuery] = useState('')
   const visible = campaigns.filter((campaign) => {
@@ -3108,6 +3491,19 @@ function CampaignPage({
         </div>
       </div>
 
+      {nudgeCampaign && canManage && (
+        <NudgeDraftPanel
+          key={nudgeCampaign.apiId}
+          token={token}
+          campaign={nudgeCampaign}
+          onClose={() => setNudgeCampaignId(null)}
+          onSaved={() => {
+            setNudgeCampaignId(null)
+            onNudgeSaved()
+          }}
+        />
+      )}
+
       <section className="panel">
         <div className="data-table-wrap">
           <table className="campaign-table" style={{ minWidth: 780 }}>
@@ -3169,6 +3565,11 @@ function CampaignPage({
                           )}
                         </small>
                       )}
+                      {campaign.latestMeasurement && (
+                        <AttributionStatusNote
+                          status={campaign.latestMeasurement.measurement_status ?? campaign.latestMeasurement.status}
+                        />
+                      )}
                     </td>
                     <td>
                       <div className="action-cell">
@@ -3177,12 +3578,17 @@ function CampaignPage({
                             Hanya baca
                           </span>
                         ) : campaign.status === 'Draft' ? (
-                          <button
-                            className="button button-secondary"
-                            onClick={() => onTransition(campaign.apiId, 'Pending approval')}
-                          >
-                            <FileSearch size={14} /> Ajukan Approval
-                          </button>
+                          <>
+                            <button className="button button-secondary" onClick={() => setNudgeCampaignId(campaign.apiId)}>
+                              <Sparkles size={14} /> Buat draf nudge dari template
+                            </button>
+                            <button
+                              className="button button-secondary"
+                              onClick={() => onTransition(campaign.apiId, 'Pending approval')}
+                            >
+                              <FileSearch size={14} /> Ajukan Approval
+                            </button>
+                          </>
                         ) : campaign.status === 'Pending approval' ? (
                           <>
                             <button className="button button-primary" onClick={() => onTransition(campaign.apiId, 'Approved')}>
@@ -3677,6 +4083,15 @@ function DecisionPage({
                 <small>
                   <b>Status skor:</b> {scoreServingStatus(d)}
                 </small>
+                {nbaReasonCodes(d).length > 0 && (
+                  <ul className="nba-reason-codes" aria-label="Kode alasan dari API">
+                    {nbaReasonCodes(d).map(({ code, label }) => (
+                      <li key={code}>
+                        <code>{code}</code> — {label}
+                      </li>
+                    ))}
+                  </ul>
+                )}
                 {d.unavailableSources.length > 0 && <small>Sumber belum tersedia: {d.unavailableSources.join(', ')}</small>}
                 {d.engineVersion && <small>Engine {d.engineVersion}</small>}
               </div>
@@ -4016,6 +4431,9 @@ function MonitoringPage({
                   ))}
                 </tbody>
               </table>
+              {data.campaign_measurements.some((item) => isAwaitingOutcomes(item.measurement_status ?? item.status)) && (
+                <AttributionStatusNote status="AWAITING_OUTCOMES" />
+              )}
             </div>
           ) : (
             <div className="empty-state monitoring-empty">
