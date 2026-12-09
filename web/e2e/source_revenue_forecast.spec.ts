@@ -97,4 +97,39 @@ test.describe('Revenue forecast panel (mock-only, values from generator ZIP)', (
     await expect(panel(page)).toContainText('Peran Anda tidak memiliki akses')
     expect(calls).toHaveLength(0)
   })
+
+  test('renders V-TEKI KPI summary, Actual vs Forecast trend & breakdown charts, responsive layout, and zero console errors', async ({ page }) => {
+    const consoleErrors: string[] = []
+    const pageErrors: string[] = []
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text())
+    })
+    page.on('pageerror', (err) => pageErrors.push(err.message))
+
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page)
+    const region = panel(page)
+    await expect(region).toBeVisible()
+
+    const totalProjection = forecast.projections.reduce((acc, p) => acc + p.point_forecast, 0)
+    const summary = region.getByRole('region', { name: 'Ringkasan proyeksi pendapatan' })
+    await expect(summary).toBeVisible()
+    await expect(summary).toContainText(idr(totalProjection))
+    await expect(summary).toContainText(idr(forecast.projections[0].point_forecast))
+
+    await expect(region.getByRole('img', { name: /Grafik tren pendapatan aktual dibandingkan proyeksi baseline/ })).toBeVisible()
+    await expect(region.getByRole('img', { name: /Grafik pendapatan bulanan teramati dan proyeksi/ })).toBeVisible()
+    await expect(region.getByLabel('Perbandingan galat MAE backtest')).toBeVisible()
+
+    const desktopOverflow = await region.evaluate((el) => el.scrollWidth > el.clientWidth + 1)
+    expect(desktopOverflow).toBe(false)
+
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(summary).toBeVisible()
+    const mobileOverflow = await region.evaluate((el) => el.scrollWidth > el.clientWidth + 1)
+    expect(mobileOverflow).toBe(false)
+
+    expect(consoleErrors).toEqual([])
+    expect(pageErrors).toEqual([])
+  })
 })
