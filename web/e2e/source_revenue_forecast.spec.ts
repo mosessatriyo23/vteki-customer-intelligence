@@ -97,4 +97,49 @@ test.describe('Revenue forecast panel (mock-only, values from generator ZIP)', (
     await expect(panel(page)).toContainText('Peran Anda tidak memiliki akses')
     expect(calls).toHaveLength(0)
   })
+
+  test('renders enterprise KPI summary, Actual vs Forecast Trend chart, breakdown bar chart, and zero console errors on desktop and mobile', async ({
+    page,
+  }) => {
+    const consoleErrors: string[] = []
+    page.on('pageerror', (err) => consoleErrors.push(err.message))
+    page.on('console', (msg) => {
+      if (msg.type() === 'error') consoleErrors.push(msg.text())
+    })
+
+    // Desktop viewport check
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await open(page)
+    const region = panel(page)
+    await expect(region).toBeVisible()
+
+    const kpiStrip = region.getByLabel('Ringkasan metrik proyeksi pendapatan')
+    await expect(kpiStrip).toBeVisible()
+    const total3m = forecast.projections.reduce((acc, p) => acc + p.point_forecast, 0)
+    await expect(kpiStrip).toContainText(idr(total3m))
+    await expect(kpiStrip).toContainText(idr(forecast.projections[0].point_forecast))
+
+    await expect(
+      region.getByRole('img', { name: 'Grafik tren aktual versus proyeksi pendapatan bulanan' }),
+    ).toBeVisible()
+    await expect(
+      region.getByRole('img', { name: 'Grafik pendapatan bulanan teramati dan proyeksi' }),
+    ).toBeVisible()
+    await expect(region.getByLabel('Perbandingan galat MAE metode backtest')).toBeVisible()
+
+    const desktopOverflow = await page.evaluate(
+      () => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2,
+    )
+    expect(desktopOverflow).toBe(false)
+
+    // Mobile viewport check
+    await page.setViewportSize({ width: 390, height: 844 })
+    await expect(region).toBeVisible()
+    await expect(kpiStrip).toBeVisible()
+    await expect(
+      region.getByRole('img', { name: 'Grafik tren aktual versus proyeksi pendapatan bulanan' }),
+    ).toBeVisible()
+
+    expect(consoleErrors).toEqual([])
+  })
 })
