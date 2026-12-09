@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import threading
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -11,7 +12,14 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
 
 from api.campaigns import launch_campaign
-from api.models import AuditEvent, BatchJob, Campaign, Role, User
+from api.models import (
+    AuditEvent,
+    BatchJob,
+    Campaign,
+    CampaignMessageVersion,
+    Role,
+    User,
+)
 from api.security import hash_password
 
 
@@ -46,13 +54,29 @@ def test_concurrent_campaign_launch_locked_in_postgresql():
         campaign = Campaign(
             name=f"Concurrent Launch {unique}",
             target_segment="VIP",
-            channel="email",
+            channel="email_sim",
             message_draft="Approved draft",
             status="Approved",
             correlation_id=corr_id,
             created_by=actor.id,
         )
         db.add(campaign)
+        db.flush()
+        # Launch requires the latest message version to be APPROVED (Item #4).
+        db.add(
+            CampaignMessageVersion(
+                campaign_id=campaign.id,
+                version_no=1,
+                source="MANUAL",
+                channel="email_sim",
+                body="Approved draft",
+                status="APPROVED",
+                created_by=actor.id,
+                reviewed_by=actor.id,
+                reviewed_at=datetime.now(timezone.utc),
+                correlation_id=corr_id,
+            )
+        )
         db.commit()
         campaign_id = campaign.id
         actor_id = actor.id

@@ -18,6 +18,7 @@ from api.database import get_db
 from api.models import (
     AuditEvent,
     Customer,
+    GoldenCustomer,
     ProfileSnapshot,
     ReviewAuditLog,
     RFMLifecycleSnapshot,
@@ -90,6 +91,19 @@ def _lookup_source_crm_identity(
     return (str(row[0]), str(row[1]))
 
 
+def _live_identity_status(db: Session, golden_ids) -> dict[str, str]:
+    """Status identitas terkini dari identity.golden_customers (bukan snapshot)."""
+    ids = {value for value in golden_ids if value}
+    if not ids:
+        return {}
+    rows = db.execute(
+        select(GoldenCustomer.golden_customer_id, GoldenCustomer.status).where(
+            GoldenCustomer.golden_customer_id.in_(ids)
+        )
+    ).all()
+    return {str(golden_id): str(status) for golden_id, status in rows}
+
+
 def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
     # RFM may use a different rule_version: join by Golden, cutoff, registry,
     # and batch. Never associate an unrelated model version or source batch.
@@ -116,11 +130,13 @@ def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
         .order_by(Customer.id.asc())
         .limit(1)
     ).first()
+    live = _live_identity_status(db, [profile.golden_customer_id])
     return _response(
         profile,
         segment,
         crm_customer,
         _lookup_source_crm_identity(db, profile) if crm_customer is None else None,
+        live.get(profile.golden_customer_id, "UNKNOWN"),
     )
 
 
@@ -129,6 +145,7 @@ def _response(
     segment: RFMLifecycleSnapshot | None,
     crm_customer: Customer | None,
     source_identity: tuple[str, str] | None,
+    identity_status: str,
 ) -> GoldenCustomerResponse:
     crm_customer_name: str | None = None
     crm_customer_code: str | None = None
@@ -147,7 +164,7 @@ def _response(
         identity_registry_version=profile.identity_registry_version,
         rule_version=profile.rule_version,
         source_batch_id=profile.source_batch_id,
-        identity_status=profile.identity_status,
+        identity_status=identity_status,
         source_identity_count=profile.source_identity_count,
         transaction_count=profile.transaction_count,
         retained_revenue=profile.retained_revenue,
@@ -172,20 +189,28 @@ def _winners(source_batch_id: str | None, identity_status: str | None):
     if source_batch_id is not None:
         base_filters.append(ProfileSnapshot.source_batch_id == source_batch_id)
     if identity_status is not None:
-        base_filters.append(ProfileSnapshot.identity_status == identity_status)
+        # Live status: the snapshot's copy can be stale after a review decision.
+        base_filters.append(GoldenCustomer.status == identity_status)
 
-    ranked_stmt = select(
-        ProfileSnapshot.id.label("snapshot_id"),
-        func.row_number()
-        .over(
-            partition_by=ProfileSnapshot.golden_customer_id,
-            order_by=(
-                ProfileSnapshot.cutoff_at.desc(),
-                ProfileSnapshot.generated_at.desc(),
-                ProfileSnapshot.id.desc(),
-            ),
+    ranked_stmt = (
+        select(
+            ProfileSnapshot.id.label("snapshot_id"),
+            func.row_number()
+            .over(
+                partition_by=ProfileSnapshot.golden_customer_id,
+                order_by=(
+                    ProfileSnapshot.cutoff_at.desc(),
+                    ProfileSnapshot.generated_at.desc(),
+                    ProfileSnapshot.id.desc(),
+                ),
+            )
+            .label("snapshot_rank"),
         )
-        .label("snapshot_rank"),
+        .select_from(ProfileSnapshot)
+        .join(
+            GoldenCustomer,
+            GoldenCustomer.golden_customer_id == ProfileSnapshot.golden_customer_id,
+        )
     )
     if base_filters:
         ranked_stmt = ranked_stmt.where(*base_filters)
@@ -212,9 +237,16 @@ def _enrich(
     # Enrich the selected page in batches, not five roundtrips per profile.
     profile_ids = [p.id for p in profiles]
     segments: dict[int, RFMLifecycleSnapshot] = {}
-    for profile_id, segment in db.execute(
-        select(ProfileSnapshot.id, RFMLifecycleSnapshot)
+    # Live identity status rides on the same bounded query (no extra roundtrip).
+    live_by_profile: dict[int, str] = {}
+    for profile_id, live_status, segment in db.execute(
+        select(ProfileSnapshot.id, GoldenCustomer.status, RFMLifecycleSnapshot)
+        .select_from(ProfileSnapshot)
         .join(
+            GoldenCustomer,
+            GoldenCustomer.golden_customer_id == ProfileSnapshot.golden_customer_id,
+        )
+        .outerjoin(
             RFMLifecycleSnapshot,
             (
                 RFMLifecycleSnapshot.golden_customer_id
@@ -232,7 +264,9 @@ def _enrich(
             RFMLifecycleSnapshot.generated_at.desc(), RFMLifecycleSnapshot.id.desc()
         )
     ):
-        segments.setdefault(profile_id, segment)
+        live_by_profile.setdefault(profile_id, str(live_status))
+        if segment is not None:
+            segments.setdefault(profile_id, segment)
 
     customers: dict[str, Customer] = {}
     for customer in db.scalars(
@@ -298,6 +332,7 @@ def _enrich(
             segments.get(p.id),
             customers.get(p.golden_customer_id),
             source_identities.get(p.id),
+            live_by_profile.get(p.id, "UNKNOWN"),
         )
         for p in profiles
     ], source_projection_status
@@ -438,7 +473,7 @@ def summarize_golden_customers(
         ProfileSnapshot.cutoff_at,
         ProfileSnapshot.identity_registry_version,
         ProfileSnapshot.source_batch_id,
-        ProfileSnapshot.identity_status,
+        GoldenCustomer.status.label("live_identity_status"),
         ProfileSnapshot.transaction_count,
         ProfileSnapshot.retained_revenue,
         ProfileSnapshot.visit_count,
@@ -453,15 +488,16 @@ def summarize_golden_customers(
             ),
         )
         .label("snapshot_rank"),
+    ).select_from(ProfileSnapshot).join(
+        GoldenCustomer,
+        GoldenCustomer.golden_customer_id == ProfileSnapshot.golden_customer_id,
     )
     if source_batch_id is not None:
         ranked_stmt = ranked_stmt.where(
             ProfileSnapshot.source_batch_id == source_batch_id
         )
     if identity_status is not None:
-        ranked_stmt = ranked_stmt.where(
-            ProfileSnapshot.identity_status == identity_status
-        )
+        ranked_stmt = ranked_stmt.where(GoldenCustomer.status == identity_status)
     ranked = ranked_stmt.cte("summary_ranked_profiles")
     profiles = select(ranked).where(ranked.c.snapshot_rank == 1).cte("summary_profiles")
 
@@ -491,7 +527,7 @@ def summarize_golden_customers(
     )
     selected = (
         select(
-            profiles.c.identity_status,
+            profiles.c.live_identity_status.label("identity_status"),
             profiles.c.transaction_count,
             profiles.c.retained_revenue,
             profiles.c.visit_count,

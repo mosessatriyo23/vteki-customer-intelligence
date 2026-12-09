@@ -367,11 +367,20 @@ export const api = {
     for (const id of goldenIds) params.append('golden_id', id)
     return request<ApiLatestPrediction[]>(`/customers/golden/latest-predictions?${params.toString()}`, token)
   },
+  campaignMessageVersions: (token: string, id: number) => request<ApiMessageVersion[]>(`/campaigns/${id}/message-versions`, token),
+  createManualMessageVersion: (token: string, id: number, body: string) => request<ApiMessageVersion>(`/campaigns/${id}/message-versions`, token, { method: 'POST', body: JSON.stringify({ body }) }),
+  editMessageVersion: (token: string, id: number, versionId: number, body: string) => request<ApiMessageVersion>(`/campaigns/${id}/message-versions/${versionId}/edit`, token, { method: 'POST', body: JSON.stringify({ body }) }),
+  rejectMessageVersion: (token: string, id: number, versionId: number, reason: string) => request<ApiMessageVersion>(`/campaigns/${id}/message-versions/${versionId}/reject`, token, { method: 'POST', body: JSON.stringify({ reason }) }),
+  approveMessageVersion: (token: string, id: number, versionId: number) => request<ApiMessageVersion>(`/campaigns/${id}/message-versions/${versionId}/approve`, token, { method: 'POST' }),
+  reviewQueue: (token: string, status = 'PENDING') => request<ApiReviewQueueItem[]>(`/identity/review-queue?status=${encodeURIComponent(status)}`, token),
+  decideReviewQueueItem: (token: string, id: number, action: 'APPROVE_MERGE' | 'REJECT_KEEP_SEPARATE', rationale: string) => request<{ queue_id: number; status: string }>(`/identity/review-queue/${id}/decision`, token, { method: 'POST', body: JSON.stringify({ action, rationale }) }),
+  approveGoldenIdentity: (token: string, goldenId: string, rationale: string) => request<{ golden_customer_id: string; status: string; previous_status: string }>(`/identity/golden/${encodeURIComponent(goldenId)}/approve`, token, { method: 'POST', body: JSON.stringify({ rationale }) }),
+  goldenConsent: (token: string, goldenId: string) => request<ApiGoldenConsent>(`/customers/golden/${encodeURIComponent(goldenId)}/consent`, token),
   campaignNudgePreview: (token: string, id: number) => request<ApiNudgePreview>(`/campaigns/${id}/nudge-preview`, token, { method: 'POST' }),
   saveCampaignNudge: (token: string, id: number) => request<ApiNudgePreview>(`/campaigns/${id}/nudge-draft`, token, { method: 'POST' }),
   customerProvenance: (token: string, id: number) => request<Record<string, unknown>>(`/customers/${id}/provenance`, token),
   campaigns: (token: string) => request<ApiCampaign[]>('/campaigns', token),
-  createCampaign: (token: string, payload: { name: string; target_segment: string; channel: string; message_draft: string; nba_decision_id?: number | null }) => request<ApiCampaign>('/campaigns', token, { method: 'POST', body: JSON.stringify(payload) }),
+  createCampaign: (token: string, payload: { name: string; target_segment: string; channel: 'email_sim' | 'push_sim' | 'sms_sim'; nba_decision_id?: number | null }) => request<ApiCampaign>('/campaigns', token, { method: 'POST', body: JSON.stringify(payload) }),
   submitCampaign: (token: string, id: number) => request<ApiCampaign>(`/campaigns/${id}/request-approval`, token, { method: 'POST' }),
   approveCampaign: (token: string, id: number) => request<ApiCampaign>(`/campaigns/${id}/approve`, token, { method: 'POST' }),
   rejectCampaign: (token: string, id: number, reviewComment: string) => request<{ status: string }>(`/governance/campaigns/${id}/approval`, token, { method: 'POST', body: JSON.stringify({ approved: false, review_comment: reviewComment }) }),
@@ -404,4 +413,57 @@ export const api = {
     return request<unknown>(`/forecasts/revenue?${params.toString()}`, token)
   },
   reconstruct: (token: string, correlationId: string) => request<Record<string, unknown>>(`/governance/reconstruct/${encodeURIComponent(correlationId)}`, token),
+}
+
+// Versi pesan campaign (Item #4), antrean review identitas dan consent Golden (Item #3, #5).
+export type ApiMessageVersion = {
+  id: number
+  campaign_id: number
+  version_no: number
+  source: 'TEMPLATE' | 'MANUAL' | string
+  action_id: string | null
+  channel: string
+  target_customer_ref: string | null
+  body: string
+  status: 'GENERATED_DRAFT' | 'APPROVED' | 'REJECTED' | string
+  variables_used: Record<string, string>
+  created_by: number | null
+  created_at: string
+  reviewed_by: number | null
+  reviewed_at: string | null
+  review_reason: string | null
+}
+
+export type ApiReviewQueueItem = {
+  id: number
+  source_batch_id: string
+  registry_version: string
+  left_source_id: string
+  right_source_id: string
+  left_golden_id: string | null
+  right_golden_id: string | null
+  heuristic_score: number
+  reason: string
+  status: string
+  reviewer_id: number | null
+  reviewer_note: string | null
+  created_at: string
+  decided_at: string | null
+}
+
+export type ApiGoldenConsent = {
+  status: 'AVAILABLE' | 'NO_CONSENT_RECORD' | 'UNAVAILABLE'
+  evaluated_at: string
+  read_mode: string
+  fail_closed: boolean
+  ignored_future_records: number
+  channels: Array<{
+    purpose: string
+    channel_code: string
+    effective_state: 'OPT_IN' | 'OPT_OUT' | 'EXPIRED' | 'UNKNOWN' | 'NO_RECORD'
+    allows_commercial_contact: boolean
+    latest_recorded_state: string | null
+    captured_at: string | null
+    expires_at: string | null
+  }>
 }

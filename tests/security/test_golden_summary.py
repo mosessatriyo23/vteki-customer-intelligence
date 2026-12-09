@@ -102,12 +102,13 @@ def headers(client, role="admin"):
     return {"Authorization": f"Bearer {login.json()['access_token']}"}
 
 
-def add_identity(db, golden_id):
+def add_identity(db, golden_id, status="PROVISIONAL"):
     db.add(
         GoldenCustomer(
             golden_customer_id=golden_id,
             first_source_batch_id="batch-a",
             anchor_source_id=golden_id,
+            status=status,
         )
     )
     db.flush()
@@ -221,7 +222,7 @@ def test_summary_ranking_before_filters_and_exact_latest_rfm(summary_client):
                 ),
             ]
         )
-        add_identity(db, "review")
+        add_identity(db, "review", status="REVIEW_REQUIRED")
         db.add(
             profile("review", identity_status="REVIEW_REQUIRED", transaction_count=5)
         )
@@ -242,7 +243,9 @@ def test_summary_ranking_before_filters_and_exact_latest_rfm(summary_client):
         "source_batch_id": "batch-a",
         "identity_status": "PROVISIONAL",
     }
-    assert get("?identity_status=PROVISIONAL")["transaction_count"] == 11
+    # Status is live from identity.golden_customers (PROVISIONAL): the latest snapshot of
+    # the golden 'shared' (batch-b, 99) is in scope, not the old snapshot-status filter.
+    assert get("?identity_status=PROVISIONAL")["transaction_count"] == 99
     assert get("?identity_status=REVIEW_REQUIRED")["transaction_count"] == 5
     assert get("?source_batch_id=batch-b")["lifecycle_counts"] == [
         {"lifecycle": None, "count": 1}

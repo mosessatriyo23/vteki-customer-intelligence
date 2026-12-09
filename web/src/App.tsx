@@ -37,6 +37,10 @@ import { api, ApiError, getStoredToken, storeToken } from './api'
 import { GENERATOR_BATCH_ID } from './generatorDataset'
 import { GoldenSnapshotsPanel } from './GoldenSnapshotsPanel'
 import { GovernancePage, type GovernanceTab } from './components/GovernancePage'
+import { GoldenConsentSection } from './GoldenConsentSection'
+import { NudgeVersionsPanel } from './components/NudgeVersionsPanel'
+import { IdentityReviewQueuePanel } from './components/IdentityReviewQueuePanel'
+import { GoldenIdentityApproval } from './components/GoldenIdentityApproval'
 import { SourceRevenueForecastPanel } from './components/SourceRevenueForecast'
 import { describeAuditEvent, formatActualTimestamp } from './auditDescriptions'
 import type {
@@ -49,7 +53,6 @@ import type {
   ApiGoldenSummary,
   ApiLatestPrediction,
   ApiModelPredictionRecord,
-  ApiNudgePreview,
   ApiModelPredictionRun,
   ApiMonitoringMetrics,
   ApiReview,
@@ -675,20 +678,6 @@ function clvTierLabel(prediction: ApiLatestPrediction | null | undefined): strin
   return `${prediction.clv_tier_frd}${amount}`
 }
 
-const NUDGE_REASON_LABELS: Record<string, string> = {
-  NO_NBA_DECISION: 'Kampanye tidak berasal dari rekomendasi NBA; draf personal butuh satu pelanggan target dari NBA.',
-  NO_PROMOTION_ACTION: 'Aksi NBA ini tidak memiliki template pesan otomatis.',
-  NO_TARGET_CUSTOMER: 'Kampanye belum memiliki pelanggan target.',
-  IDENTITY_NOT_APPROVED: 'Golden ID pelanggan belum disetujui; fakta pesan tidak boleh dipakai.',
-  CONSENT_UNAVAILABLE: 'Data izin kontak (consent K-10) tidak tersedia; draf tidak dibuat (fail-closed).',
-  CHANNEL_NOT_CONSENTED: 'Pelanggan tidak memberi izin untuk kanal kampanye ini.',
-  CATALOGUE_UNAVAILABLE: 'Katalog produk belum tersambung; kesesuaian aksi tidak dapat diperiksa.',
-  ACTION_NOT_SUITABLE: 'Katalog aktif tidak mendukung aksi ini untuk pelanggan tersebut.',
-  DRAFT_REJECTED_MISSING_FACTS: 'Fakta wajib template belum tersedia di sumber data.',
-  MESSAGE_BLOCKED_BY_GUARDRAIL: 'Draf diblokir Safety Scanner.',
-  CHANNEL_NOT_ALLOWED: 'Kanal kampanye tidak diizinkan untuk aksi ini.',
-  NO_TEMPLATE_FOR_ACTION: 'Aksi ini tidak memiliki template pesan otomatis.',
-}
 
 function App() {
   const [page, setPageState] = useState<Page>(() => pageFromPath(window.location.pathname))
@@ -979,18 +968,15 @@ function App() {
   async function saveCampaign(
     name: string,
     segment: string,
-    channel: string,
-    messageDraft: string,
+    channel: 'email_sim' | 'push_sim' | 'sms_sim',
     nbaDecisionId: number | null,
   ) {
     if (!token) return
     try {
-      const simulatorChannel = `${channel.toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_|_$/g, '')}_sim`
       await api.createCampaign(token, {
         name,
         target_segment: segment,
-        channel: simulatorChannel,
-        message_draft: messageDraft,
+        channel,
         nba_decision_id: nbaDecisionId,
       })
       await refreshWorkspace(token, user?.roles ?? [])
@@ -3143,7 +3129,10 @@ function CustomerProfile({
 
         <div className="profile-section-title">SKOR MODEL: CHURN, PROPENSITY, CLV</div>
         {customer.goldenCustomerId ? (
-          <PredictionSection prediction={prediction} />
+          <>
+            <PredictionSection prediction={prediction} />
+            {goldenSnapshot && <GoldenConsentSection goldenId={goldenSnapshot.golden_customer_id} />}
+          </>
         ) : (
           <div className="profile-meta-list prediction-section" style={{ marginBottom: 12 }}>
             <span className="muted-inline">Belum diskor: Golden ID belum terhubung, skor model tidak dapat dicocokkan.</span>
@@ -3295,95 +3284,6 @@ function CustomerProfile({
   )
 }
 
-function NudgeDraftPanel({
-  token,
-  campaign,
-  onSaved,
-  onClose,
-}: {
-  token: string
-  campaign: Campaign
-  onSaved: () => void
-  onClose: () => void
-}) {
-  const [preview, setPreview] = useState<ApiNudgePreview | null>(null)
-  const [error, setError] = useState('')
-  const [saving, setSaving] = useState(false)
-
-  useEffect(() => {
-    let active = true
-    setPreview(null)
-    setError('')
-    api
-      .campaignNudgePreview(token, campaign.apiId)
-      .then((result) => active && setPreview(result))
-      .catch((failure: unknown) => active && setError(failure instanceof Error ? failure.message : 'Gagal membuat pratinjau draf.'))
-    return () => {
-      active = false
-    }
-  }, [token, campaign.apiId])
-
-  async function save() {
-    setSaving(true)
-    setError('')
-    try {
-      await api.saveCampaignNudge(token, campaign.apiId)
-      onSaved()
-    } catch (failure) {
-      setError(failure instanceof Error ? failure.message : 'Gagal menyimpan draf.')
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const ready = preview?.status === 'GENERATED_DRAFT'
-  const reasonCode = preview?.reason ?? null
-  return (
-    <section className="panel nudge-draft-panel" aria-label={`Draf nudge untuk ${campaign.name}`} style={{ marginBottom: 14 }}>
-      <div className="panel-heading">
-        <div>
-          <span className="panel-kicker">DRAF NUDGE DARI TEMPLATE (TANPA LLM)</span>
-          <h2>{campaign.name}</h2>
-        </div>
-        <button className="icon-button" aria-label="Tutup draf nudge" onClick={onClose}>
-          <X size={18} />
-        </button>
-      </div>
-      {!preview && !error && <p className="muted">Menyusun draf dari data pelanggan…</p>}
-      {error && (
-        <div className="api-alert" role="alert">
-          <span>{error}</span>
-        </div>
-      )}
-      {preview && (
-        <>
-          {ready ? (
-            <blockquote className="nudge-draft-body">{preview.body}</blockquote>
-          ) : (
-            <p className="nudge-draft-blocked" role="status">
-              <b>Draf tidak dibuat ({reasonCode ?? preview.status}).</b>{' '}
-              {NUDGE_REASON_LABELS[reasonCode ?? preview.status] ?? preview.detail}
-              {preview.missing_facts.length > 0 && ` Fakta belum tersedia: ${preview.missing_facts.join(', ')}.`}
-              {preview.violations.length > 0 && ` Aturan: ${preview.violations.map((item) => item.rule_id).join(', ')}.`}
-            </p>
-          )}
-          <small className="campaign-execution-note">
-            Aksi {preview.action_id ?? 'belum ada'} · kanal {preview.channel} · {preview.generator} · persetujuan manusia
-            tetap wajib sebelum dikirim (simulasi).
-          </small>
-          {ready && (
-            <div className="action-cell" style={{ marginTop: 10 }}>
-              <button className="button button-primary" disabled={saving} onClick={() => void save()}>
-                <Check size={14} /> {saving ? 'Menyimpan…' : 'Pakai draf ini'}
-              </button>
-            </div>
-          )}
-        </>
-      )}
-    </section>
-  )
-}
-
 function CampaignPage({
   token,
   campaigns,
@@ -3493,15 +3393,15 @@ function CampaignPage({
       </div>
 
       {nudgeCampaign && canManage && (
-        <NudgeDraftPanel
+        <NudgeVersionsPanel
           key={nudgeCampaign.apiId}
           token={token}
-          campaign={nudgeCampaign}
+          campaignId={nudgeCampaign.apiId}
+          campaignName={nudgeCampaign.name}
+          campaignStatus={nudgeCampaign.status}
+          canManage={canManage}
+          onChanged={onNudgeSaved}
           onClose={() => setNudgeCampaignId(null)}
-          onSaved={() => {
-            setNudgeCampaignId(null)
-            onNudgeSaved()
-          }}
         />
       )}
 
@@ -3581,7 +3481,7 @@ function CampaignPage({
                         ) : campaign.status === 'Draft' ? (
                           <>
                             <button className="button button-secondary" onClick={() => setNudgeCampaignId(campaign.apiId)}>
-                              <Sparkles size={14} /> Buat draf nudge dari template
+                              <Sparkles size={14} /> Kelola versi pesan
                             </button>
                             <button
                               className="button button-secondary"
@@ -3689,6 +3589,9 @@ function IdentityReviewPage({
   }
 
   return (
+    <>
+      <IdentityReviewQueuePanel />
+      <GoldenIdentityApproval />
     <>
       <PageHeading
         eyebrow="CEK KECOCOKAN IDENTITAS"
@@ -3875,6 +3778,7 @@ function IdentityReviewPage({
           )}
         </>
       )}
+    </>
     </>
   )
 }
@@ -5301,7 +5205,7 @@ function CampaignBuilder({
   decisions: Decision[]
   presetDecisionId: number | null
   onClose: () => void
-  onSave: (name: string, segment: string, channel: string, draft: string, nbaDecisionId: number | null) => void
+  onSave: (name: string, segment: string, channel: 'email_sim' | 'push_sim' | 'sms_sim', nbaDecisionId: number | null) => void
 }) {
   const availableDecisions = decisions.filter(
     (decision) =>
@@ -5315,8 +5219,7 @@ function CampaignBuilder({
   const [name, setName] = useState('')
   const [segment, setSegment] = useState(initialCustomer?.segment ?? segments[0] ?? '')
   const [nbaDecisionId, setNbaDecisionId] = useState(initialDecision ? String(initialDecision.apiId) : '')
-  const [channel, setChannel] = useState('WhatsApp')
-  const [draft, setDraft] = useState('')
+  const [channel, setChannel] = useState<'email_sim' | 'push_sim' | 'sms_sim'>('email_sim')
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -5337,11 +5240,7 @@ function CampaignBuilder({
       setError('Muat atau pilih segmen customer yang tersedia sebelum membuat campaign.')
       return
     }
-    if (draft.trim().length < 5) {
-      setError('Tulis draf pesan minimal 5 karakter agar dapat ditinjau approver.')
-      return
-    }
-    onSave(name.trim(), segment, channel, draft.trim(), nbaDecisionId ? Number(nbaDecisionId) : null)
+    onSave(name.trim(), segment, channel, nbaDecisionId ? Number(nbaDecisionId) : null)
   }
 
   return (
@@ -5418,25 +5317,16 @@ function CampaignBuilder({
 
               <label className="field-label">
                 Channel Delivery (Channel Simulator)
-                <select value={channel} onChange={(e) => setChannel(e.target.value)}>
-                  <option>WhatsApp</option>
-                  <option>Email</option>
-                  <option>In-app</option>
-                  <option>SMS</option>
+                <select value={channel} onChange={(e) => setChannel(e.target.value as 'email_sim' | 'push_sim' | 'sms_sim')}>
+                  <option value="email_sim">Email (email_sim)</option>
+                  <option value="push_sim">Push (push_sim)</option>
+                  <option value="sms_sim">SMS (sms_sim)</option>
                 </select>
               </label>
 
-              <label className="field-label">
-                Draf Pesan Kampanye (Persetujuan Draf)
-                <textarea
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  required
-                  minLength={5}
-                  placeholder="Tulis draf pesan penawaran yang akan direview oleh Campaign Manager…"
-                  rows={3}
-                />
-              </label>
+              <p className="campaign-execution-note">
+                Isi pesan dibuat setelah kampanye disimpan (menu Versi pesan), lalu disetujui pengguna lain sebelum diajukan.
+              </p>
 
               {error && <p className="field-error">{error}</p>}
             </div>
