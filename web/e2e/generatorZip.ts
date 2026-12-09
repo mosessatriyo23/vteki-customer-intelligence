@@ -16,7 +16,7 @@ const BATCH_TABLES = [
   'customer_visits.csv', 'membership_events.csv', 'service_cases.csv', 'transaction_items.csv', 'transactions.csv',
 ]
 
-function unzip(buffer: Buffer): Map<string, Buffer> {
+export function unzip(buffer: Buffer): Map<string, Buffer> {
   let eocd = buffer.length - 22
   while (eocd >= 0 && buffer.readUInt32LE(eocd) !== 0x06054b50) eocd--
   if (eocd < 0) throw new Error('ZIP EOCD not found')
@@ -39,7 +39,7 @@ function unzip(buffer: Buffer): Map<string, Buffer> {
   return files
 }
 
-function parseCsv(text: string): Array<Record<string, string>> {
+export function parseCsv(text: string): Array<Record<string, string>> {
   const rows: string[][] = []
   let row: string[] = []
   let cell = ''

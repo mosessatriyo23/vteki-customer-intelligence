@@ -1,14 +1,19 @@
 """Read-only versioned Golden Customer serving API (not core demo customers)."""
 
-from datetime import datetime
-from typing import Literal
+from datetime import datetime, timezone
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, StringConstraints
 from sqlalchemy import BigInteger, cast, func, literal, or_, select, union_all
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
+from api.customer_prediction import (
+    MODEL_READ_ROLES,
+    latest_prediction,
+    restricted,
+)
 from api.database import get_db
 from api.models import (
     AuditEvent,
@@ -550,6 +555,45 @@ def summarize_golden_customers(
         lifecycle_counts=[LifecycleCount(**bucket) for bucket in buckets["lifecycle"]],
         rfm_counts=[RFMCount(**bucket) for bucket in buckets["rfm_code"]],
     )
+
+
+GOLDEN_ID_PATTERN = r"^[A-Za-z0-9-]+$"
+
+
+def _can_read_models(user: User) -> bool:
+    return bool({role.name for role in user.roles} & MODEL_READ_ROLES)
+
+
+@router.get("/latest-predictions")
+def golden_latest_predictions(
+    golden_id: list[
+        Annotated[
+            str,
+            StringConstraints(min_length=1, max_length=36, pattern=GOLDEN_ID_PATTERN),
+        ]
+    ] = Query(default=[], max_length=200),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*READ_ROLES)),
+) -> list[dict]:
+    """Latest approved CHURN state for a page of Golden IDs (C360 table column)."""
+    # Format is validated by the query schema, so bad IDs get the standard 422.
+    ids = list(dict.fromkeys(golden_id))
+    if not _can_read_models(user):
+        return [restricted(value) for value in ids]
+    now = datetime.now(timezone.utc)
+    return [latest_prediction(db, value, now=now) for value in ids]
+
+
+@router.get("/{golden_id}/latest-prediction")
+def golden_latest_prediction(
+    golden_id: str = Path(min_length=1, max_length=36, pattern=GOLDEN_ID_PATTERN),
+    db: Session = Depends(get_db),
+    user: User = Depends(require_roles(*READ_ROLES)),
+) -> dict:
+    """Churn/propensity/CLV for the profile; model data only for model-read roles."""
+    if not _can_read_models(user):
+        return restricted(golden_id)
+    return latest_prediction(db, golden_id)
 
 
 @router.get("/{golden_id}", response_model=GoldenCustomerResponse)
