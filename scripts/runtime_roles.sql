@@ -97,6 +97,10 @@ TO vteki_api_runtime;
 
 GRANT SELECT, INSERT ON msr.campaign_measurements TO vteki_api_runtime;
 
+-- Forecast runs (FR-FCT-001, migration 0031) are append-only: no UPDATE/DELETE.
+GRANT SELECT, INSERT ON msr.forecast_runs TO vteki_api_runtime;
+GRANT USAGE ON SEQUENCE msr.forecast_runs_id_seq TO vteki_api_runtime;
+
 GRANT SELECT ON stg.pipeline_runs TO vteki_api_runtime;
 
 -- Read-only access for identity and customer 360 views.

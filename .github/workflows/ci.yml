@@ -343,6 +343,27 @@ jobs:
                           'vteki_worker', 'act.campaign_message_versions', 'UPDATE'
                       )
                   """,
+                  "API can append forecast runs": """
+                      SELECT has_table_privilege(
+                          'vteki_api', 'msr.forecast_runs', 'SELECT'
+                      )
+                      AND has_table_privilege(
+                          'vteki_api', 'msr.forecast_runs', 'INSERT'
+                      )
+                      AND has_sequence_privilege(
+                          'vteki_api',
+                          pg_get_serial_sequence('msr.forecast_runs', 'id'),
+                          'USAGE'
+                      )
+                  """,
+                  "API cannot rewrite or delete forecast runs": """
+                      SELECT NOT has_table_privilege(
+                          'vteki_api', 'msr.forecast_runs', 'UPDATE'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_api', 'msr.forecast_runs', 'DELETE'
+                      )
+                  """,
                   "Worker can allocate campaign contact and measurement IDs": """
                       SELECT has_sequence_privilege(
                           'vteki_worker',
