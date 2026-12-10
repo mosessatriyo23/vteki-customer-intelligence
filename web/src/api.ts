@@ -171,10 +171,45 @@ export type ApiModelPredictionRecord = {
 const API_ROOT = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 const TOKEN_KEY = 'vteki.access-token'
 
+export type ApiErrorKind =
+  | 'client_timeout'
+  | 'server_timeout'
+  | 'cancelled'
+  | 'db_unavailable'
+  | 'network'
+  | 'auth'
+  | 'permission'
+  | 'server_error'
+  | 'client_error'
+
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  readonly kind: ApiErrorKind
+  readonly correlationId?: string
+
+  constructor(
+    message: string,
+    readonly status: number,
+    kind?: ApiErrorKind,
+    correlationId?: string,
+  ) {
     super(message)
     this.name = 'ApiError'
+    this.kind =
+      kind ??
+      (status === 401
+        ? 'auth'
+        : status === 403
+          ? 'permission'
+          : status === 503
+            ? 'db_unavailable'
+            : status === 408 || status === 504
+              ? 'server_timeout'
+              : status >= 500
+                ? 'server_error'
+                : status === 0
+                  ? 'network'
+                  : 'client_error')
+    this.correlationId = correlationId
   }
 }
 
@@ -285,29 +320,142 @@ export type ApiNudgePreview = {
   saved?: boolean
 }
 
-async function request<T>(path: string, token?: string | null, init: RequestInit = {}): Promise<T> {
-  const headers = new Headers(init.headers)
-  headers.set('Accept', 'application/json')
-  headers.set('X-Correlation-ID', globalThis.crypto?.randomUUID?.() ?? `web-${Date.now()}-${Math.random().toString(16).slice(2)}`)
-  if (init.body) headers.set('Content-Type', 'application/json')
-  if (token) headers.set('Authorization', `Bearer ${token}`)
-  let response: Response
-  try {
-    response = await fetch(`${API_ROOT}${path}`, { ...init, headers })
-  } catch {
-    throw new ApiError('API tidak dapat dijangkau. Pastikan layanan API sedang berjalan.', 0)
+const DEFAULT_REQUEST_TIMEOUT_MS = 25_000
+const EVALUATE_REQUEST_TIMEOUT_MS = 35_000
+const FORECAST_REQUEST_TIMEOUT_MS = 45_000
+const inFlightGetRequests = new Map<string, Promise<unknown>>()
+
+function parseRetryAfterMs(headerValue: string | null): number {
+  const seconds = headerValue ? Number(headerValue) : NaN
+  const baseMs = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1000, 2000) : 350
+  const jitterMs = Math.floor(Math.random() * 120)
+  return baseMs + jitterMs
+}
+
+async function executeRequest<T>(
+  path: string,
+  token?: string | null,
+  init: RequestInit = {},
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase()
+  const maxAttempts = method === 'GET' ? 2 : 1
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const correlationId =
+      globalThis.crypto?.randomUUID?.() ?? `web-${Date.now()}-${Math.random().toString(16).slice(2)}`
+    const headers = new Headers(init.headers)
+    headers.set('Accept', 'application/json')
+    headers.set('X-Correlation-ID', correlationId)
+    if (init.body) headers.set('Content-Type', 'application/json')
+    if (token) headers.set('Authorization', `Bearer ${token}`)
+    const controller = new AbortController()
+    const externalSignal = init.signal
+    const onExternalAbort = () => controller.abort()
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort()
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
+    }
+    let timedOut = false
+    const timerId = window.setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
+    let response: Response
+    try {
+      response = await fetch(`${API_ROOT}${path}`, { ...init, headers, signal: controller.signal })
+    } catch {
+      if (externalSignal?.aborted && !timedOut) {
+        throw new ApiError('Permintaan dibatalkan.', 0, 'cancelled', correlationId)
+      }
+      if (timedOut) {
+        throw new ApiError(
+          'Permintaan melebihi batas waktu klien sebelum server merespons. Silakan coba lagi.',
+          408,
+          'client_timeout',
+          correlationId,
+        )
+      }
+      throw new ApiError(
+        'API tidak dapat dijangkau. Pastikan layanan API sedang berjalan.',
+        0,
+        'network',
+        correlationId,
+      )
+    } finally {
+      window.clearTimeout(timerId)
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+    }
+
+    if (response.status === 503 && attempt < maxAttempts - 1 && !externalSignal?.aborted) {
+      const waitMs = parseRetryAfterMs(response.headers.get('Retry-After'))
+      await new Promise((resolve) => window.setTimeout(resolve, waitMs))
+      continue
+    }
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { detail?: unknown } | null
+      const parsedDetail =
+        typeof body?.detail === 'string' && body.detail.trim()
+          ? body.detail
+          : Array.isArray(body?.detail)
+            ? body.detail.map((item) => typeof item === 'object' && item && 'msg' in item ? String(item.msg) : String(item)).join('; ')
+            : ''
+      const detail =
+        parsedDetail ||
+        (response.status === 503
+          ? 'Layanan sedang sibuk atau tidak tersedia sementara. Silakan coba lagi.'
+          : response.status === 504
+            ? 'Server atau proxy melewati batas waktu respons (HTTP 504). Silakan coba lagi.'
+            : response.status === 408
+              ? 'Server membatalkan permintaan karena waktu tunggu habis (HTTP 408). Silakan coba lagi.'
+              : response.status >= 500
+                ? 'Terjadi gangguan pada layanan. Silakan coba lagi.'
+                : `Permintaan gagal (${response.status})`)
+      const kind: ApiErrorKind =
+        response.status === 401
+          ? 'auth'
+          : response.status === 403
+            ? 'permission'
+            : response.status === 503
+              ? 'db_unavailable'
+              : response.status === 408 || response.status === 504
+                ? 'server_timeout'
+                : response.status >= 500
+                  ? 'server_error'
+                  : 'client_error'
+      throw new ApiError(detail, response.status, kind, correlationId)
+    }
+    if (response.status === 204) return undefined as T
+    return response.json() as Promise<T>
   }
-  if (!response.ok) {
-    const body = await response.json().catch(() => null) as { detail?: unknown } | null
-    const detail = typeof body?.detail === 'string'
-      ? body.detail
-      : Array.isArray(body?.detail)
-        ? body.detail.map((item) => typeof item === 'object' && item && 'msg' in item ? String(item.msg) : String(item)).join('; ')
-        : `Permintaan gagal (${response.status})`
-    throw new ApiError(detail, response.status)
+  throw new ApiError(
+    'Layanan sedang sibuk atau tidak tersedia sementara. Silakan coba lagi.',
+    503,
+    'db_unavailable',
+  )
+}
+
+function request<T>(
+  path: string,
+  token?: string | null,
+  init: RequestInit = {},
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (method !== 'GET' || init.signal) {
+    return executeRequest<T>(path, token, init, timeoutMs)
   }
-  if (response.status === 204) return undefined as T
-  return response.json() as Promise<T>
+  const dedupeKey = `${token ?? ''}:${path}`
+  const existing = inFlightGetRequests.get(dedupeKey)
+  if (existing) {
+    return existing as Promise<T>
+  }
+  const promise = executeRequest<T>(path, token, init, timeoutMs).finally(() => {
+    inFlightGetRequests.delete(dedupeKey)
+  })
+  inFlightGetRequests.set(dedupeKey, promise)
+  return promise
 }
 
 function goldenParams(identityStatus?: string): URLSearchParams {
@@ -413,7 +561,7 @@ export const api = {
       : { approved: false, note }),
   }),
   createReview: (token: string, payload: { subject_reference: string; candidate_references: string[]; confidence: number; reason: string }) => request<{ id: number; status: string }>('/identity-reviews', token, { method: 'POST', body: JSON.stringify(payload) }),
-  evaluateDecision: (token: string, customerId: number) => request<{ id: number; status: string; selected_action: string; reason: string; expected_value?: number | null; model_version?: string | null; engine_version?: string; no_action_reason: string | null; degraded_input: boolean; serving_ready: boolean; unavailable_sources?: string[] }>('/decisions/next-best-actions/evaluate', token, { method: 'POST', body: JSON.stringify({ customer_id: customerId }) }),
+  evaluateDecision: (token: string, customerId: number) => request<{ id: number; status: string; selected_action: string; reason: string; expected_value?: number | null; model_version?: string | null; engine_version?: string; no_action_reason: string | null; degraded_input: boolean; serving_ready: boolean; unavailable_sources?: string[] }>('/decisions/next-best-actions/evaluate', token, { method: 'POST', body: JSON.stringify({ customer_id: customerId }) }, EVALUATE_REQUEST_TIMEOUT_MS),
   overrideDecision: (token: string, id: number, selectedAction: string, reason: string) => request<Record<string, unknown>>(`/governance/nba-decisions/${id}/override`, token, { method: 'POST', body: JSON.stringify({ selected_action: selectedAction, override_reason: reason }) }),
   monitoring: (token: string) => request<{ drift: Array<Record<string, unknown>>; campaign_measurements: Array<Record<string, unknown>>; audit: Array<Record<string, unknown>>; pipeline_runs: Array<Record<string, unknown>> }>('/monitoring/dashboard', token),
   auditEvents: (token: string, limit = 100) => request<ApiAuditEvent[]>(`/audit/events?limit=${limit}`, token),
@@ -424,10 +572,10 @@ export const api = {
   // Company-level baseline from source.transactions, pinned to the generator batch.
   sourceRevenueForecast: (token: string, horizonMonths = 3) => {
     const params = new URLSearchParams({ source_batch_id: GENERATOR_BATCH_ID, horizon_months: String(horizonMonths) })
-    return request<unknown>(`/forecasts/revenue?${params.toString()}`, token)
+    return request<unknown>(`/forecasts/revenue?${params.toString()}`, token, {}, FORECAST_REQUEST_TIMEOUT_MS)
   },
   listForecastRuns: (token: string) => request<{ empty: boolean; runs: Array<{ run_id: number; forecast_id: string; created_at: string; has_scenario: boolean }> }>('/forecasts/revenue/runs', token),
-  createForecastRun: (token: string, payload: { source_batch_id: string; horizon_months: number; scenario?: { planned_audience_size: number; assumed_incremental_revenue_per_customer: number } }) => request<ApiForecastRun>('/forecasts/revenue/runs', token, { method: 'POST', body: JSON.stringify(payload) }),
+  createForecastRun: (token: string, payload: { source_batch_id: string; horizon_months: number; scenario?: { planned_audience_size: number; assumed_incremental_revenue_per_customer: number } }) => request<ApiForecastRun>('/forecasts/revenue/runs', token, { method: 'POST', body: JSON.stringify(payload) }, FORECAST_REQUEST_TIMEOUT_MS),
   reconstruct: (token: string, correlationId: string) => request<Record<string, unknown>>(`/governance/reconstruct/${encodeURIComponent(correlationId)}`, token),
 }
 

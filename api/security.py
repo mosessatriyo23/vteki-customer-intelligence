@@ -70,12 +70,21 @@ def get_current_user(
         user_id = int(payload["sub"])
     except (jwt.InvalidTokenError, KeyError, TypeError, ValueError):
         raise unauthorized from None
+    started_txn = not db.in_transaction()
     user = (
         db.query(User)
         .options(joinedload(User.roles))
         .filter(User.id == user_id)
         .first()
     )
+    if started_txn and db.in_transaction():
+        # Release the pooled DB connection immediately after the read-only auth
+        # lookup so route handlers doing non-DB work (or concurrent requests on
+        # a single-connection serverless pool) do not hold the connection open.
+        if user is not None:
+            _ = list(user.roles)
+            db.expunge_all()
+        db.rollback()
     if user is None or not user.is_active:
         raise unauthorized
     return user

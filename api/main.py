@@ -24,7 +24,7 @@ from api.campaigns import router as campaigns_router
 from api.customers import router as customers_router
 from api.database import engine
 from api.decisions import router as decisions_router
-from api.diagnostics import SafeExceptionMiddleware
+from api.diagnostics import SafeExceptionMiddleware, SecurityHeadersMiddleware
 from api.forecasts import router as forecasts_router
 from api.golden_consent import router as golden_consent_router
 from api.golden_customers import router as golden_customers_router
@@ -149,6 +149,7 @@ if _cors_origins:
     )
 app.add_middleware(AuditMiddleware)
 app.add_middleware(SafeExceptionMiddleware)
+app.add_middleware(SecurityHeadersMiddleware)
 app.include_router(auth_router)
 app.include_router(jobs_router)
 app.include_router(golden_customers_router)

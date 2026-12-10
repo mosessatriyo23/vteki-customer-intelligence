@@ -132,8 +132,9 @@ test.describe('Customer search & Monitoring states', () => {
     // API error shows error alert + retry works without fake data
     failNextSearch = true
     await page.getByRole('button', { name: 'Cari', exact: true }).click()
-    await expect(page.getByRole('alert').filter({ hasText: 'Simulated search failure' })).toBeVisible()
-    await page.getByRole('button', { name: 'Coba lagi' }).click()
+    const searchAlert = page.getByRole('alert').filter({ hasText: 'Simulated search failure' })
+    await expect(searchAlert).toBeVisible()
+    await searchAlert.getByRole('button', { name: 'Coba lagi' }).click()
     await expect(page.getByText('SINTETIS-B').first()).toBeVisible()
 
     // Sidebar navigation: no truncated menu labels, clean active state on Customer 360, no horizontal overflow

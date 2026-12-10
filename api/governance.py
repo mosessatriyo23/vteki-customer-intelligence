@@ -137,8 +137,8 @@ def list_nba_decisions(
         require_roles("admin", "analyst", "campaign_manager", "operator")
     ),
 ) -> list[dict[str, Any]]:
-    decisions = (
-        db.query(NBADecision)
+    rows = (
+        db.query(NBADecision, Customer)
         .join(Customer, Customer.id == NBADecision.customer_id)
         .filter(Customer.is_demo.is_(False))
         .order_by(NBADecision.id.desc())
@@ -146,8 +146,7 @@ def list_nba_decisions(
         .all()
     )
     results = []
-    for d in decisions:
-        customer = db.get(Customer, d.customer_id)
+    for d, customer in rows:
         results.append(
             {
                 "id": d.id,

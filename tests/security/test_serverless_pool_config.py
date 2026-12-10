@@ -342,3 +342,52 @@ def test_authenticated_burst_with_one_connection_persists_every_audit(
         exercise_authenticated_burst(engine, monkeypatch)
     finally:
         engine.dispose()
+
+
+def test_audit_middleware_retries_transient_pool_timeout(tmp_path):
+    from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
+
+    engine = create_engine(
+        f"sqlite:///{tmp_path / 'retry.sqlite'}",
+        poolclass=QueuePool,
+        pool_size=1,
+        max_overflow=0,
+        pool_timeout=0.2,
+        connect_args={"check_same_thread": False},
+    ).execution_options(schema_translate_map=SQLITE_SCHEMA_TRANSLATE_MAP)
+    Base.metadata.create_all(engine)
+    real_factory = sessionmaker(bind=engine, expire_on_commit=False)
+    attempts = {"count": 0}
+
+    def flaky_factory():
+        attempts["count"] += 1
+        if attempts["count"] <= 2:
+            raise SQLAlchemyTimeoutError("QueuePool limit reached (simulated burst)")
+        return real_factory()
+
+    app = FastAPI()
+    app.add_middleware(AuditMiddleware)
+    app.state.audit_session_factory = flaky_factory
+
+    @app.get("/ping")
+    def ping():
+        return {"ok": True}
+
+    async def call_once():
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            return await client.get("/ping")
+
+    try:
+        response = asyncio.run(call_once())
+        assert response.status_code == 200
+        assert attempts["count"] == 3
+        with real_factory() as session:
+            audits = session.scalars(
+                select(AuditEvent).where(AuditEvent.path == "/ping")
+            ).all()
+            assert len(audits) == 1
+            assert audits[0].request_id == response.headers["X-Request-ID"]
+    finally:
+        engine.dispose()

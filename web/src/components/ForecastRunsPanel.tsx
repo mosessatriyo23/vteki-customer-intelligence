@@ -1,6 +1,8 @@
 import { useEffect, useState } from 'react'
+import { Calculator, History, Sparkles } from 'lucide-react'
 import { api, type ApiForecastRun } from '../api'
 import { GENERATOR_BATCH_ID } from '../generatorDataset'
+import './ForecastRunsPanel.css'
 
 export function ForecastRunsPanel({ token, canRun }: { token: string; canRun: boolean }) {
   const [batchId, setBatchId] = useState(GENERATOR_BATCH_ID)
@@ -57,85 +59,156 @@ export function ForecastRunsPanel({ token, canRun }: { token: string; canRun: bo
 
   return (
     <section className="panel forecast-runs" aria-labelledby="forecast-runs-title">
-      <div className="panel-heading">
-        <h2 id="forecast-runs-title">Simpan forecast &amp; skenario kampanye</h2>
-        <p className="muted">
-          Forecast disimpan dengan input-nya. Skenario hanya asumsi pengguna dan tidak masuk angka utama.
+      <header className="forecast-runs__header">
+        <div className="forecast-runs__kicker-row">
+          <span className="forecast-runs__kicker">PENYIMPANAN &amp; SKENARIO FORECAST</span>
+          <span className="provenance-pill provenance-pill-provisional">ASSUMPTION_ONLY (SKENARIO)</span>
+        </div>
+        <h2 id="forecast-runs-title" className="forecast-runs__title">
+          Simpan forecast &amp; skenario kampanye
+        </h2>
+        <p className="forecast-runs__subtitle">
+          Forecast disimpan bersama parameter input dan provenance batch. Skenario kampanye hanya berupa asumsi pengguna dan tidak masuk angka utama proyeksi.
         </p>
-      </div>
+      </header>
 
-      <div className="form-row">
-        <label>
-          ID batch sumber (64 hex)
-          <input value={batchId} onChange={(event) => setBatchId(event.target.value)} />
+      <div className="forecast-runs__grid">
+        <label className="forecast-runs__field">
+          <span className="forecast-runs__label">ID batch sumber (64 hex)</span>
+          <input
+            className="forecast-runs__input forecast-runs__input--mono"
+            value={batchId}
+            onChange={(event) => setBatchId(event.target.value)}
+            placeholder="64 karakter hex SHA-256 batch"
+          />
+          <span className="forecast-runs__hint">Hanya batch generator PUBLISHED pada allowlist yang diterima.</span>
         </label>
-        <label>
-          Horizon (bulan)
-          <select value={horizon} onChange={(event) => setHorizon(Number(event.target.value) as 1 | 2 | 3)}>
-            <option value={1}>1</option>
-            <option value={2}>2</option>
-            <option value={3}>3</option>
+
+        <label className="forecast-runs__field">
+          <span className="forecast-runs__label">Horizon (bulan)</span>
+          <select
+            className="forecast-runs__select"
+            value={horizon}
+            onChange={(event) => setHorizon(Number(event.target.value) as 1 | 2 | 3)}
+          >
+            <option value={1}>1 bulan</option>
+            <option value={2}>2 bulan</option>
+            <option value={3}>3 bulan</option>
           </select>
+          <span className="forecast-runs__hint">Rentang proyeksi baseline jangka pendek (1–3 bulan).</span>
         </label>
-        <label>
-          Ukuran audiens rencana (opsional)
-          <input inputMode="numeric" value={audience} onChange={(event) => setAudience(event.target.value)} />
+
+        <label className="forecast-runs__field">
+          <span className="forecast-runs__label">Ukuran audiens rencana (opsional)</span>
+          <input
+            className="forecast-runs__input"
+            inputMode="numeric"
+            value={audience}
+            onChange={(event) => setAudience(event.target.value)}
+            placeholder="Contoh: 50"
+          />
+          <span className="forecast-runs__hint">Isi bersama asumsi incremental untuk simulasi dampak skenario.</span>
         </label>
-        <label>
-          Asumsi incremental per pelanggan, IDR (opsional)
-          <input inputMode="numeric" value={incrementalRpc} onChange={(event) => setIncrementalRpc(event.target.value)} />
+
+        <label className="forecast-runs__field">
+          <span className="forecast-runs__label">Asumsi incremental per pelanggan, IDR (opsional)</span>
+          <input
+            className="forecast-runs__input"
+            inputMode="numeric"
+            value={incrementalRpc}
+            onChange={(event) => setIncrementalRpc(event.target.value)}
+            placeholder="Contoh: 250000"
+          />
+          <span className="forecast-runs__hint">Nilai asumsi per pelanggan (IDR); dihitung terpisah dari baseline.</span>
         </label>
       </div>
 
-      <button type="button" className="primary-button" onClick={submit} disabled={busy || batchId.trim() === ''}>
-        {busy ? 'Menyimpan…' : 'Hitung & simpan forecast'}
-      </button>
+      <div className="forecast-runs__actions">
+        <button
+          type="button"
+          className="button button-primary"
+          onClick={submit}
+          disabled={busy || batchId.trim() === ''}
+        >
+          <Calculator size={15} aria-hidden="true" />
+          <span>{busy ? 'Menyimpan…' : 'Hitung & simpan forecast'}</span>
+        </button>
 
-      {error && <p className="form-error" role="alert">{error}</p>}
+        {history.length > 0 && (
+          <div className="forecast-runs__history" aria-label="Riwayat run forecast">
+            <History size={14} aria-hidden="true" />
+            <span>Riwayat terbaru:</span>
+            {history.slice(0, 5).map((item) => (
+              <span key={item.run_id} className="forecast-runs__pill">
+                #{item.run_id}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+
+      {error && (
+        <p className="forecast-runs__error" role="alert">
+          {error}
+        </p>
+      )}
 
       {run && segments && (
-        <div className="forecast-result">
-          <p className="muted">Forecast {run.forecast_id.slice(0, 12)}… tersimpan (run #{run.run_id}).</p>
-          <p>
-            Segmen: <strong>{segments.status === 'AVAILABLE' ? 'Tersedia' : 'Tidak tersedia'}</strong>
-            {' · '}Rekonsiliasi dengan total perusahaan:{' '}
-            <strong>{segments.reconciliation.matches_company_total ? 'Sesuai' : 'Tidak sesuai'}</strong>
-          </p>
-          <p className="muted">{segments.basis}</p>
-          <table className="data-table compact">
-            <caption>Per segmen</caption>
-            <thead>
-              <tr>
-                <th>Segmen</th>
-                <th>Status</th>
-                <th>Teramati (total)</th>
-                <th>Proyeksi bulan 1</th>
-              </tr>
-            </thead>
-            <tbody>
-              {segments.items.map((item) => (
-                <tr key={item.segment}>
-                  <td>{item.segment}</td>
-                  <td>{item.status === 'FORECASTED' ? 'Diramalkan' : 'Dikecualikan: riwayat kurang'}</td>
-                  <td>{item.observed_total.toLocaleString('id-ID')}</td>
-                  <td>{item.projections?.[0] ? Math.round(item.projections[0].point_forecast).toLocaleString('id-ID') : '—'}</td>
+        <div className="forecast-runs__result">
+          <div className="forecast-runs__result-meta">
+            <span className="forecast-runs__pill">
+              Forecast {run.forecast_id.slice(0, 12)}… tersimpan (run #{run.run_id})
+            </span>
+            <span className={`forecast-runs__pill ${segments.status === 'AVAILABLE' ? 'forecast-runs__pill--ok' : 'forecast-runs__pill--warn'}`}>
+              Segmen: {segments.status === 'AVAILABLE' ? 'Tersedia' : 'Tidak tersedia'}
+            </span>
+            <span className={`forecast-runs__pill ${segments.reconciliation.matches_company_total ? 'forecast-runs__pill--ok' : 'forecast-runs__pill--warn'}`}>
+              Rekonsiliasi total perusahaan: {segments.reconciliation.matches_company_total ? 'Sesuai' : 'Tidak sesuai'}
+            </span>
+          </div>
+
+          <p className="muted" style={{ margin: 0 }}>{segments.basis}</p>
+
+          <div className="forecast-runs__table-wrap" role="region" aria-label="Tabel proyeksi per segmen" tabIndex={0}>
+            <table className="forecast-runs__table">
+              <caption>Per segmen</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Segmen</th>
+                  <th scope="col">Status</th>
+                  <th scope="col" className="forecast-runs__num">Teramati (total)</th>
+                  <th scope="col" className="forecast-runs__num">Proyeksi bulan 1</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
-          <p className="muted">
+              </thead>
+              <tbody>
+                {segments.items.map((item) => (
+                  <tr key={item.segment}>
+                    <td>{item.segment}</td>
+                    <td>{item.status === 'FORECASTED' ? 'Diramalkan' : 'Dikecualikan: riwayat kurang'}</td>
+                    <td className="forecast-runs__num">{item.observed_total.toLocaleString('id-ID')}</td>
+                    <td className="forecast-runs__num">
+                      {item.projections?.[0] ? Math.round(item.projections[0].point_forecast).toLocaleString('id-ID') : '—'}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <p className="muted" style={{ margin: 0 }}>
             Transaksi tanpa identitas terpetakan: {Math.round(segments.unmapped_revenue).toLocaleString('id-ID')}
             {' · '}Tanpa snapshot segmen: {Math.round(segments.no_snapshot_revenue).toLocaleString('id-ID')}
           </p>
 
           {scenario && (
-            <div className="scenario-block" aria-label="Skenario kampanye">
+            <div className="forecast-runs__scenario" aria-label="Skenario kampanye">
               <p>
+                <Sparkles size={14} style={{ verticalAlign: 'middle', marginRight: 6 }} aria-hidden="true" />
                 <strong>{scenario.label}</strong> · tidak masuk angka utama
               </p>
               {scenario.status === 'AVAILABLE' && scenario.projection ? (
                 <p>
-                  Tambahan skenario (asumsi): {Math.round(scenario.projection.incremental_total).toLocaleString('id-ID')} IDR
+                  Tambahan skenario (asumsi): <strong>{Math.round(scenario.projection.incremental_total).toLocaleString('id-ID')} IDR</strong>
                 </p>
               ) : (
                 <p className="muted">Skenario tidak tersedia: {scenario.reason}</p>
@@ -144,10 +217,6 @@ export function ForecastRunsPanel({ token, canRun }: { token: string; canRun: bo
             </div>
           )}
         </div>
-      )}
-
-      {history.length > 0 && (
-        <p className="muted">Riwayat terbaru: {history.slice(0, 5).map((item) => `#${item.run_id}`).join(', ')}</p>
       )}
     </section>
   )

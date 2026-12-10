@@ -79,10 +79,13 @@ export function forecastErrorMessage(error: unknown): string {
     if (error.status === 401) return 'Sesi berakhir. Silakan masuk kembali.'
     if (error.status === 403) return 'Peran Anda tidak memiliki akses ke proyeksi pendapatan.'
     if (error.status === 404) return 'Data transaksi untuk batch generator ini tidak tersedia; proyeksi tidak dihitung.'
+    if (error.kind === 'client_timeout') return 'Waktu permintaan proyeksi habis di klien sebelum server merespons (HTTP 408). Silakan coba lagi.'
+    if (error.status === 408 || error.status === 504) return `Waktu permintaan proyeksi habis (HTTP ${error.status}). Server atau database mungkin sedang memulai ulang; silakan coba lagi.`
     if (error.status === 409) return error.message.startsWith('Insufficient history')
       ? 'Riwayat belum mencukupi untuk proyeksi (bulan yang hilang tidak diisi nol). Proyeksi tidak ditampilkan.'
       : 'Provenance batch tidak lengkap atau tidak konsisten. Proyeksi tidak ditampilkan.'
     if (error.status === 422) return 'Parameter proyeksi tidak valid.'
+    if (error.status === 503) return 'Layanan database sementara sibuk saat memuat proyeksi (HTTP 503). Silakan coba lagi.'
     if (error.status === 0) return error.message
     return `Gagal memuat proyeksi (HTTP ${error.status}).`
   }
@@ -175,6 +178,9 @@ function ActualVsForecastTrendChart({ data }: { data: SourceRevenueForecast }) {
     <div className="vteki-forecast__chart-wrap">
       <svg
         viewBox={`0 0 ${width} ${height}`}
+        width={width}
+        height={height}
+        preserveAspectRatio="xMidYMid meet"
         role="img"
         aria-label="Grafik tren pendapatan aktual dibandingkan proyeksi baseline"
         className="vteki-forecast__svg"
@@ -288,6 +294,9 @@ function MonthlyBreakdownBarChart({ data }: { data: SourceRevenueForecast }) {
     <div className="vteki-forecast__chart-wrap">
       <svg
         viewBox={`0 0 ${width} ${height}`}
+        width={width}
+        height={height}
+        preserveAspectRatio="xMidYMid meet"
         role="img"
         aria-label="Grafik pendapatan bulanan teramati dan proyeksi"
         className="vteki-forecast__svg"
@@ -383,7 +392,7 @@ export function SourceRevenueForecastPanel({ token, canRead, onSessionExpired }:
   canRead: boolean
   onSessionExpired: (forToken: string) => void
 }) {
-  const [state, setState] = useState<{ token: string; data?: SourceRevenueForecast; error?: string } | null>(null)
+  const [state, setState] = useState<{ token: string; data?: SourceRevenueForecast; error?: string; loading?: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const expired = useRef(onSessionExpired)
   expired.current = onSessionExpired
@@ -391,20 +400,30 @@ export function SourceRevenueForecastPanel({ token, canRead, onSessionExpired }:
   useEffect(() => {
     if (!canRead) return
     let active = true
-    setState(null)
+    setState((prev) =>
+      prev && prev.token === token && prev.data
+        ? { token, data: prev.data, loading: true }
+        : { token, loading: true },
+    )
     api.sourceRevenueForecast(token, 3)
-      .then((raw) => { if (active) setState({ token, data: validateSourceForecast(raw) }) })
+      .then((raw) => { if (active) setState({ token, data: validateSourceForecast(raw), loading: false }) })
       .catch((error: unknown) => {
         if (!active) return
         if (error instanceof ApiError && error.status === 401) expired.current(token)
-        setState({ token, error: forecastErrorMessage(error) })
+        setState((prev) => ({
+          token,
+          data: prev?.token === token ? prev.data : undefined,
+          error: forecastErrorMessage(error),
+          loading: false,
+        }))
       })
     return () => { active = false }
   }, [token, canRead, attempt])
 
   const current = state?.token === token ? state : null
   const data = current?.data
-  const isLoading = canRead && !current
+  const isInitialLoading = canRead && (!current || (Boolean(current.loading) && !data))
+  const isBusy = canRead && (!current || Boolean(current.loading))
   const selected = data?.backtest.metrics.find((m) => m.method === data.method)
 
   // Valid aggregations strictly over API-returned values (never fabricated when data is absent)
@@ -419,7 +438,7 @@ export function SourceRevenueForecastPanel({ token, canRead, onSessionExpired }:
     : 1
 
   return (
-    <section className="panel vteki-forecast" aria-label="Proyeksi pendapatan" aria-busy={isLoading}>
+    <section className="panel vteki-forecast" aria-label="Proyeksi pendapatan" aria-busy={isBusy}>
       <header className="vteki-forecast__header">
         <div className="vteki-forecast__header-copy">
           <div className="vteki-forecast__kicker-row">
@@ -441,7 +460,7 @@ export function SourceRevenueForecastPanel({ token, canRead, onSessionExpired }:
               type="button"
               className="vteki-forecast__refresh-btn"
               onClick={() => setAttempt((n) => n + 1)}
-              disabled={isLoading}
+              disabled={isBusy}
             >
               <RefreshCw size={14} aria-hidden="true" />
               <span>Muat ulang</span>
@@ -462,7 +481,7 @@ export function SourceRevenueForecastPanel({ token, canRead, onSessionExpired }:
         </div>
       )}
 
-      {isLoading && (
+      {isInitialLoading && (
         <div role="status" aria-live="polite">
           <div className="vteki-forecast__state" style={{ marginBottom: 12 }}>
             <Activity size={18} className="vteki-forecast__state-icon" aria-hidden="true" />
@@ -487,7 +506,7 @@ export function SourceRevenueForecastPanel({ token, canRead, onSessionExpired }:
             <p>{current.error}</p>
             <div>
               <button type="button" className="button button-secondary" onClick={() => setAttempt((n) => n + 1)}>
-                Coba lagi
+                Coba Lagi Proyeksi
               </button>
             </div>
           </div>
