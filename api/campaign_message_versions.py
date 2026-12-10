@@ -27,7 +27,7 @@ from api.models import Campaign, CampaignMessageVersion, Customer, NBADecision, 
 from api.security import require_roles
 from api.validation import DBId
 from services.decision.nudge.generator import STATUS_GENERATED_DRAFT
-from services.decision.nudge.versioning import check_message_body
+from services.decision.nudge.versioning import BodyCheck, check_message_body
 
 router = APIRouter(prefix="/campaigns", tags=["campaign message versions"])
 READ_ROLES = ("admin", "analyst", "campaign_manager")
@@ -122,6 +122,16 @@ def _action_for(db: Session, campaign: Campaign) -> str | None:
     return decision.selected_action or decision.recommended_action
 
 
+def _body_check_detail(check: BodyCheck) -> str:
+    """String detail (documented 409 schema): reason code first, then rules."""
+    parts = [check.reason]
+    if check.rule_ids:
+        parts.append("rules=" + ",".join(check.rule_ids))
+    if check.escalation:
+        parts.append("escalation=" + check.escalation)
+    return "; ".join(parts)
+
+
 def _insert_version(
     db: Session,
     request: Request,
@@ -136,14 +146,7 @@ def _insert_version(
 ) -> CampaignMessageVersion:
     check = check_message_body(body, action_id)
     if not check.ok:
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "reason": check.reason,
-                "rule_ids": list(check.rule_ids),
-                "escalation": check.escalation,
-            },
-        )
+        raise HTTPException(status_code=409, detail=_body_check_detail(check))
     number = (
         db.query(CampaignMessageVersion.version_no)
         .filter(CampaignMessageVersion.campaign_id == campaign.id)
@@ -408,10 +411,7 @@ def approve_message_version(
         )
     recheck = check_message_body(row.body, row.action_id)
     if not recheck.ok:
-        raise HTTPException(
-            status_code=409,
-            detail={"reason": recheck.reason, "rule_ids": list(recheck.rule_ids)},
-        )
+        raise HTTPException(status_code=409, detail=_body_check_detail(recheck))
     row.status = STATUS_APPROVED
     row.reviewed_by = actor.id
     row.reviewed_at = datetime.now(timezone.utc)

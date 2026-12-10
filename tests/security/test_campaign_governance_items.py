@@ -193,7 +193,7 @@ def test_version_review_rules(gov):
         body="Produk ini terbukti secara klinis dapat menyembuhkan semua penyakit.",
     )
     assert claim.status_code == 409
-    assert claim.json()["detail"]["reason"] == "MESSAGE_BLOCKED_BY_GUARDRAIL"
+    assert claim.json()["detail"].startswith("MESSAGE_BLOCKED_BY_GUARDRAIL")
     braces = _version(
         client, cm, campaign_id, body="Halo {first_name}, selamat datang kembali."
     )
