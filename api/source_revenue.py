@@ -13,7 +13,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from api.models import IngestionBatch
@@ -119,9 +119,9 @@ def _load_batch(db: Session, source_batch_id: str):
 
 
 # Deterministic provenance-keyed cache for immutable PUBLISHED batches.
-# Keyed by (source_batch_id, horizon_months, transactions_sha256, published_at)
-# and validated against live stg.ingestion_batches on every request.
-_FORECAST_CACHE: dict[tuple[str, int, str, str], dict[str, Any]] = {}
+# Keyed by engine identity, batch provenance, and live transaction row count
+# so any table mutation or separate test database invalidates automatically.
+_FORECAST_CACHE: dict[tuple[int, str, int, str, str, int], dict[str, Any]] = {}
 
 
 def build_source_revenue_forecast(
@@ -134,17 +134,31 @@ def build_source_revenue_forecast(
         )
     batch, manifest, start, end, expected_rows = _load_batch(db, source_batch_id)
     transactions_sha256 = str(manifest["tables"]["transactions.csv"]["sha256"])
+    table = SOURCE_TABLES["transactions"]
+    tx_count = int(
+        db.scalar(
+            select(func.count()).where(table.c.source_batch_id == source_batch_id)
+        )
+        or 0
+    )
+    if tx_count == 0:
+        raise SourceForecastError(404, "No source transactions for this batch")
+    if tx_count != expected_rows:
+        raise SourceForecastError(
+            409, "Source batch provenance is incomplete or inconsistent"
+        )
     cache_key = (
+        id(db.get_bind()),
         source_batch_id,
         horizon_months,
         transactions_sha256,
         batch.published_at.isoformat(),
+        tx_count,
     )
     cached = _FORECAST_CACHE.get(cache_key)
     if cached is not None:
         return copy.deepcopy(cached)
 
-    table = SOURCE_TABLES["transactions"]
     rows = (
         db.execute(
             select(*(table.c[name] for name in TRANSACTION_COLUMNS)).where(

@@ -158,7 +158,7 @@ test.describe('Revenue forecast panel (mock-only, values from generator ZIP)', (
     await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
 
     shouldFail = false
-    await region.getByRole('button', { name: 'Coba lagi' }).click()
+    await region.getByRole('button', { name: 'Coba Lagi Proyeksi' }).click()
     await expect(region.getByRole('alert')).toHaveCount(0)
     await expect(region.getByRole('img', { name: /Grafik tren pendapatan aktual dibandingkan proyeksi baseline/ })).toBeVisible()
     await expect(region.getByRole('img', { name: /Grafik pendapatan bulanan teramati dan proyeksi/ })).toBeVisible()

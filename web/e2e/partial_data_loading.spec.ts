@@ -79,8 +79,8 @@ test.describe('Partial data loading, HTTP 500 graceful degradation, and per-sect
     await expect(alert).toContainText(
       'Sebagian data belum dapat dimuat (Golden Customer, monitoring). Bagian lain tetap ditampilkan.',
     )
-    await expect(page.getByRole('button', { name: 'Coba lagi Golden Customer' })).toBeVisible()
-    await expect(page.getByRole('button', { name: 'Coba lagi monitoring' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Coba Lagi Golden Customer' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Coba Lagi Monitoring' })).toBeVisible()
     await expect(page.getByRole('region', { name: 'Proyeksi pendapatan', exact: true })).toBeVisible()
   })
 
@@ -119,12 +119,13 @@ test.describe('Partial data loading, HTTP 500 graceful degradation, and per-sect
     expect(await page.evaluate(() => window.localStorage.getItem('vteki.access-token'))).toBeNull()
   })
 
-  test('8. HTTP 403 on Golden Customer shows partial banner without logout or technical leakage', async ({ page }) => {
+  test('8. HTTP 403 on Golden Customer shows partial banner without logout, retry button, or technical leakage', async ({ page }) => {
     await openWithOverrides(page, {
       '/api/customers/golden': { status: 403, body: { detail: 'Forbidden' } },
     })
     const alert = page.locator('.api-alert')
     await expect(alert).toContainText('Sebagian data belum dapat dimuat (Golden Customer). Bagian lain tetap ditampilkan.')
+    await expect(page.getByRole('button', { name: 'Coba Lagi Golden Customer' })).toHaveCount(0)
     await expect(page.getByRole('heading', { name: 'Masuk ke platform' })).toHaveCount(0)
   })
 
@@ -149,7 +150,7 @@ test.describe('Partial data loading, HTTP 500 graceful degradation, and per-sect
     await expect(alert).toContainText('Sebagian data belum dapat dimuat (Golden Customer). Bagian lain tetap ditampilkan.')
     const campaignsBefore = counts['/api/campaigns'] ?? 0
 
-    await page.getByRole('button', { name: 'Coba lagi Golden Customer' }).click()
+    await page.getByRole('button', { name: 'Coba Lagi Golden Customer' }).click()
     await expect(alert).toHaveCount(0)
     expect(goldenAttempts).toBe(2)
     expect(counts['/api/campaigns']).toBe(campaignsBefore)
@@ -166,9 +167,44 @@ test.describe('Partial data loading, HTTP 500 graceful degradation, and per-sect
     const alert = page.locator('.api-alert')
     await expect(alert).toContainText('Sebagian data belum dapat dimuat (monitoring). Bagian lain tetap ditampilkan.')
 
-    await page.getByRole('button', { name: 'Coba lagi monitoring' }).click()
+    await page.getByRole('button', { name: 'Coba Lagi Monitoring' }).click()
     await expect(alert).toContainText('Sebagian data belum dapat dimuat (monitoring). Bagian lain tetap ditampilkan.')
     expect(monAttempts).toBeGreaterThanOrEqual(2)
     await expect(page.getByRole('region', { name: 'Proyeksi pendapatan', exact: true })).toBeVisible()
+  })
+
+  test('12. NBA and Model 503 + Forecasting 503 degrade gracefully and recover independently on per-section retry', async ({ page }) => {
+    let failNba = true
+    let failModel = true
+    let failForecast = true
+    const counts = await openWithOverrides(page, {
+      '/api/governance/nba-decisions': () => (failNba ? { status: 503, body: { detail: 'Database busy' } } : null),
+      '/api/model-predictions/runs': () => (failModel ? { status: 503, body: { detail: 'Database busy' } } : null),
+      '/api/forecasts/revenue': () => (failForecast ? { status: 503, body: { detail: 'Database busy' } } : null),
+    })
+
+    const alert = page.locator('.api-alert')
+    await expect(alert).toContainText(
+      'Sebagian data belum dapat dimuat (keputusan NBA, model). Bagian lain tetap ditampilkan.',
+    )
+    const forecastRegion = page.getByRole('region', { name: 'Proyeksi pendapatan', exact: true })
+    await expect(forecastRegion.getByRole('alert')).toContainText('HTTP 503')
+    await expect(forecastRegion.getByRole('button', { name: 'Coba Lagi Proyeksi' })).toBeVisible()
+
+    const goldenBefore = counts['/api/customers/golden'] ?? 0
+    failNba = false
+    await page.getByRole('button', { name: 'Coba Lagi Keputusan NBA' }).click()
+    await expect(alert).toContainText('Sebagian data belum dapat dimuat (model). Bagian lain tetap ditampilkan.')
+    await expect(alert).not.toContainText('keputusan NBA')
+    expect(counts['/api/customers/golden']).toBe(goldenBefore)
+
+    failModel = false
+    await page.getByRole('button', { name: 'Coba Lagi Data Model' }).click()
+    await expect(alert).toHaveCount(0)
+
+    failForecast = false
+    await forecastRegion.getByRole('button', { name: 'Coba Lagi Proyeksi' }).click()
+    await expect(forecastRegion.getByRole('alert')).toHaveCount(0)
+    await expect(forecastRegion.getByRole('img', { name: /Grafik pendapatan bulanan teramati dan proyeksi/ })).toBeVisible()
   })
 })

@@ -74,6 +74,16 @@ const WORKSPACE_SECTION_LABELS: Record<WorkspaceSectionKey, string> = {
   models: 'model',
 }
 
+const WORKSPACE_RETRY_LABELS: Record<WorkspaceSectionKey, string> = {
+  customers: 'Coba Lagi Daftar Pelanggan',
+  golden: 'Coba Lagi Golden Customer',
+  campaigns: 'Coba Lagi Kampanye',
+  reviews: 'Coba Lagi Antrean Identitas',
+  decisions: 'Coba Lagi Keputusan NBA',
+  monitoring: 'Coba Lagi Monitoring',
+  models: 'Coba Lagi Data Model',
+}
+
 const WORKSPACE_SECTION_ORDER: WorkspaceSectionKey[] = [
   'customers',
   'golden',
@@ -877,17 +887,28 @@ function App() {
       ? api.modelPredictionRuns(sessionToken)
       : Promise.resolve([] as ApiModelPredictionRun[])
 
-    // Resiliensi: setiap bagian dimuat independen. Kegagalan satu endpoint tidak
-    // mengosongkan bagian lain yang valid dan menyediakan retry per bagian.
-    const settled = await Promise.allSettled([
+    // Resiliensi: muat dalam 2 gelombang terbatas untuk menghindari pool starvation
+    // pada DB_POOL_SIZE=1 serverless, sambil menjaga isolasi & retry per bagian.
+    const wave1 = await Promise.allSettled([
       api.customers(sessionToken, { limit: 100 }),
       api.goldenCustomers(sessionToken, { limit: 200 }),
       api.campaigns(sessionToken),
+      api.monitoring(sessionToken),
+    ])
+    const wave2 = await Promise.allSettled([
       reviewRequest,
       api.decisions(sessionToken),
-      api.monitoring(sessionToken),
       modelRunsRequest,
     ])
+    const settled = [
+      wave1[0],
+      wave1[1],
+      wave1[2],
+      wave2[0],
+      wave2[1],
+      wave1[3],
+      wave2[2],
+    ] as const
     const unauthorized = settled.some(
       (res) => res.status === 'rejected' && res.reason instanceof ApiError && res.reason.status === 401,
     )
@@ -1503,10 +1524,21 @@ function App() {
           <div className="api-alert" role="alert">
             <div className="api-alert-content">
               <span>{apiError}</span>
-              {attemptedSections.some((key) => sectionStates[key].status === 'error') && (
+              {attemptedSections.some(
+                (key) =>
+                  sectionStates[key].status === 'error' &&
+                  sectionStates[key].errorKind !== 'permission' &&
+                  sectionStates[key].errorKind !== 'auth',
+              ) && (
                 <div className="api-alert-actions">
                   {attemptedSections
-                    .filter((key) => sectionStates[key].status === 'error' || sectionStates[key].status === 'loading')
+                    .filter(
+                      (key) =>
+                        (sectionStates[key].status === 'error' &&
+                          sectionStates[key].errorKind !== 'permission' &&
+                          sectionStates[key].errorKind !== 'auth') ||
+                        sectionStates[key].status === 'loading',
+                    )
                     .map((key) => {
                       const isRetrying = sectionStates[key].status === 'loading'
                       return (
@@ -1519,7 +1551,7 @@ function App() {
                         >
                           {isRetrying
                             ? `Memuat ${WORKSPACE_SECTION_LABELS[key]}…`
-                            : `Coba lagi ${WORKSPACE_SECTION_LABELS[key]}`}
+                            : WORKSPACE_RETRY_LABELS[key]}
                         </button>
                       )
                     })}

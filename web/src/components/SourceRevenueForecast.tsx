@@ -495,7 +495,7 @@ export function SourceRevenueForecastPanel({ token, canRead, onSessionExpired }:
             <p>{current.error}</p>
             <div>
               <button type="button" className="button button-secondary" onClick={() => setAttempt((n) => n + 1)}>
-                Coba lagi
+                Coba Lagi Proyeksi
               </button>
             </div>
           </div>

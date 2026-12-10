@@ -1352,3 +1352,53 @@ def test_safe_exception_middleware_returns_503_on_pool_timeout_and_preserves_cor
     assert resp_headers["x-request-id"] == "req-pool-503"
     assert resp_headers["x-correlation-id"] == "corr-pool-503"
     assert resp_headers["retry-after"] == "2"
+
+
+def test_list_nba_decisions_uses_single_join_without_n_plus_one(client):
+    from sqlalchemy import event
+
+    from api.models import Customer, NBADecision
+
+    with app.state.audit_session_factory() as db:
+        for i in range(15):
+            cust = Customer(
+                customer_code=f"NBA-JOIN-{i:03d}",
+                full_name=f"NBA Customer {i}",
+                email=f"nba-join-{i}@example.com",
+                segment="Active",
+                is_demo=False,
+            )
+            db.add(cust)
+            db.flush()
+            db.add(
+                NBADecision(
+                    customer_id=cust.id,
+                    recommended_action="RETENTION_OFFER",
+                    rationale={"reason": "test"},
+                    status="proposed",
+                )
+            )
+        db.commit()
+
+    headers = {
+        "Authorization": f"Bearer {token_for(client, 'admin@example.com')}",
+    }
+    engine = app.state.audit_session_factory.kw["bind"]
+    select_statements = []
+
+    def count_selects(conn, cursor, statement, parameters, context, executemany):
+        if statement.lstrip().upper().startswith("SELECT"):
+            select_statements.append(statement)
+
+    event.listen(engine, "before_cursor_execute", count_selects)
+    try:
+        resp = client.get("/governance/nba-decisions", headers=headers)
+    finally:
+        event.remove(engine, "before_cursor_execute", count_selects)
+
+    assert resp.status_code == 200
+    assert len(resp.json()) >= 15
+    # Auth query + 1 joined NBADecision/Customer query (no 15x N+1 db.get loop).
+    assert (
+        len(select_statements) <= 3
+    ), f"Expected <=3 SELECTs, got {len(select_statements)}"

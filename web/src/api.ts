@@ -288,60 +288,80 @@ export type ApiNudgePreview = {
 const DEFAULT_REQUEST_TIMEOUT_MS = 25_000
 const FORECAST_REQUEST_TIMEOUT_MS = 45_000
 
+function parseRetryAfterMs(headerValue: string | null): number {
+  const seconds = headerValue ? Number(headerValue) : NaN
+  const baseMs = Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds * 1000, 2000) : 350
+  const jitterMs = Math.floor(Math.random() * 120)
+  return baseMs + jitterMs
+}
+
 async function request<T>(
   path: string,
   token?: string | null,
   init: RequestInit = {},
   timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
 ): Promise<T> {
-  const headers = new Headers(init.headers)
-  headers.set('Accept', 'application/json')
-  headers.set('X-Correlation-ID', globalThis.crypto?.randomUUID?.() ?? `web-${Date.now()}-${Math.random().toString(16).slice(2)}`)
-  if (init.body) headers.set('Content-Type', 'application/json')
-  if (token) headers.set('Authorization', `Bearer ${token}`)
-  const controller = new AbortController()
-  const externalSignal = init.signal
-  const onExternalAbort = () => controller.abort()
-  if (externalSignal) {
-    if (externalSignal.aborted) controller.abort()
-    else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
-  }
-  let timedOut = false
-  const timerId = window.setTimeout(() => {
-    timedOut = true
-    controller.abort()
-  }, timeoutMs)
-  let response: Response
-  try {
-    response = await fetch(`${API_ROOT}${path}`, { ...init, headers, signal: controller.signal })
-  } catch {
-    if (timedOut) {
-      throw new ApiError('Waktu permintaan habis saat menghubungi server. Silakan coba lagi.', 408)
+  const method = (init.method ?? 'GET').toUpperCase()
+  const maxAttempts = method === 'GET' ? 2 : 1
+
+  for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const headers = new Headers(init.headers)
+    headers.set('Accept', 'application/json')
+    headers.set('X-Correlation-ID', globalThis.crypto?.randomUUID?.() ?? `web-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+    if (init.body) headers.set('Content-Type', 'application/json')
+    if (token) headers.set('Authorization', `Bearer ${token}`)
+    const controller = new AbortController()
+    const externalSignal = init.signal
+    const onExternalAbort = () => controller.abort()
+    if (externalSignal) {
+      if (externalSignal.aborted) controller.abort()
+      else externalSignal.addEventListener('abort', onExternalAbort, { once: true })
     }
-    throw new ApiError('API tidak dapat dijangkau. Pastikan layanan API sedang berjalan.', 0)
-  } finally {
-    window.clearTimeout(timerId)
-    if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+    let timedOut = false
+    const timerId = window.setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, timeoutMs)
+    let response: Response
+    try {
+      response = await fetch(`${API_ROOT}${path}`, { ...init, headers, signal: controller.signal })
+    } catch {
+      if (timedOut) {
+        throw new ApiError('Waktu permintaan habis saat menghubungi server. Silakan coba lagi.', 408)
+      }
+      throw new ApiError('API tidak dapat dijangkau. Pastikan layanan API sedang berjalan.', 0)
+    } finally {
+      window.clearTimeout(timerId)
+      if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
+    }
+
+    if (response.status === 503 && attempt < maxAttempts - 1 && !externalSignal?.aborted) {
+      const waitMs = parseRetryAfterMs(response.headers.get('Retry-After'))
+      await new Promise((resolve) => window.setTimeout(resolve, waitMs))
+      continue
+    }
+
+    if (!response.ok) {
+      const body = await response.json().catch(() => null) as { detail?: unknown } | null
+      const parsedDetail =
+        typeof body?.detail === 'string' && body.detail.trim()
+          ? body.detail
+          : Array.isArray(body?.detail)
+            ? body.detail.map((item) => typeof item === 'object' && item && 'msg' in item ? String(item.msg) : String(item)).join('; ')
+            : ''
+      const detail =
+        parsedDetail ||
+        (response.status === 503
+          ? 'Layanan sedang sibuk atau tidak tersedia sementara. Silakan coba lagi.'
+          : response.status >= 500
+            ? 'Terjadi gangguan pada layanan. Silakan coba lagi.'
+            : `Permintaan gagal (${response.status})`)
+      throw new ApiError(detail, response.status)
+    }
+    if (response.status === 204) return undefined as T
+    return response.json() as Promise<T>
   }
-  if (!response.ok) {
-    const body = await response.json().catch(() => null) as { detail?: unknown } | null
-    const parsedDetail =
-      typeof body?.detail === 'string' && body.detail.trim()
-        ? body.detail
-        : Array.isArray(body?.detail)
-          ? body.detail.map((item) => typeof item === 'object' && item && 'msg' in item ? String(item.msg) : String(item)).join('; ')
-          : ''
-    const detail =
-      parsedDetail ||
-      (response.status === 503
-        ? 'Layanan sedang sibuk atau tidak tersedia sementara. Silakan coba lagi.'
-        : response.status >= 500
-          ? 'Terjadi gangguan pada layanan. Silakan coba lagi.'
-          : `Permintaan gagal (${response.status})`)
-    throw new ApiError(detail, response.status)
-  }
-  if (response.status === 204) return undefined as T
-  return response.json() as Promise<T>
+  throw new ApiError('Layanan sedang sibuk atau tidak tersedia sementara. Silakan coba lagi.', 503)
 }
 
 function goldenParams(identityStatus?: string): URLSearchParams {
