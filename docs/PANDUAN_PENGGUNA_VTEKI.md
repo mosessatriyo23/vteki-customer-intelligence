@@ -100,3 +100,22 @@ Sistem memiliki **4 peran resmi** (`core.roles`) yang ditegakkan pada API backen
 | `Peran Anda tidak memiliki akses...` (HTTP 403) | Akun Anda tidak memiliki izin RBAC untuk fitur tersebut (mis. Operator membuka proyeksi, atau pembuat kampanye mencoba menyetujui kampanyenya sendiri). | Ini perilaku keamanan normal. Minta pengguna dengan peran berwenang (mis. Admin / Approver lain) menyelesaikan tindakan tersebut. |
 | `Sesi berakhir. Silakan masuk kembali.` (HTTP 401) | Token JWT telah kedaluwarsa (default 30 menit). | Login kembali melalui halaman **Masuk ke platform**. |
 | `AWAITING_OUTCOMES` / `Belum tersedia` | Data outcome kampanye nyata, proyeksi per segmen, atau skor model yang disetujui memang belum ada di database. | Bukan bug tampilan — sistem sengaja tidak menampilkan angka rekaan atau `Rp 0`. |
+
+---
+
+## 7. Checklist Business UAT (10 Skenario — Menunggu Eksekusi Penguji Independen)
+
+> **Status UAT Independen**: `NOT VERIFIED` (`0/10` dieksekusi oleh penguji bisnis non-developer). Lembar ini disiapkan untuk diisi langsung oleh penguji independen.
+
+| ID | Skenario & Tujuan | Role | Langkah Singkat | Expected Result | Status |
+|---|---|---|---|---|---|
+| UAT-01 | Login & kontrol akses 4 role | Admin, Analyst, Operator, CM | Login masing-masing role dan buka menu utama | Menu & API sesuai matriks RBAC; Operator ditolak (403) pada Proyeksi | `NOT VERIFIED` |
+| UAT-02 | Verifikasi Customer 360 & provenance | Analyst / Operator | Buka `/customers`, periksa label batch, status `APPROVED`, pencarian, dan ekspor CSV | Data tampil dari API, status identitas sesuai `identity.golden_customers`, CSV konsisten | `NOT VERIFIED` |
+| UAT-03 | Segmentasi RFM & Lifecycle | Analyst | Filter segmen di Customer 360 dan buka profil pelanggan | Label Lifecycle & RFM tampil jelas sebagai aturan (*rule-based*) | `NOT VERIFIED` |
+| UAT-04 | Cek Kecocokan Identitas | Operator | Buka `/identity-reviews`, tinjau kasus, beri keputusan & catatan | Status berubah dan tercatat pada jejak audit | `NOT VERIFIED` |
+| UAT-05 | Tinjau Hasil Model (Review) | Analyst | Buka `/models`, periksa manifest, records, dan simpan review | Review tersimpan; tombol persetujuan penggunaan tidak aktif untuk Analyst | `NOT VERIFIED` |
+| UAT-06 | Persetujuan Penggunaan Model (Admin) | Admin | Berikan/cabut izin penggunaan model pada run yang telah direview | Hanya Admin yang dapat menyetujui/mencabut; tercatat di audit | `NOT VERIFIED` |
+| UAT-07 | Evaluasi Keputusan NBA & Override | Analyst / CM | Buka `/decisions`, evaluasi pelanggan, periksa `NO_ACTION` atau lakukan override | Hasil engine tampil jujur tanpa skor palsu; override mencatat alasan | `NOT VERIFIED` |
+| UAT-08 | Alur Kampanye Dual-Control & Nudge | Campaign Manager + Admin | CM buat kampanye `*_sim` + draf nudge → Ajukan Approval → verifikasi CM tidak bisa self-approve → Admin menyetujui | Self-approval ditolak (tombol nonaktif & 403); Admin berhasil menyetujui | `NOT VERIFIED` |
+| UAT-09 | Dashboard Proyeksi Pendapatan & Grafik | Analyst / Admin | Buka `/`, periksa 4 KPI, grafik tren, grafik batang, tabel backtest di desktop & mobile | Kedua grafik tampil utuh, label `FORECAST_ESTIMATE` jelas, tanpa `Rp 0` palsu | `NOT VERIFIED` |
+| UAT-10 | Pemantauan, Audit & Partial Recovery | Admin | Buka `/monitoring`, cari aktivitas/ID jejak, dan uji rekonstruksi `correlation_id` | 100 aktivitas terakhir & jejak keputusan tampil utuh tanpa kebocoran secret | `NOT VERIFIED` |

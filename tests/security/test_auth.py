@@ -1402,3 +1402,15 @@ def test_list_nba_decisions_uses_single_join_without_n_plus_one(client):
     assert (
         len(select_statements) <= 3
     ), f"Expected <=3 SELECTs, got {len(select_statements)}"
+
+
+def test_api_responses_include_baseline_security_headers(client):
+    resp = client.get("/health")
+    assert resp.status_code == 200
+    assert resp.headers.get("x-content-type-options") == "nosniff"
+    assert resp.headers.get("x-frame-options") == "DENY"
+    assert resp.headers.get("referrer-policy") == "strict-origin-when-cross-origin"
+    assert (
+        resp.headers.get("permissions-policy")
+        == "camera=(), microphone=(), geolocation=()"
+    )

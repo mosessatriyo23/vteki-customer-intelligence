@@ -1100,6 +1100,9 @@ function App() {
         return next
       })
     } catch (error: unknown) {
+      if (error instanceof ApiError && error.kind === 'cancelled') {
+        return
+      }
       if (error instanceof ApiError && error.status === 401) {
         expireSession(token)
         return
