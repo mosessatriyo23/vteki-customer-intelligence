@@ -216,6 +216,44 @@ class Campaign(Base):
     )
 
 
+class CampaignMessageVersion(Base):
+    """Riwayat versi pesan campaign (FR-NDG-003). Body dan asal versi imutabel;
+    hanya status tinjauan yang boleh berpindah, dan hanya dari GENERATED_DRAFT."""
+
+    __tablename__ = "campaign_message_versions"
+    __table_args__ = (
+        UniqueConstraint("campaign_id", "version_no", name="uq_campaign_message_version"),
+        {"schema": "act"},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("act.campaigns.id", ondelete="RESTRICT"), index=True
+    )
+    version_no: Mapped[int] = mapped_column(Integer, nullable=False)
+    source: Mapped[str] = mapped_column(String(16))  # TEMPLATE | MANUAL
+    action_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    channel: Mapped[str] = mapped_column(String(32))  # email_sim, push_sim, sms_sim
+    target_customer_ref: Mapped[str | None] = mapped_column(String(36), nullable=True)
+    body: Mapped[str] = mapped_column(String(1000))
+    status: Mapped[str] = mapped_column(
+        String(24), default="GENERATED_DRAFT", index=True
+    )  # GENERATED_DRAFT, APPROVED, REJECTED
+    variables_used: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+    correlation_id: Mapped[str | None] = mapped_column(String(128), nullable=True)
+    reviewed_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    review_reason: Mapped[str | None] = mapped_column(String(1000), nullable=True)
+
+
 class IdentityReview(Base):
     __tablename__ = "identity_reviews"
     __table_args__ = {"schema": "core"}
@@ -1031,6 +1069,53 @@ class BusinessEventHistory(Base):
     idempotency_key: Mapped[str] = mapped_column(String(256), nullable=False)
     lineage_reference: Mapped[str | None] = mapped_column(String(128), nullable=True)
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)
+
+
+class ForecastRun(Base):
+    """Forecast revenue yang disimpan utuh (append-only, FR-FCT-001)."""
+
+    __tablename__ = "forecast_runs"
+    __table_args__ = {"schema": "msr"}
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    forecast_id: Mapped[str] = mapped_column(String(64), index=True)
+    source_batch_id: Mapped[str] = mapped_column(String(64), index=True)
+    horizon_months: Mapped[int] = mapped_column(Integer)
+    method_version: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict] = mapped_column(JSON)
+    created_by: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
+class CampaignOutcome(Base):
+    """Konversi nyata pasca-peluncuran kampanye (FR-ATR-001). Dicatat sekali per outcome_id."""
+
+    __tablename__ = "campaign_outcomes"
+    __table_args__ = (
+        UniqueConstraint("outcome_id", name="uq_campaign_outcome_id"),
+        {"schema": "msr"},
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    outcome_id: Mapped[str] = mapped_column(String(128))
+    campaign_id: Mapped[int] = mapped_column(
+        ForeignKey("act.campaigns.id", ondelete="RESTRICT"), index=True
+    )
+    customer_ref: Mapped[str] = mapped_column(String(36), index=True)
+    conversion_type: Mapped[str] = mapped_column(String(32))
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    gross_revenue: Mapped[float] = mapped_column(Float)
+    refund_amount: Mapped[float] = mapped_column(Float, default=0.0)
+    recorded_by: Mapped[int] = mapped_column(Integer)
+    recorded_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
 
 
 # Register the source tables before callers build Base.metadata (including the

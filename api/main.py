@@ -18,16 +18,22 @@ from starlette.types import Receive, Scope, Send
 from api.audit import AuditMiddleware
 from api.audit_router import router as audit_router
 from api.auth import router as auth_router
+from api.campaign_audience import router as campaign_audience_router
+from api.campaign_message_versions import router as campaign_message_versions_router
 from api.campaign_nudge import router as campaign_nudge_router
+from api.campaign_results import router as campaign_results_router
 from api.campaigns import router as campaigns_router
 from api.customers import router as customers_router
 from api.database import engine
 from api.decisions import router as decisions_router
 from api.diagnostics import SafeExceptionMiddleware
 from api.forecasts import router as forecasts_router
+from api.golden_consent import router as golden_consent_router
 from api.golden_customers import router as golden_customers_router
 from api.governance import router as governance_router
+from api.identity_resolution import router as identity_resolution_router
 from api.identity_reviews import router as identity_reviews_router
+from api.ingestion_status import router as ingestion_status_router
 from api.jobs import router as jobs_router
 from api.model_predictions import router as model_predictions_router
 from api.models import User
@@ -153,6 +159,12 @@ app.include_router(golden_customers_router)
 app.include_router(customers_router)
 app.include_router(campaigns_router)
 app.include_router(campaign_nudge_router)
+app.include_router(campaign_audience_router)
+app.include_router(ingestion_status_router)
+app.include_router(campaign_results_router)
+app.include_router(campaign_message_versions_router)
+app.include_router(golden_consent_router)
+app.include_router(identity_resolution_router)
 app.include_router(audit_router)
 app.include_router(identity_reviews_router)
 app.include_router(decisions_router)

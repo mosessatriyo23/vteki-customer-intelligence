@@ -237,6 +237,15 @@ def test_list_100_profiles_has_bounded_roundtrips(golden_projection_client) -> N
             if column.name not in {"id", "golden_customer_id"}
         }
         db.add_all(
+            GoldenCustomer(
+                golden_customer_id=f"golden-extra-{i:03d}",
+                first_source_batch_id="batch-a",
+                anchor_source_id=f"golden-extra-{i:03d}",
+                status="PROVISIONAL",
+            )
+            for i in range(98)
+        )
+        db.add_all(
             ProfileSnapshot(golden_customer_id=f"golden-extra-{i:03d}", **values)
             for i in range(98)
         )

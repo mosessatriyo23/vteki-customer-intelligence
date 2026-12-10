@@ -1,0 +1,185 @@
+"""Forecast revenue per segmen dan skenario kampanye (FR-FCT-001, FR-FCT-002).
+
+Segmen = lifecycle TERKINI dari snapshot segmentasi, dipetakan ke transaksi lewat
+identity mapping. Ini bukan lifecycle historis per bulan; batasannya dinyatakan di
+`basis`. Setiap transaksi yang tidak terpetakan dihitung terpisah (tidak dibuang).
+
+Skenario TIDAK pernah menjadi angka utama: tidak ada eksperimen yang bisa dikutip
+(outcome dan kelompok kontrol belum tercatat), jadi label selalu ASSUMPTION_ONLY.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date, timedelta
+from typing import Any, Iterable
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from api.campaign_audience import latest_segments
+from api.models import SourceIdentityMapping
+from services.decision.forecasting.projector import project_revenue
+from services.decision.forecasting.source_baseline import (
+    InsufficientHistory,
+    Month,
+    forecast_baseline,
+)
+
+SEGMENT_BASIS = "Segmen = lifecycle terkini dari snapshot segmentasi, bukan lifecycle historis per bulan."
+UNMAPPED = "UNMAPPED_CUSTOMER"
+NO_SNAPSHOT = "NO_SEGMENT_SNAPSHOT"
+SCENARIO_LABEL = "ASSUMPTION_ONLY"
+SCENARIO_NOTE = (
+    "Skenario kampanye tidak memakai eksperimen yang dikutip: outcome dan kelompok kontrol "
+    "belum tercatat. Angka ini adalah asumsi pengguna, bukan dampak terukur, dan tidak "
+    "dihitung ke angka utama."
+)
+
+
+def _month_after(month: date) -> date:
+    return (month.replace(day=28) + timedelta(days=4)).replace(day=1)
+
+
+def customer_lifecycles(db: Session, refs: Iterable[str]) -> dict[str, str]:
+    """Pemetaan source_customer_ref -> lifecycle terkini (atau penanda pengecualian)."""
+    ref_list = sorted(set(refs))
+    if not ref_list:
+        return {}
+    mapping = dict(
+        db.execute(
+            select(
+                SourceIdentityMapping.source_customer_id,
+                SourceIdentityMapping.golden_customer_id,
+            ).where(SourceIdentityMapping.source_customer_id.in_(ref_list))
+        ).all()
+    )
+    latest = latest_segments(db)
+    result: dict[str, str] = {}
+    for ref in ref_list:
+        golden = mapping.get(ref)
+        if golden is None:
+            result[ref] = UNMAPPED
+            continue
+        segment = latest.get(golden)
+        result[ref] = segment.lifecycle if segment is not None else NO_SNAPSHOT
+    return result
+
+
+def segment_breakdown(
+    *,
+    qualifying: list[tuple[date, str, float]],
+    lifecycles: dict[str, str],
+    series: list[dict[str, Any]],
+    horizon_months: int,
+    company_observed_total: float,
+) -> dict[str, Any]:
+    """Forecast per segmen di atas deret bulanan perusahaan yang sudah dipangkas.
+
+    `series` adalah daftar {"month", "observation_status"} seperti pada company forecast.
+    Pendapatan di bulan PARTIAL/NO_DATA tidak diisi nol (sejalan dengan batasan perusahaan).
+    """
+    observed: dict[tuple[str, str], float] = defaultdict(float)
+    segment_totals: dict[str, float] = defaultdict(float)
+    for moment, ref, revenue in qualifying:
+        segment = lifecycles.get(ref, UNMAPPED)
+        month = moment.strftime("%Y-%m")
+        observed[(segment, month)] += revenue
+        segment_totals[segment] += revenue
+
+    complete = {h["month"]: h["observation_status"] == "COMPLETE" for h in series}
+    origin = date.fromisoformat(series[-1]["month"] + "-01")
+    target_months: list[str] = []
+    target = _month_after(origin)
+    for _ in range(horizon_months):
+        target_months.append(target.strftime("%Y-%m"))
+        target = _month_after(target)
+
+    items: list[dict[str, Any]] = []
+    for segment in sorted(
+        s for s in segment_totals if s not in {UNMAPPED, NO_SNAPSHOT}
+    ):
+        history = [
+            Month(
+                h["month"],
+                observed.get((segment, h["month"])) if complete[h["month"]] else None,
+            )
+            for h in series
+        ]
+        try:
+            result = forecast_baseline(history, horizon_months)
+        except InsufficientHistory as error:
+            items.append(
+                {
+                    "segment": segment,
+                    "status": "EXCLUDED_INSUFFICIENT_HISTORY",
+                    "reason": str(error),
+                    "observed_total": segment_totals[segment],
+                }
+            )
+            continue
+        for projection, month in zip(result["projections"], target_months):
+            projection["month"] = month
+        items.append(
+            {
+                "segment": segment,
+                "status": "FORECASTED",
+                "observed_total": segment_totals[segment],
+                "method_version": result["method_version"],
+                "projections": result["projections"],
+                "backtest": result["backtest"],
+            }
+        )
+
+    unmapped = segment_totals.get(UNMAPPED, 0.0)
+    no_snapshot = segment_totals.get(NO_SNAPSHOT, 0.0)
+    all_total = sum(segment_totals.values())
+    return {
+        "status": "AVAILABLE",
+        "basis": SEGMENT_BASIS,
+        "items": items,
+        "unmapped_revenue": unmapped,
+        "no_snapshot_revenue": no_snapshot,
+        "reconciliation": {
+            "segments_and_unmapped_total": all_total,
+            "company_observed_total": company_observed_total,
+            "matches_company_total": abs(all_total - company_observed_total) < 0.01,
+        },
+    }
+
+
+def build_scenario(
+    *,
+    monthly_history: list[float],
+    horizon_months: int,
+    planned_audience_size: int,
+    assumed_incremental_revenue_per_customer: float,
+) -> dict[str, Any]:
+    """Skenario dampak kampanye sebagai baris terpisah, selalu ASSUMPTION_ONLY."""
+    try:
+        result = project_revenue(
+            monthly_revenue_history=monthly_history,
+            horizon_months=horizon_months,
+            treated_customers=planned_audience_size,
+            incremental_revenue_per_treated_customer=assumed_incremental_revenue_per_customer,
+            is_provisional=True,
+        )
+    except ValueError as error:
+        return {
+            "label": SCENARIO_LABEL,
+            "status": "NOT_AVAILABLE",
+            "reason": str(error),
+            "excluded_from_headline": True,
+        }
+    return {
+        "label": SCENARIO_LABEL,
+        "status": "AVAILABLE",
+        "excluded_from_headline": True,
+        "inputs": {
+            "planned_audience_size": planned_audience_size,
+            "assumed_incremental_revenue_per_customer": assumed_incremental_revenue_per_customer,
+            "cited_experiment": None,
+        },
+        "note": SCENARIO_NOTE,
+        "projection": result.to_dict(),
+    }

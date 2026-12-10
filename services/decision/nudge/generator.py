@@ -290,3 +290,11 @@ def approve_draft(draft: NudgeDraft, approver_id: str) -> NudgeDraft:
             f"hanya '{STATUS_GENERATED_DRAFT}'."
         )
     return replace(draft, approved_by=approver_id.strip())
+
+def discount_cap_for_action(action_id: Optional[str]) -> Optional[float]:
+    """Pagu diskon efektif untuk aksi, sama dengan yang dipakai `generate_nudge`.
+
+    Dipakai juga oleh validasi versi pesan manual agar pagu tidak berbeda antar jalur.
+    """
+    action = get_action(action_id) if action_id else None
+    return _effective_discount_cap(action, None)

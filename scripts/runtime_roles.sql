@@ -63,6 +63,23 @@ TO vteki_api_runtime;
 -- NBA reads recent contacts to enforce contact-frequency policies.
 GRANT SELECT ON act.campaign_contact_history TO vteki_api_runtime;
 
+-- Campaign message versions (FR-NDG-003): the API inserts drafts and records
+-- reviews only. Body and provenance columns are protected by a PostgreSQL trigger
+-- (migration 0030) and are not granted for UPDATE here.
+GRANT SELECT, INSERT ON act.campaign_message_versions TO vteki_api_runtime;
+GRANT UPDATE (status, reviewed_by, reviewed_at, review_reason)
+    ON act.campaign_message_versions TO vteki_api_runtime;
+
+-- Identity review decisions and explicit Golden approval (Item #5 endpoints).
+GRANT SELECT, UPDATE ON identity.review_queue TO vteki_api_runtime;
+GRANT SELECT, INSERT ON identity.review_decision_history,
+    identity.review_audit_log, identity.identity_mapping_history
+    TO vteki_api_runtime;
+GRANT UPDATE (status, updated_at, merged_into_golden_id)
+    ON identity.golden_customers TO vteki_api_runtime;
+GRANT UPDATE (golden_customer_id, assignment_type, assigned_at)
+    ON identity.source_identity_mapping TO vteki_api_runtime;
+
 -- Decisions and human overrides.
 GRANT SELECT, INSERT, UPDATE ON
     dec.nba_decisions,
@@ -152,6 +169,9 @@ GRANT SELECT ON
     ml.prediction_review_records
 TO vteki_worker_runtime;
 
+-- Worker sends only the latest APPROVED message version (never a draft).
+GRANT SELECT ON act.campaign_message_versions TO vteki_worker_runtime;
+
 -- Worker checks contact frequency and persists contacts produced by simulation.
 GRANT SELECT, INSERT ON act.campaign_contact_history TO vteki_worker_runtime;
 
@@ -188,3 +208,9 @@ FROM vteki_api_runtime;
 
 REVOKE CREATE ON SCHEMA core, act, gov, ml, msr, stg
 FROM vteki_worker_runtime;
+
+-- Item #8: forecast disimpan utuh (append-only) dan outcome kampanye nyata.
+GRANT SELECT, INSERT ON msr.forecast_runs TO vteki_api_runtime;
+GRANT SELECT, INSERT ON msr.campaign_outcomes TO vteki_api_runtime;
+GRANT USAGE ON SEQUENCE msr.forecast_runs_id_seq TO vteki_api_runtime;
+GRANT USAGE ON SEQUENCE msr.campaign_outcomes_id_seq TO vteki_api_runtime;
