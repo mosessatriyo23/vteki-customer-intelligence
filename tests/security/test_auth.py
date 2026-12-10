@@ -1231,16 +1231,16 @@ def test_governance_campaign_approval_blocks_self_approval(client):
     assert created.status_code == 201
     campaign_id = created.json()["id"]
     draft_ver = client.post(
-        f"/campaigns/{campaign_id}/messages",
+        f"/campaigns/{campaign_id}/message-versions",
         headers=cm_headers,
         json={"body": "Requires independent approver."},
     )
     assert draft_ver.status_code == 201
     ver_id = draft_ver.json()["id"]
     approved_ver = client.post(
-        f"/campaigns/{campaign_id}/messages/{ver_id}/approve",
+        f"/campaigns/{campaign_id}/message-versions/{ver_id}/approve",
         headers=admin_headers,
-        json={"decision": "approved", "note": "Message approved"},
+        json={"note": "Message approved"},
     )
     assert approved_ver.status_code == 200
     submitted = client.post(

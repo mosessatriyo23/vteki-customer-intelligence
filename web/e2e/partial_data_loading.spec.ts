@@ -104,6 +104,9 @@ test.describe('Partial data loading, HTTP 500 graceful degradation, and per-sect
       '/api/governance/nba-decisions': { status: 500 },
       '/api/monitoring/dashboard': { status: 500 },
       '/api/model-predictions/runs': { status: 500 },
+      '/api/decisions/summary': { status: 500 },
+      '/api/monitoring/metrics': { status: 500 },
+      '/api/forecasts': { status: 500 },
     })
     const alert = page.locator('.api-alert')
     await expect(alert).toBeVisible()
@@ -206,5 +209,27 @@ test.describe('Partial data loading, HTTP 500 graceful degradation, and per-sect
     await forecastRegion.getByRole('button', { name: 'Coba Lagi Proyeksi' }).click()
     await expect(forecastRegion.getByRole('alert')).toHaveCount(0)
     await expect(forecastRegion.getByRole('img', { name: /Grafik pendapatan bulanan teramati dan proyeksi/ })).toBeVisible()
+  })
+
+  test('13. summary endpoint failure names exact failed summary section and recovers via independent retry', async ({ page }) => {
+    let failDecisionsSummary = true
+    const counts = await openWithOverrides(page, {
+      '/api/decisions/summary': () => (failDecisionsSummary ? { status: 503, body: { detail: 'Database busy' } } : null),
+    })
+    const alert = page.locator('.api-alert')
+    await expect(alert).toBeVisible()
+    await expect(alert).toContainText(
+      'Sebagian data belum dapat dimuat (ringkasan dashboard). Bagian lain tetap ditampilkan.',
+    )
+    await expect(alert).not.toContainText('ringkasan monitoring')
+    await expect(alert).not.toContainText('ringkasan proyeksi')
+
+    const goldenBefore = counts['/api/customers/golden'] ?? 0
+    const forecastsBefore = counts['/api/forecasts'] ?? 0
+    failDecisionsSummary = false
+    await page.getByRole('button', { name: 'Coba Lagi Ringkasan Dashboard' }).click()
+    await expect(alert).toHaveCount(0)
+    expect(counts['/api/customers/golden']).toBe(goldenBefore)
+    expect(counts['/api/forecasts']).toBe(forecastsBefore)
   })
 })

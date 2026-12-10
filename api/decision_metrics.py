@@ -10,6 +10,7 @@ import math
 from collections import Counter
 from typing import Any, Iterable, Sequence
 
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from api.models import Customer, ModelPredictionRecord, ModelPredictionRun, NBADecision
@@ -118,17 +119,31 @@ def aggregate_score_records(
 
 
 def load_approved_score_overview(db: Session) -> dict[str, Any]:
-    rows = (
-        db.query(ModelPredictionRecord, ModelPredictionRun)
-        .join(ModelPredictionRun, ModelPredictionRun.id == ModelPredictionRecord.run_id)
-        .filter(
-            ModelPredictionRun.usage_approved.is_(True),
-            ModelPredictionRun.prediction_type == "CHURN",
-        )
-        .order_by(ModelPredictionRecord.id.desc())
-        .limit(SCORE_WINDOW_LIMIT)
-        .all()
-    )
+    try:
+        with db.begin_nested():
+            rows = (
+                db.query(ModelPredictionRecord, ModelPredictionRun)
+                .join(
+                    ModelPredictionRun,
+                    ModelPredictionRun.id == ModelPredictionRecord.run_id,
+                )
+                .filter(
+                    ModelPredictionRun.usage_approved.is_(True),
+                    ModelPredictionRun.prediction_type == "CHURN",
+                )
+                .order_by(ModelPredictionRecord.id.desc())
+                .limit(SCORE_WINDOW_LIMIT)
+                .all()
+            )
+    except SQLAlchemyError:
+        return {
+            "records": 0,
+            "high_churn_count": None,
+            "avg_clv_amount": None,
+            "clv_count": 0,
+            "simulated_count": 0,
+            "is_simulated": False,
+        }
     return aggregate_score_records(rows)
 
 

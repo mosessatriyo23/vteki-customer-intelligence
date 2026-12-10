@@ -59,7 +59,17 @@ import type {
   ApiUser,
 } from './api'
 
-type WorkspaceSectionKey = 'customers' | 'golden' | 'campaigns' | 'reviews' | 'decisions' | 'monitoring' | 'models'
+type WorkspaceSectionKey =
+  | 'customers'
+  | 'golden'
+  | 'campaigns'
+  | 'reviews'
+  | 'decisions'
+  | 'monitoring'
+  | 'models'
+  | 'decisionsSummary'
+  | 'monitoringMetrics'
+  | 'forecastSummary'
 
 type SectionLoadState = {
   status: 'idle' | 'loading' | 'success' | 'error'
@@ -75,6 +85,9 @@ const WORKSPACE_SECTION_LABELS: Record<WorkspaceSectionKey, string> = {
   decisions: 'keputusan NBA',
   monitoring: 'monitoring',
   models: 'model',
+  decisionsSummary: 'ringkasan dashboard',
+  monitoringMetrics: 'ringkasan monitoring',
+  forecastSummary: 'ringkasan proyeksi',
 }
 
 const WORKSPACE_RETRY_LABELS: Record<WorkspaceSectionKey, string> = {
@@ -85,6 +98,9 @@ const WORKSPACE_RETRY_LABELS: Record<WorkspaceSectionKey, string> = {
   decisions: 'Coba Lagi Keputusan NBA',
   monitoring: 'Coba Lagi Monitoring',
   models: 'Coba Lagi Data Model',
+  decisionsSummary: 'Coba Lagi Ringkasan Dashboard',
+  monitoringMetrics: 'Coba Lagi Ringkasan Monitoring',
+  forecastSummary: 'Coba Lagi Ringkasan Proyeksi',
 }
 
 const WORKSPACE_SECTION_ORDER: WorkspaceSectionKey[] = [
@@ -95,6 +111,9 @@ const WORKSPACE_SECTION_ORDER: WorkspaceSectionKey[] = [
   'decisions',
   'monitoring',
   'models',
+  'decisionsSummary',
+  'monitoringMetrics',
+  'forecastSummary',
 ]
 
 function classifySectionError(error: unknown): {
@@ -789,6 +808,9 @@ function App() {
     decisions: { status: 'idle' },
     monitoring: { status: 'idle' },
     models: { status: 'idle' },
+    decisionsSummary: { status: 'idle' },
+    monitoringMetrics: { status: 'idle' },
+    forecastSummary: { status: 'idle' },
   })
   const [modelRuns, setModelRuns] = useState<ApiModelPredictionRun[]>([])
   const [preferredCustomerSource, setPreferredCustomerSource] = useState<CustomerSource>('golden')
@@ -875,6 +897,9 @@ function App() {
       'decisions',
       'monitoring',
       ...(canLoadModels ? (['models'] as WorkspaceSectionKey[]) : []),
+      'decisionsSummary',
+      'monitoringMetrics',
+      'forecastSummary',
     ]
     setAttemptedSections(activeKeys)
     setSectionStates((prev) => {
@@ -933,6 +958,9 @@ function App() {
       decisions: { status: 'idle' },
       monitoring: { status: 'idle' },
       models: { status: 'idle' },
+      decisionsSummary: { status: 'loading' },
+      monitoringMetrics: { status: 'loading' },
+      forecastSummary: { status: 'loading' },
     }
     const keysByIndex: WorkspaceSectionKey[] = [
       'customers',
@@ -1046,20 +1074,42 @@ function App() {
     if (settled[3].status === 'fulfilled') setReviews(reviewData.map(mapReview))
     if (settled[4].status === 'fulfilled') setDecisions(decisionData.map(mapDecision))
     if (settled[5].status === 'fulfilled') setMonitoringData(monitoring)
-    // Endpoint Iterasi 4 dimuat terpisah: kegagalannya tidak menjatuhkan halaman inti.
-    const iter4 = await Promise.allSettled([
+    // Endpoint ringkasan dimuat bertahap (Wave 4 & 5) dengan status & retry independen
+    // agar kegagalan satu ringkasan melaporkan bagian persisnya tanpa menimpa data valid.
+    const wave4 = await Promise.allSettled([
       api.decisionsSummary(sessionToken),
       api.monitoringMetrics(sessionToken),
-      api.forecasts(sessionToken),
     ])
-    const iter4Value = <T,>(result: PromiseSettledResult<T>): T | null =>
-      result.status === 'fulfilled' ? result.value : null
-    setDecisionSummary(iter4Value(iter4[0]))
-    setMonitoringMetrics(iter4Value(iter4[1]))
-    setForecast(iter4Value(iter4[2]))
-    if (iter4.some((result) => result.status === 'rejected')) {
-      setApiError((prev) => prev || 'Sebagian ringkasan (dashboard, monitoring, atau proyeksi) belum dapat dimuat.')
+    const wave5 = await Promise.allSettled([api.forecasts(sessionToken)])
+    const summaryResults = [wave4[0], wave4[1], wave5[0]] as const
+    if (
+      summaryResults.some(
+        (res) => res.status === 'rejected' && res.reason instanceof ApiError && res.reason.status === 401,
+      )
+    ) {
+      expireSession(sessionToken)
+      return
     }
+    if (wave4[0].status === 'fulfilled') setDecisionSummary(wave4[0].value)
+    if (wave4[1].status === 'fulfilled') setMonitoringMetrics(wave4[1].value)
+    if (wave5[0].status === 'fulfilled') setForecast(wave5[0].value)
+
+    const summaryKeys: WorkspaceSectionKey[] = [
+      'decisionsSummary',
+      'monitoringMetrics',
+      'forecastSummary',
+    ]
+    const finalStates: Record<WorkspaceSectionKey, SectionLoadState> = { ...nextStates }
+    summaryResults.forEach((result, idx) => {
+      const key = summaryKeys[idx]
+      if (result.status === 'fulfilled') {
+        finalStates[key] = { status: 'success' }
+      } else {
+        finalStates[key] = { status: 'error', ...classifySectionError(result.reason) }
+      }
+    })
+    setSectionStates(finalStates)
+    setApiError(formatWorkspaceBanner(finalStates, activeKeys))
   }
 
   async function retryWorkspaceSection(key: WorkspaceSectionKey) {
@@ -1099,6 +1149,15 @@ function App() {
       } else if (key === 'models') {
         const runsData = await api.modelPredictionRuns(token)
         setModelRuns(runsData)
+      } else if (key === 'decisionsSummary') {
+        const summary = await api.decisionsSummary(token)
+        setDecisionSummary(summary)
+      } else if (key === 'monitoringMetrics') {
+        const metrics = await api.monitoringMetrics(token)
+        setMonitoringMetrics(metrics)
+      } else if (key === 'forecastSummary') {
+        const nextForecast = await api.forecasts(token)
+        setForecast(nextForecast)
       }
       setSectionStates((prev) => {
         const next: Record<WorkspaceSectionKey, SectionLoadState> = { ...prev, [key]: { status: 'success' } }
