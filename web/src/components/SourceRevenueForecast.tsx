@@ -79,10 +79,12 @@ export function forecastErrorMessage(error: unknown): string {
     if (error.status === 401) return 'Sesi berakhir. Silakan masuk kembali.'
     if (error.status === 403) return 'Peran Anda tidak memiliki akses ke proyeksi pendapatan.'
     if (error.status === 404) return 'Data transaksi untuk batch generator ini tidak tersedia; proyeksi tidak dihitung.'
+    if (error.status === 408) return 'Waktu permintaan proyeksi habis (HTTP 408). Server atau database mungkin sedang memulai ulang; silakan coba lagi.'
     if (error.status === 409) return error.message.startsWith('Insufficient history')
       ? 'Riwayat belum mencukupi untuk proyeksi (bulan yang hilang tidak diisi nol). Proyeksi tidak ditampilkan.'
       : 'Provenance batch tidak lengkap atau tidak konsisten. Proyeksi tidak ditampilkan.'
     if (error.status === 422) return 'Parameter proyeksi tidak valid.'
+    if (error.status === 503) return 'Layanan database sementara sibuk saat memuat proyeksi (HTTP 503). Silakan coba lagi.'
     if (error.status === 0) return error.message
     return `Gagal memuat proyeksi (HTTP ${error.status}).`
   }
@@ -175,6 +177,9 @@ function ActualVsForecastTrendChart({ data }: { data: SourceRevenueForecast }) {
     <div className="vteki-forecast__chart-wrap">
       <svg
         viewBox={`0 0 ${width} ${height}`}
+        width={width}
+        height={height}
+        preserveAspectRatio="xMidYMid meet"
         role="img"
         aria-label="Grafik tren pendapatan aktual dibandingkan proyeksi baseline"
         className="vteki-forecast__svg"
@@ -288,6 +293,9 @@ function MonthlyBreakdownBarChart({ data }: { data: SourceRevenueForecast }) {
     <div className="vteki-forecast__chart-wrap">
       <svg
         viewBox={`0 0 ${width} ${height}`}
+        width={width}
+        height={height}
+        preserveAspectRatio="xMidYMid meet"
         role="img"
         aria-label="Grafik pendapatan bulanan teramati dan proyeksi"
         className="vteki-forecast__svg"

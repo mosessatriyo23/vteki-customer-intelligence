@@ -1,5 +1,4 @@
 from datetime import datetime, timezone
-from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -47,8 +46,11 @@ class CampaignResponse(BaseModel):
 class CampaignCreate(BaseModel):
     name: str = Field(min_length=3, max_length=128, pattern=r"^[^\x00]*$")
     target_segment: str = Field(min_length=2, max_length=64, pattern=r"^[^\x00]*$")
-    channel: Literal["email_sim", "sms_sim", "push_sim"] = Field(
-        description="Simulator channel only (email_sim, sms_sim, push_sim)"
+    channel: str = Field(
+        min_length=5,
+        max_length=32,
+        pattern=r"^[a-z][a-z0-9_]*_sim$",
+        description="Simulator channel only (*_sim, e.g. email_sim, sms_sim, push_sim, whatsapp_sim)",
     )
     ab_test_ratio: int = Field(default=50, ge=0, le=100, strict=True)
     message_draft: str | None = Field(

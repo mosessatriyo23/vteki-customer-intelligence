@@ -6,6 +6,7 @@ Nothing is written; nothing is filled in. Missing months stay unknown.
 
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 from collections import defaultdict
@@ -117,6 +118,12 @@ def _load_batch(db: Session, source_batch_id: str):
     return batch, manifest, start, end, expected_rows
 
 
+# Deterministic provenance-keyed cache for immutable PUBLISHED batches.
+# Keyed by (source_batch_id, horizon_months, transactions_sha256, published_at)
+# and validated against live stg.ingestion_batches on every request.
+_FORECAST_CACHE: dict[tuple[str, int, str, str], dict[str, Any]] = {}
+
+
 def build_source_revenue_forecast(
     db: Session, source_batch_id: str, horizon_months: int = 3
 ) -> dict[str, Any]:
@@ -126,6 +133,16 @@ def build_source_revenue_forecast(
             404, "Source batch is not on the revenue-forecast allowlist"
         )
     batch, manifest, start, end, expected_rows = _load_batch(db, source_batch_id)
+    transactions_sha256 = str(manifest["tables"]["transactions.csv"]["sha256"])
+    cache_key = (
+        source_batch_id,
+        horizon_months,
+        transactions_sha256,
+        batch.published_at.isoformat(),
+    )
+    cached = _FORECAST_CACHE.get(cache_key)
+    if cached is not None:
+        return copy.deepcopy(cached)
 
     table = SOURCE_TABLES["transactions"]
     rows = (
@@ -228,7 +245,7 @@ def build_source_revenue_forecast(
     forecast_id = hashlib.sha256(
         json.dumps(inputs, sort_keys=True).encode()
     ).hexdigest()
-    return {
+    payload = {
         "forecast_id": forecast_id,
         "label": "FORECAST_ESTIMATE",
         "scope": "COMPANY",
@@ -250,7 +267,7 @@ def build_source_revenue_forecast(
             "observation_from": start.isoformat(),
             "observation_to": end.isoformat(),
             "timezone": "Asia/Jakarta (+07:00)",
-            "transactions_sha256": manifest["tables"]["transactions.csv"]["sha256"],
+            "transactions_sha256": transactions_sha256,
             "rows_read": len(rows),
             "qualifying_transactions": len(seen),
         },
@@ -264,3 +281,7 @@ def build_source_revenue_forecast(
         "scenario": None,
         "limitations": list(LIMITATIONS),
     }
+    if len(_FORECAST_CACHE) >= 32:
+        _FORECAST_CACHE.clear()
+    _FORECAST_CACHE[cache_key] = copy.deepcopy(payload)
+    return payload

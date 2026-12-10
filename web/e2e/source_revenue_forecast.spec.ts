@@ -132,4 +132,64 @@ test.describe('Revenue forecast panel (mock-only, values from generator ZIP)', (
     expect(consoleErrors).toEqual([])
     expect(pageErrors).toEqual([])
   })
+
+  test('HTTP 408 timeout shows clear guidance, preserves other dashboard sections, and recovers charts on retry', async ({ page }) => {
+    let shouldFail = true
+    let callsAfterRetry = 0
+    await page.route('**/api/**', async (route) => {
+      const url = new URL(route.request().url())
+      const json = (body: unknown, status = 200) =>
+        route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+      if (url.pathname === '/api/auth/me') return json({ id: 1, email: 'user@example.com', roles: ['admin'] })
+      if (url.pathname === '/api/forecasts/revenue') {
+        if (shouldFail) return json({ detail: 'Request timeout' }, 408)
+        callsAfterRetry += 1
+      }
+      return json(standardMockResponse(url.pathname, url.searchParams, pkg) ?? [])
+    })
+    await page.addInitScript(() => window.localStorage.setItem('vteki.access-token', 'token-mock'))
+    await page.goto('/')
+
+    const region = panel(page)
+    await expect(region.getByRole('alert')).toContainText('Waktu permintaan proyeksi habis (HTTP 408)')
+    await expect(region.getByRole('table')).toHaveCount(0)
+    await expect(region).not.toContainText('Rp 0')
+    // Other dashboard sections remain visible and usable during forecast timeout
+    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+
+    shouldFail = false
+    await region.getByRole('button', { name: 'Coba lagi' }).click()
+    await expect(region.getByRole('alert')).toHaveCount(0)
+    await expect(region.getByRole('img', { name: /Grafik tren pendapatan aktual dibandingkan proyeksi baseline/ })).toBeVisible()
+    await expect(region.getByRole('img', { name: /Grafik pendapatan bulanan teramati dan proyeksi/ })).toBeVisible()
+    expect(callsAfterRetry).toBeGreaterThanOrEqual(1)
+  })
+
+  test('charts render with valid non-zero SVG bounding boxes across 1440px, 1366px, 768px, and 375px viewports', async ({ page }) => {
+    await open(page)
+    const region = panel(page)
+    const trendChart = region.getByRole('img', { name: /Grafik tren pendapatan aktual dibandingkan proyeksi baseline/ })
+    const barChart = region.getByRole('img', { name: /Grafik pendapatan bulanan teramati dan proyeksi/ })
+
+    for (const vp of [
+      { width: 1440, height: 900 },
+      { width: 1366, height: 768 },
+      { width: 768, height: 1024 },
+      { width: 375, height: 812 },
+    ]) {
+      await page.setViewportSize(vp)
+      await expect(trendChart).toBeVisible()
+      await expect(barChart).toBeVisible()
+      const trendBox = await trendChart.boundingBox()
+      const barBox = await barChart.boundingBox()
+      expect(trendBox).not.toBeNull()
+      expect(barBox).not.toBeNull()
+      expect(trendBox!.width).toBeGreaterThan(150)
+      expect(trendBox!.height).toBeGreaterThan(100)
+      expect(barBox!.width).toBeGreaterThan(150)
+      expect(barBox!.height).toBeGreaterThan(100)
+      const overflow = await region.evaluate((el) => el.scrollWidth > el.clientWidth + 1)
+      expect(overflow).toBe(false)
+    }
+  })
 })

@@ -286,8 +286,14 @@ export type ApiNudgePreview = {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 25_000
+const FORECAST_REQUEST_TIMEOUT_MS = 45_000
 
-async function request<T>(path: string, token?: string | null, init: RequestInit = {}): Promise<T> {
+async function request<T>(
+  path: string,
+  token?: string | null,
+  init: RequestInit = {},
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<T> {
   const headers = new Headers(init.headers)
   headers.set('Accept', 'application/json')
   headers.set('X-Correlation-ID', globalThis.crypto?.randomUUID?.() ?? `web-${Date.now()}-${Math.random().toString(16).slice(2)}`)
@@ -304,13 +310,13 @@ async function request<T>(path: string, token?: string | null, init: RequestInit
   const timerId = window.setTimeout(() => {
     timedOut = true
     controller.abort()
-  }, DEFAULT_REQUEST_TIMEOUT_MS)
+  }, timeoutMs)
   let response: Response
   try {
     response = await fetch(`${API_ROOT}${path}`, { ...init, headers, signal: controller.signal })
   } catch {
     if (timedOut) {
-      throw new ApiError('Waktu permintaan habis. Silakan coba lagi.', 408)
+      throw new ApiError('Waktu permintaan habis saat menghubungi server. Silakan coba lagi.', 408)
     }
     throw new ApiError('API tidak dapat dijangkau. Pastikan layanan API sedang berjalan.', 0)
   } finally {
@@ -319,16 +325,19 @@ async function request<T>(path: string, token?: string | null, init: RequestInit
   }
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { detail?: unknown } | null
+    const parsedDetail =
+      typeof body?.detail === 'string' && body.detail.trim()
+        ? body.detail
+        : Array.isArray(body?.detail)
+          ? body.detail.map((item) => typeof item === 'object' && item && 'msg' in item ? String(item.msg) : String(item)).join('; ')
+          : ''
     const detail =
-      response.status >= 500
-        ? response.status === 503
-          ? 'Layanan sedang sibuk atau tidak tersedia sementara. Silakan coba lagi.'
-          : 'Terjadi gangguan pada layanan. Silakan coba lagi.'
-        : typeof body?.detail === 'string'
-          ? body.detail
-          : Array.isArray(body?.detail)
-            ? body.detail.map((item) => typeof item === 'object' && item && 'msg' in item ? String(item.msg) : String(item)).join('; ')
-            : `Permintaan gagal (${response.status})`
+      parsedDetail ||
+      (response.status === 503
+        ? 'Layanan sedang sibuk atau tidak tersedia sementara. Silakan coba lagi.'
+        : response.status >= 500
+          ? 'Terjadi gangguan pada layanan. Silakan coba lagi.'
+          : `Permintaan gagal (${response.status})`)
     throw new ApiError(detail, response.status)
   }
   if (response.status === 204) return undefined as T
@@ -426,7 +435,7 @@ export const api = {
   // Company-level baseline from source.transactions, pinned to the generator batch.
   sourceRevenueForecast: (token: string, horizonMonths = 3) => {
     const params = new URLSearchParams({ source_batch_id: GENERATOR_BATCH_ID, horizon_months: String(horizonMonths) })
-    return request<unknown>(`/forecasts/revenue?${params.toString()}`, token)
+    return request<unknown>(`/forecasts/revenue?${params.toString()}`, token, {}, FORECAST_REQUEST_TIMEOUT_MS)
   },
   reconstruct: (token: string, correlationId: string) => request<Record<string, unknown>>(`/governance/reconstruct/${encodeURIComponent(correlationId)}`, token),
 }
