@@ -12,6 +12,7 @@ from tests.security.test_golden_page import (
     add_identity,
     headers,
     page_client,  # noqa: F401
+    profile,
 )
 
 GOLDEN = "consent-golden-1"
@@ -133,3 +134,48 @@ def test_consent_from_another_batch_is_not_shown(page_client):
     ).json()
     email = next(c for c in body["channels"] if c["channel_code"] == "EMAIL")
     assert email["effective_state"] == "OPT_OUT"
+
+
+def test_identity_status_is_live_from_golden_not_snapshot(page_client):
+    client, factory, _ = page_client
+    with factory.begin() as db:
+        # The Golden decision was taken after the snapshot was written.
+        add_identity(db, "live-1", status="APPROVED")
+        db.add(profile("live-1", identity_status="PROVISIONAL", transaction_count=4))
+    h = headers(client)
+    detail = client.get("/customers/golden/live-1", headers=h).json()
+    assert detail["identity_status"] == "APPROVED"
+    approved = client.get(
+        "/customers/golden/page?identity_status=APPROVED", headers=h
+    ).json()
+    assert [item["golden_customer_id"] for item in approved["items"]] == ["live-1"]
+    assert approved["items"][0]["identity_status"] == "APPROVED"
+    provisional = client.get(
+        "/customers/golden/page?identity_status=PROVISIONAL", headers=h
+    ).json()
+    assert "live-1" not in [i["golden_customer_id"] for i in provisional["items"]]
+    summary = client.get(
+        "/customers/golden/summary?identity_status=APPROVED", headers=h
+    ).json()
+    assert summary["total"] == 1
+
+
+def test_profile_without_golden_row_keeps_snapshot_status(page_client):
+    # LEFT JOIN: a snapshot whose Golden row is unreadable never disappears;
+    # it falls back to the status stored on the snapshot.
+    client, factory, _ = page_client
+    with factory.begin() as db:
+        db.add(profile("orphan-1", identity_status="PROVISIONAL"))
+    h = headers(client)
+    page = client.get("/customers/golden/page", headers=h).json()
+    assert [i["identity_status"] for i in page["items"]] == ["PROVISIONAL"]
+    filtered = client.get(
+        "/customers/golden/page?identity_status=PROVISIONAL", headers=h
+    ).json()
+    assert filtered["total"] == 1
+    summary = client.get("/customers/golden/summary", headers=h).json()
+    assert summary["identity_status_counts"] == [
+        {"identity_status": "PROVISIONAL", "count": 1}
+    ]
+    detail = client.get("/customers/golden/orphan-1", headers=h).json()
+    assert detail["identity_status"] == "PROVISIONAL"

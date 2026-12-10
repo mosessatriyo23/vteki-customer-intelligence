@@ -240,7 +240,7 @@ def test_page_filters_apply_before_latest_snapshot_ranking(page_client):
                 ),
             ]
         )
-        add_identity(db, "review")
+        add_identity(db, "review", status="REVIEW_REQUIRED")
         db.add(
             profile("review", identity_status="REVIEW_REQUIRED", transaction_count=5)
         )
