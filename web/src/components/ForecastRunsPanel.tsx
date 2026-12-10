@@ -14,7 +14,9 @@ export function ForecastRunsPanel({ token, canRun }: { token: string; canRun: bo
 
   useEffect(() => {
     if (!canRun) return
-    api.listForecastRuns(token).then((response) => setHistory(response.runs)).catch(() => setHistory([]))
+    api.listForecastRuns(token)
+      .then((response) => setHistory(Array.isArray(response?.runs) ? response.runs : []))
+      .catch(() => setHistory([]))
   }, [token, canRun])
 
   if (!canRun) return null
