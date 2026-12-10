@@ -887,27 +887,29 @@ function App() {
       ? api.modelPredictionRuns(sessionToken)
       : Promise.resolve([] as ApiModelPredictionRun[])
 
-    // Resiliensi: muat dalam 2 gelombang terbatas untuk menghindari pool starvation
-    // pada DB_POOL_SIZE=1 serverless, sambil menjaga isolasi & retry per bagian.
+    // Resiliensi: muat dalam 3 gelombang kecil (maks 2-3 request paralel) untuk
+    // mencegah pool starvation pada DB_POOL_SIZE=1 serverless saat cold start.
     const wave1 = await Promise.allSettled([
       api.customers(sessionToken, { limit: 100 }),
       api.goldenCustomers(sessionToken, { limit: 200 }),
-      api.campaigns(sessionToken),
-      api.monitoring(sessionToken),
     ])
     const wave2 = await Promise.allSettled([
-      reviewRequest,
+      api.campaigns(sessionToken),
+      api.monitoring(sessionToken),
       api.decisions(sessionToken),
+    ])
+    const wave3 = await Promise.allSettled([
+      reviewRequest,
       modelRunsRequest,
     ])
     const settled = [
       wave1[0],
       wave1[1],
-      wave1[2],
       wave2[0],
-      wave2[1],
-      wave1[3],
+      wave3[0],
       wave2[2],
+      wave2[1],
+      wave3[1],
     ] as const
     const unauthorized = settled.some(
       (res) => res.status === 'rejected' && res.reason instanceof ApiError && res.reason.status === 401,

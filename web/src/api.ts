@@ -171,10 +171,45 @@ export type ApiModelPredictionRecord = {
 const API_ROOT = (import.meta.env.VITE_API_BASE_URL || '/api').replace(/\/$/, '')
 const TOKEN_KEY = 'vteki.access-token'
 
+export type ApiErrorKind =
+  | 'client_timeout'
+  | 'server_timeout'
+  | 'cancelled'
+  | 'db_unavailable'
+  | 'network'
+  | 'auth'
+  | 'permission'
+  | 'server_error'
+  | 'client_error'
+
 export class ApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  readonly kind: ApiErrorKind
+  readonly correlationId?: string
+
+  constructor(
+    message: string,
+    readonly status: number,
+    kind?: ApiErrorKind,
+    correlationId?: string,
+  ) {
     super(message)
     this.name = 'ApiError'
+    this.kind =
+      kind ??
+      (status === 401
+        ? 'auth'
+        : status === 403
+          ? 'permission'
+          : status === 503
+            ? 'db_unavailable'
+            : status === 408 || status === 504
+              ? 'server_timeout'
+              : status >= 500
+                ? 'server_error'
+                : status === 0
+                  ? 'network'
+                  : 'client_error')
+    this.correlationId = correlationId
   }
 }
 
@@ -287,6 +322,7 @@ export type ApiNudgePreview = {
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 25_000
 const FORECAST_REQUEST_TIMEOUT_MS = 45_000
+const inFlightGetRequests = new Map<string, Promise<unknown>>()
 
 function parseRetryAfterMs(headerValue: string | null): number {
   const seconds = headerValue ? Number(headerValue) : NaN
@@ -295,7 +331,7 @@ function parseRetryAfterMs(headerValue: string | null): number {
   return baseMs + jitterMs
 }
 
-async function request<T>(
+async function executeRequest<T>(
   path: string,
   token?: string | null,
   init: RequestInit = {},
@@ -305,9 +341,11 @@ async function request<T>(
   const maxAttempts = method === 'GET' ? 2 : 1
 
   for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+    const correlationId =
+      globalThis.crypto?.randomUUID?.() ?? `web-${Date.now()}-${Math.random().toString(16).slice(2)}`
     const headers = new Headers(init.headers)
     headers.set('Accept', 'application/json')
-    headers.set('X-Correlation-ID', globalThis.crypto?.randomUUID?.() ?? `web-${Date.now()}-${Math.random().toString(16).slice(2)}`)
+    headers.set('X-Correlation-ID', correlationId)
     if (init.body) headers.set('Content-Type', 'application/json')
     if (token) headers.set('Authorization', `Bearer ${token}`)
     const controller = new AbortController()
@@ -326,10 +364,23 @@ async function request<T>(
     try {
       response = await fetch(`${API_ROOT}${path}`, { ...init, headers, signal: controller.signal })
     } catch {
-      if (timedOut) {
-        throw new ApiError('Waktu permintaan habis saat menghubungi server. Silakan coba lagi.', 408)
+      if (externalSignal?.aborted && !timedOut) {
+        throw new ApiError('Permintaan dibatalkan.', 0, 'cancelled', correlationId)
       }
-      throw new ApiError('API tidak dapat dijangkau. Pastikan layanan API sedang berjalan.', 0)
+      if (timedOut) {
+        throw new ApiError(
+          'Permintaan melebihi batas waktu klien sebelum server merespons. Silakan coba lagi.',
+          408,
+          'client_timeout',
+          correlationId,
+        )
+      }
+      throw new ApiError(
+        'API tidak dapat dijangkau. Pastikan layanan API sedang berjalan.',
+        0,
+        'network',
+        correlationId,
+      )
     } finally {
       window.clearTimeout(timerId)
       if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort)
@@ -353,15 +404,57 @@ async function request<T>(
         parsedDetail ||
         (response.status === 503
           ? 'Layanan sedang sibuk atau tidak tersedia sementara. Silakan coba lagi.'
-          : response.status >= 500
-            ? 'Terjadi gangguan pada layanan. Silakan coba lagi.'
-            : `Permintaan gagal (${response.status})`)
-      throw new ApiError(detail, response.status)
+          : response.status === 504
+            ? 'Server atau proxy melewati batas waktu respons (HTTP 504). Silakan coba lagi.'
+            : response.status === 408
+              ? 'Server membatalkan permintaan karena waktu tunggu habis (HTTP 408). Silakan coba lagi.'
+              : response.status >= 500
+                ? 'Terjadi gangguan pada layanan. Silakan coba lagi.'
+                : `Permintaan gagal (${response.status})`)
+      const kind: ApiErrorKind =
+        response.status === 401
+          ? 'auth'
+          : response.status === 403
+            ? 'permission'
+            : response.status === 503
+              ? 'db_unavailable'
+              : response.status === 408 || response.status === 504
+                ? 'server_timeout'
+                : response.status >= 500
+                  ? 'server_error'
+                  : 'client_error'
+      throw new ApiError(detail, response.status, kind, correlationId)
     }
     if (response.status === 204) return undefined as T
     return response.json() as Promise<T>
   }
-  throw new ApiError('Layanan sedang sibuk atau tidak tersedia sementara. Silakan coba lagi.', 503)
+  throw new ApiError(
+    'Layanan sedang sibuk atau tidak tersedia sementara. Silakan coba lagi.',
+    503,
+    'db_unavailable',
+  )
+}
+
+function request<T>(
+  path: string,
+  token?: string | null,
+  init: RequestInit = {},
+  timeoutMs: number = DEFAULT_REQUEST_TIMEOUT_MS,
+): Promise<T> {
+  const method = (init.method ?? 'GET').toUpperCase()
+  if (method !== 'GET' || init.signal) {
+    return executeRequest<T>(path, token, init, timeoutMs)
+  }
+  const dedupeKey = `${token ?? ''}:${path}`
+  const existing = inFlightGetRequests.get(dedupeKey)
+  if (existing) {
+    return existing as Promise<T>
+  }
+  const promise = executeRequest<T>(path, token, init, timeoutMs).finally(() => {
+    inFlightGetRequests.delete(dedupeKey)
+  })
+  inFlightGetRequests.set(dedupeKey, promise)
+  return promise
 }
 
 function goldenParams(identityStatus?: string): URLSearchParams {

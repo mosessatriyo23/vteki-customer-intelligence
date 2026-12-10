@@ -44,6 +44,7 @@ def _build_engine(database_url: str, *, is_serverless: bool) -> Engine:
             pool_timeout=15,
             pool_recycle=60,
             pool_pre_ping=True,
+            connect_args={"connect_timeout": 10},
         )
     return create_engine(database_url, pool_pre_ping=True)
 

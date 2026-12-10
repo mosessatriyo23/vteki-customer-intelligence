@@ -79,7 +79,8 @@ export function forecastErrorMessage(error: unknown): string {
     if (error.status === 401) return 'Sesi berakhir. Silakan masuk kembali.'
     if (error.status === 403) return 'Peran Anda tidak memiliki akses ke proyeksi pendapatan.'
     if (error.status === 404) return 'Data transaksi untuk batch generator ini tidak tersedia; proyeksi tidak dihitung.'
-    if (error.status === 408) return 'Waktu permintaan proyeksi habis (HTTP 408). Server atau database mungkin sedang memulai ulang; silakan coba lagi.'
+    if (error.kind === 'client_timeout') return 'Waktu permintaan proyeksi habis di klien sebelum server merespons (HTTP 408). Silakan coba lagi.'
+    if (error.status === 408 || error.status === 504) return `Waktu permintaan proyeksi habis (HTTP ${error.status}). Server atau database mungkin sedang memulai ulang; silakan coba lagi.`
     if (error.status === 409) return error.message.startsWith('Insufficient history')
       ? 'Riwayat belum mencukupi untuk proyeksi (bulan yang hilang tidak diisi nol). Proyeksi tidak ditampilkan.'
       : 'Provenance batch tidak lengkap atau tidak konsisten. Proyeksi tidak ditampilkan.'
