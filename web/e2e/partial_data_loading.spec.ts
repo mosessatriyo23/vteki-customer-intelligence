@@ -1,0 +1,174 @@
+// MOCK-ONLY: deterministic verification of partial data loading, HTTP 500/503/401/403,
+// network failure, graceful degradation, and per-section retry without synthetic fallbacks.
+import { expect, test, type Page } from '@playwright/test'
+import { loadGeneratorPackage, standardMockResponse } from './generatorZip'
+
+const pkg = loadGeneratorPackage()
+
+type RouteFailure =
+  | { status: number; body?: unknown }
+  | { abort: 'failed' | 'timedout' }
+
+async function openWithOverrides(
+  page: Page,
+  overrides: Record<string, RouteFailure | (() => RouteFailure | null)> = {},
+) {
+  const counts: Record<string, number> = {}
+  await page.route('**/api/**', async (route) => {
+    const url = new URL(route.request().url())
+    const path = url.pathname
+    counts[path] = (counts[path] ?? 0) + 1
+    const json = (body: unknown, status = 200) =>
+      route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+
+    if (path === '/api/auth/me') {
+      return json({ id: 1, email: 'admin@example.com', roles: ['admin'] })
+    }
+
+    const spec = overrides[path]
+    const resolved = typeof spec === 'function' ? spec() : spec
+    if (resolved) {
+      if ('abort' in resolved) return route.abort(resolved.abort)
+      return json(resolved.body ?? { detail: 'Internal server error' }, resolved.status)
+    }
+
+    return json(standardMockResponse(path, url.searchParams, pkg) ?? [])
+  })
+  await page.addInitScript(() => window.localStorage.setItem('vteki.access-token', 'token-mock'))
+  await page.goto('/')
+  return counts
+}
+
+test.describe('Partial data loading, HTTP 500 graceful degradation, and per-section retry', () => {
+  test('1. all endpoints succeed: no partial loading banner shown', async ({ page }) => {
+    await openWithOverrides(page)
+    await expect(page.getByRole('region', { name: 'Proyeksi pendapatan', exact: true })).toBeVisible()
+    await expect(page.locator('.api-alert')).toHaveCount(0)
+  })
+
+  test('2. Golden Customer fails (500), Monitoring succeeds: mentions only Golden Customer and keeps other sections', async ({ page }) => {
+    await openWithOverrides(page, {
+      '/api/customers/golden': { status: 500, body: { detail: 'Internal server error' } },
+    })
+    const alert = page.locator('.api-alert')
+    await expect(alert).toBeVisible()
+    await expect(alert).toContainText('Sebagian data belum dapat dimuat (Golden Customer). Bagian lain tetap ditampilkan.')
+    await expect(alert).not.toContainText('monitoring')
+    await expect(alert).not.toContainText('/customers/golden')
+    await expect(page.getByRole('region', { name: 'Proyeksi pendapatan', exact: true })).toBeVisible()
+  })
+
+  test('3. Monitoring fails (500), Golden Customer succeeds: mentions only monitoring and keeps Golden Customer', async ({ page }) => {
+    await openWithOverrides(page, {
+      '/api/monitoring/dashboard': { status: 500, body: { detail: 'Internal server error' } },
+    })
+    const alert = page.locator('.api-alert')
+    await expect(alert).toBeVisible()
+    await expect(alert).toContainText('Sebagian data belum dapat dimuat (monitoring). Bagian lain tetap ditampilkan.')
+    await expect(alert).not.toContainText('Golden Customer')
+    await expect(page.getByRole('region', { name: 'Proyeksi pendapatan', exact: true })).toBeVisible()
+  })
+
+  test('4. Golden Customer and Monitoring both fail (500): shows exact partial message and keeps dashboard usable', async ({ page }) => {
+    await openWithOverrides(page, {
+      '/api/customers/golden': { status: 500, body: { detail: 'Internal server error' } },
+      '/api/monitoring/dashboard': { status: 500, body: { detail: 'Internal server error' } },
+    })
+    const alert = page.locator('.api-alert')
+    await expect(alert).toBeVisible()
+    await expect(alert).toContainText(
+      'Sebagian data belum dapat dimuat (Golden Customer, monitoring). Bagian lain tetap ditampilkan.',
+    )
+    await expect(page.getByRole('button', { name: 'Coba lagi Golden Customer' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Coba lagi monitoring' })).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Proyeksi pendapatan', exact: true })).toBeVisible()
+  })
+
+  test('5. another section (campaigns) fails while Golden Customer and Monitoring succeed', async ({ page }) => {
+    await openWithOverrides(page, {
+      '/api/campaigns': { status: 503, body: { detail: 'Service unavailable' } },
+    })
+    const alert = page.locator('.api-alert')
+    await expect(alert).toBeVisible()
+    await expect(alert).toContainText('Sebagian data belum dapat dimuat (kampanye). Bagian lain tetap ditampilkan.')
+    await expect(alert).not.toContainText('Golden Customer')
+    await expect(alert).not.toContainText('monitoring')
+  })
+
+  test('6. all core workspace endpoints fail: shows full-failure error state, not partial loading message', async ({ page }) => {
+    await openWithOverrides(page, {
+      '/api/customers': { status: 500 },
+      '/api/customers/golden': { status: 500 },
+      '/api/campaigns': { status: 500 },
+      '/api/governance/identity-reviews': { status: 500 },
+      '/api/governance/nba-decisions': { status: 500 },
+      '/api/monitoring/dashboard': { status: 500 },
+      '/api/model-predictions/runs': { status: 500 },
+    })
+    const alert = page.locator('.api-alert')
+    await expect(alert).toBeVisible()
+    await expect(alert).toContainText('Seluruh data dashboard belum dapat dimuat')
+    await expect(alert).not.toContainText('Sebagian data belum dapat dimuat')
+  })
+
+  test('7. HTTP 401 on Golden Customer expires session cleanly without partial banner', async ({ page }) => {
+    await openWithOverrides(page, {
+      '/api/customers/golden': { status: 401, body: { detail: 'Invalid or expired access token' } },
+    })
+    await expect(page.getByRole('heading', { name: 'Masuk ke platform' })).toBeVisible()
+    expect(await page.evaluate(() => window.localStorage.getItem('vteki.access-token'))).toBeNull()
+  })
+
+  test('8. HTTP 403 on Golden Customer shows partial banner without logout or technical leakage', async ({ page }) => {
+    await openWithOverrides(page, {
+      '/api/customers/golden': { status: 403, body: { detail: 'Forbidden' } },
+    })
+    const alert = page.locator('.api-alert')
+    await expect(alert).toContainText('Sebagian data belum dapat dimuat (Golden Customer). Bagian lain tetap ditampilkan.')
+    await expect(page.getByRole('heading', { name: 'Masuk ke platform' })).toHaveCount(0)
+  })
+
+  test('9. network disconnect on monitoring degrades gracefully without breaking dashboard', async ({ page }) => {
+    await openWithOverrides(page, {
+      '/api/monitoring/dashboard': { abort: 'failed' },
+    })
+    const alert = page.locator('.api-alert')
+    await expect(alert).toContainText('Sebagian data belum dapat dimuat (monitoring). Bagian lain tetap ditampilkan.')
+    await expect(page.getByRole('region', { name: 'Proyeksi pendapatan', exact: true })).toBeVisible()
+  })
+
+  test('10. per-section retry recovers Golden Customer without reloading other sections', async ({ page }) => {
+    let goldenAttempts = 0
+    const counts = await openWithOverrides(page, {
+      '/api/customers/golden': () => {
+        goldenAttempts += 1
+        return goldenAttempts === 1 ? { status: 500 } : null
+      },
+    })
+    const alert = page.locator('.api-alert')
+    await expect(alert).toContainText('Sebagian data belum dapat dimuat (Golden Customer). Bagian lain tetap ditampilkan.')
+    const campaignsBefore = counts['/api/campaigns'] ?? 0
+
+    await page.getByRole('button', { name: 'Coba lagi Golden Customer' }).click()
+    await expect(alert).toHaveCount(0)
+    expect(goldenAttempts).toBe(2)
+    expect(counts['/api/campaigns']).toBe(campaignsBefore)
+  })
+
+  test('11. retry fails again: keeps error state for monitoring and preserves valid sections', async ({ page }) => {
+    let monAttempts = 0
+    await openWithOverrides(page, {
+      '/api/monitoring/dashboard': () => {
+        monAttempts += 1
+        return { status: 503 }
+      },
+    })
+    const alert = page.locator('.api-alert')
+    await expect(alert).toContainText('Sebagian data belum dapat dimuat (monitoring). Bagian lain tetap ditampilkan.')
+
+    await page.getByRole('button', { name: 'Coba lagi monitoring' }).click()
+    await expect(alert).toContainText('Sebagian data belum dapat dimuat (monitoring). Bagian lain tetap ditampilkan.')
+    expect(monAttempts).toBeGreaterThanOrEqual(2)
+    await expect(page.getByRole('region', { name: 'Proyeksi pendapatan', exact: true })).toBeVisible()
+  })
+})

@@ -56,3 +56,19 @@ VTEKI Customer Intelligence has a solid core architecture (FastAPI + SQLAlchemy 
 - **Docker Compose**: Defines `db` (Postgres 15), `api`, `worker`, and `web` with healthchecks and required env vars (`POSTGRES_PASSWORD`, `JWT_SECRET`, `BOOTSTRAP_ADMIN_*`).
 - **Persistent Worker Hosting**: Standalone worker (`python -m worker`) cannot run as a persistent daemon on Vercel Serverless; requires dedicated container/VM host (not yet deployed to production).
 - **PostgreSQL Live Migrations & Least-Privilege Roles**: Verified in CI (`alembic upgrade head`, `scripts/db_permissions.sql`, `scripts/runtime_roles.sql`), not run against local host (no local PostgreSQL service running in this environment).
+
+---
+
+## 3. Root Cause Analysis: HTTP 500, Golden Customer & Monitoring Partial Loading
+
+1. **HTTP 500 / 503 Handling & Correlation ID Loss (`api/diagnostics.py`, `api/database.py`)**:
+   - `SafeExceptionMiddleware` sits outer to `AuditMiddleware`, so unhandled exceptions bypassed `AuditMiddleware`'s `X-Request-ID` / `X-Correlation-ID` response headers, and transient DB pool timeouts (`SQLAlchemyTimeoutError`) or disconnections (`OperationalError`, `DisconnectionError`) returned generic `500 Internal server error` without `Retry-After`.
+   - `get_db()` relied on context exit without an explicit `session.rollback()` on handler exceptions.
+   - **Fixed**: `SafeExceptionMiddleware` now maps `SQLAlchemyTimeoutError`/`OperationalError`/`DisconnectionError` to HTTP `503` with `Retry-After: 2`, preserves `X-Request-ID` and `X-Correlation-ID` headers on 500/503 responses, and `get_db()` explicitly calls `session.rollback()` on exception.
+2. **Monitoring Endpoint Partial Failure & Health Conflation (`api/monitoring.py`)**:
+   - `GET /monitoring/dashboard` ran 4 table queries (`ModelDriftMetric`, `CampaignMeasurement`, `AuditEvent`, `PipelineRun`) in a single non-isolated transaction; failure on any one table caused HTTP 500 for the whole endpoint, and empty results were indistinguishable from unavailable data.
+   - **Fixed**: Isolated each sub-query in a nested savepoint (`db.begin_nested()`) with explicit `section_status` (`available` / `unavailable` / `restricted`) and `health_status` (`healthy` / `warning` / `unavailable` / `not_configured`).
+3. **Frontend Partial Loading, Timeout & Retry Gaps (`web/src/api.ts`, `web/src/App.tsx`)**:
+   - `request()` in `web/src/api.ts` lacked an `AbortController` timeout and passed raw 5xx text.
+   - `refreshWorkspace()` in `web/src/App.tsx` swallowed HTTP `401`, displayed the partial-loading banner even when *all* endpoints failed, overwrote valid data with empty arrays on failure, and offered no per-section `"Coba lagi"` retry.
+   - **Fixed**: Added 25s `AbortController` timeout (`408` classification), safe 5xx user messages, independent `WorkspaceSectionKey` state tracking, immediate `401` session expiration, dynamic partial vs full-failure banner, and per-section `retryWorkspaceSection(key)` buttons that reload only the failed section while preserving all valid data.

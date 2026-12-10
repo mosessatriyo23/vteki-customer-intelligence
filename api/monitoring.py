@@ -3,6 +3,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
@@ -120,29 +121,67 @@ def dashboard(
         require_roles("admin", "analyst", "operator", "campaign_manager")
     ),
 ) -> dict:
-    drift = (
-        db.query(ModelDriftMetric)
+    section_status: dict[str, str] = {}
+
+    def _safe_query(key: str, fn):
+        try:
+            with db.begin_nested():
+                rows = fn()
+            section_status[key] = "available"
+            return rows
+        except SQLAlchemyError:
+            section_status[key] = "unavailable"
+            return []
+
+    drift = _safe_query(
+        "drift",
+        lambda: db.query(ModelDriftMetric)
         .order_by(ModelDriftMetric.measured_at.desc())
         .limit(limit)
-        .all()
+        .all(),
     )
-    measurements = (
-        db.query(CampaignMeasurement)
+    measurements = _safe_query(
+        "campaign_measurements",
+        lambda: db.query(CampaignMeasurement)
         .order_by(CampaignMeasurement.measured_at.desc())
         .limit(limit)
-        .all()
+        .all(),
     )
     actor_roles = {role.name for role in actor.roles}
     can_read_audit = bool(actor_roles.intersection({"admin", "analyst"}))
-    audit = (
-        db.query(AuditEvent).order_by(AuditEvent.occurred_at.desc()).limit(limit).all()
-        if can_read_audit
-        else []
+    if can_read_audit:
+        audit = _safe_query(
+            "audit",
+            lambda: db.query(AuditEvent)
+            .order_by(AuditEvent.occurred_at.desc())
+            .limit(limit)
+            .all(),
+        )
+    else:
+        section_status["audit"] = "restricted"
+        audit = []
+    pipeline_runs = _safe_query(
+        "pipeline_runs",
+        lambda: db.query(PipelineRun)
+        .order_by(PipelineRun.started_at.desc())
+        .limit(limit)
+        .all(),
     )
-    pipeline_runs = (
-        db.query(PipelineRun).order_by(PipelineRun.started_at.desc()).limit(limit).all()
-    )
+
+    if any(v == "unavailable" for v in section_status.values()):
+        health_status = "unavailable"
+    elif any(item.status == "drift" for item in drift) or any(
+        item.status == "failed" for item in pipeline_runs
+    ):
+        health_status = "warning"
+    elif not drift and not pipeline_runs and not measurements:
+        health_status = "not_configured"
+    else:
+        health_status = "healthy"
+
     return {
+        "health_status": health_status,
+        "section_status": section_status,
         "drift": [
             {
                 "model": item.model_name,

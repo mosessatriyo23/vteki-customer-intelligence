@@ -56,6 +56,64 @@ import type {
   ApiUser,
 } from './api'
 
+type WorkspaceSectionKey = 'customers' | 'golden' | 'campaigns' | 'reviews' | 'decisions' | 'monitoring' | 'models'
+
+type SectionLoadState = {
+  status: 'idle' | 'loading' | 'success' | 'error'
+  errorKind?: 'auth' | 'permission' | 'server' | 'timeout' | 'network'
+  message?: string
+}
+
+const WORKSPACE_SECTION_LABELS: Record<WorkspaceSectionKey, string> = {
+  customers: 'daftar pelanggan',
+  golden: 'Golden Customer',
+  campaigns: 'kampanye',
+  reviews: 'antrean identitas',
+  decisions: 'keputusan NBA',
+  monitoring: 'monitoring',
+  models: 'model',
+}
+
+const WORKSPACE_SECTION_ORDER: WorkspaceSectionKey[] = [
+  'customers',
+  'golden',
+  'campaigns',
+  'reviews',
+  'decisions',
+  'monitoring',
+  'models',
+]
+
+function classifySectionError(error: unknown): {
+  errorKind: NonNullable<SectionLoadState['errorKind']>
+  message: string
+} {
+  if (error instanceof ApiError) {
+    if (error.status === 401) return { errorKind: 'auth', message: 'Sesi berakhir. Silakan masuk kembali.' }
+    if (error.status === 403) return { errorKind: 'permission', message: 'Peran Anda tidak memiliki akses ke bagian ini.' }
+    if (error.status === 408) return { errorKind: 'timeout', message: 'Waktu permintaan habis. Silakan coba lagi.' }
+    if (error.status === 0) return { errorKind: 'network', message: 'Layanan tidak dapat dijangkau.' }
+    if (error.status >= 500) return { errorKind: 'server', message: 'Layanan mengalami gangguan sementara.' }
+    return { errorKind: 'server', message: 'Data belum dapat dimuat.' }
+  }
+  return { errorKind: 'network', message: 'Data belum dapat dimuat.' }
+}
+
+function formatWorkspaceBanner(
+  states: Record<WorkspaceSectionKey, SectionLoadState>,
+  attemptedKeys: WorkspaceSectionKey[],
+): string {
+  const failedKeys = WORKSPACE_SECTION_ORDER.filter(
+    (key) => attemptedKeys.includes(key) && states[key].status === 'error',
+  )
+  if (failedKeys.length === 0) return ''
+  if (attemptedKeys.length > 0 && failedKeys.length === attemptedKeys.length) {
+    return 'Seluruh data dashboard belum dapat dimuat. Periksa koneksi atau coba lagi.'
+  }
+  const labels = failedKeys.map((key) => WORKSPACE_SECTION_LABELS[key])
+  return `Sebagian data belum dapat dimuat (${labels.join(', ')}). Bagian lain tetap ditampilkan.`
+}
+
 type Page = 'dashboard' | 'customers' | 'campaigns' | 'reviews' | 'decisions' | 'monitoring' | 'governance' | 'models'
 
 const pagePaths: Record<Page, string> = {
@@ -706,6 +764,16 @@ function App() {
   const [dbCustomers, setDbCustomers] = useState<Customer[]>([])
   const [goldenSnapshots, setGoldenSnapshots] = useState<ApiGoldenCustomer[]>([])
   const [sourceFailed, setSourceFailed] = useState({ crm: false, golden: false })
+  const [attemptedSections, setAttemptedSections] = useState<WorkspaceSectionKey[]>(WORKSPACE_SECTION_ORDER)
+  const [sectionStates, setSectionStates] = useState<Record<WorkspaceSectionKey, SectionLoadState>>({
+    customers: { status: 'idle' },
+    golden: { status: 'idle' },
+    campaigns: { status: 'idle' },
+    reviews: { status: 'idle' },
+    decisions: { status: 'idle' },
+    monitoring: { status: 'idle' },
+    models: { status: 'idle' },
+  })
   const [modelRuns, setModelRuns] = useState<ApiModelPredictionRun[]>([])
   const [preferredCustomerSource, setPreferredCustomerSource] = useState<CustomerSource>('golden')
   const [selectedCustomer, setSelectedCustomer] = useState<Customer | null>(null)
@@ -783,6 +851,21 @@ function App() {
     setApiError('')
     const canLoadReviews = roles.some((role) => ['admin', 'operator'].includes(role))
     const canLoadModels = roles.some((role) => ['admin', 'analyst'].includes(role))
+    const activeKeys: WorkspaceSectionKey[] = [
+      'customers',
+      'golden',
+      'campaigns',
+      ...(canLoadReviews ? (['reviews'] as WorkspaceSectionKey[]) : []),
+      'decisions',
+      'monitoring',
+      ...(canLoadModels ? (['models'] as WorkspaceSectionKey[]) : []),
+    ]
+    setAttemptedSections(activeKeys)
+    setSectionStates((prev) => {
+      const next = { ...prev }
+      for (const key of activeKeys) next[key] = { status: 'loading' }
+      return next
+    })
     setReviewsError('')
     const reviewRequest = canLoadReviews
       ? api.reviews(sessionToken).catch((err: unknown) => {
@@ -794,8 +877,8 @@ function App() {
       ? api.modelPredictionRuns(sessionToken)
       : Promise.resolve([] as ApiModelPredictionRun[])
 
-    // Resiliensi: setiap bagian dimuat sendiri. Kegagalan satu endpoint memakai nilai
-    // cadangan kosong dan dilaporkan, tidak mengosongkan seluruh halaman.
+    // Resiliensi: setiap bagian dimuat independen. Kegagalan satu endpoint tidak
+    // mengosongkan bagian lain yang valid dan menyediakan retry per bagian.
     const settled = await Promise.allSettled([
       api.customers(sessionToken, { limit: 100 }),
       api.goldenCustomers(sessionToken, { limit: 200 }),
@@ -805,48 +888,92 @@ function App() {
       api.monitoring(sessionToken),
       modelRunsRequest,
     ])
-    const failedSections: string[] = []
-    const pick = <T,>(index: number, fallback: T, label: string): T => {
-      const result = settled[index]
-      if (result.status === 'fulfilled') return result.value as T
-      failedSections.push(label)
-      return fallback
+    const unauthorized = settled.some(
+      (res) => res.status === 'rejected' && res.reason instanceof ApiError && res.reason.status === 401,
+    )
+    if (unauthorized) {
+      expireSession(sessionToken)
+      return
     }
-    const customerData = pick(0, [] as Awaited<ReturnType<typeof api.customers>>, 'daftar pelanggan')
-    const goldenData = pick(1, [] as ApiGoldenCustomer[], 'Golden Customer')
-    const campaignData = pick(2, [] as Awaited<ReturnType<typeof api.campaigns>>, 'kampanye')
-    const reviewData = pick(3, [] as Awaited<ReturnType<typeof api.reviews>>, 'antrean identitas')
-    const decisionData = pick(4, [] as ApiDecision[], 'keputusan NBA')
-    const monitoring = pick(5, { drift: [], campaign_measurements: [], audit: [], pipeline_runs: [] } as {
-      drift: Array<Record<string, unknown>>
-      campaign_measurements: Array<Record<string, unknown>>
-      audit: Array<Record<string, unknown>>
-      pipeline_runs: Array<Record<string, unknown>>
-    }, 'monitoring')
-    const runsData = pick(6, [] as ApiModelPredictionRun[], 'model')
-    if (failedSections.length > 0) {
-      setApiError(`Sebagian data belum dapat dimuat (${failedSections.join(', ')}). Bagian lain tetap ditampilkan.`)
+
+    const nextStates: Record<WorkspaceSectionKey, SectionLoadState> = {
+      customers: { status: 'idle' },
+      golden: { status: 'idle' },
+      campaigns: { status: 'idle' },
+      reviews: { status: 'idle' },
+      decisions: { status: 'idle' },
+      monitoring: { status: 'idle' },
+      models: { status: 'idle' },
     }
+    const keysByIndex: WorkspaceSectionKey[] = [
+      'customers',
+      'golden',
+      'campaigns',
+      'reviews',
+      'decisions',
+      'monitoring',
+      'models',
+    ]
+    settled.forEach((result, idx) => {
+      const key = keysByIndex[idx]
+      if (!activeKeys.includes(key)) {
+        nextStates[key] = { status: 'idle' }
+        return
+      }
+      if (result.status === 'fulfilled') {
+        nextStates[key] = { status: 'success' }
+      } else {
+        const classified = classifySectionError(result.reason)
+        nextStates[key] = { status: 'error', ...classified }
+      }
+    })
+    setSectionStates(nextStates)
+    const banner = formatWorkspaceBanner(nextStates, activeKeys)
+    if (banner) {
+      setApiError(banner)
+    }
+
+    const customerData = settled[0].status === 'fulfilled' ? settled[0].value : []
+    const goldenData = settled[1].status === 'fulfilled' ? settled[1].value : []
+    const campaignData = settled[2].status === 'fulfilled' ? settled[2].value : []
+    const reviewData = settled[3].status === 'fulfilled' ? settled[3].value : []
+    const decisionData = settled[4].status === 'fulfilled' ? settled[4].value : []
+    const monitoring =
+      settled[5].status === 'fulfilled'
+        ? settled[5].value
+        : {
+            drift: [] as Array<Record<string, unknown>>,
+            campaign_measurements: [] as Array<Record<string, unknown>>,
+            audit: [] as Array<Record<string, unknown>>,
+            pipeline_runs: [] as Array<Record<string, unknown>>,
+          }
+    const runsData = settled[6].status === 'fulfilled' ? settled[6].value : []
     // Failed loads are unknown, not empty: counts must not render as 0.
     setSourceFailed({ crm: settled[0].status === 'rejected', golden: settled[1].status === 'rejected' })
-    setModelRuns(runsData)
+    if (settled[6].status === 'fulfilled') setModelRuns(runsData)
 
-    const goldenById = new Map(goldenData.map((snap) => [snap.golden_customer_id, snap]))
-    const mappedDbCustomers = customerData.map((row) => {
-      const mapped = mapCustomer(row)
-      if (mapped.goldenCustomerId && goldenById.has(mapped.goldenCustomerId)) {
-        mapped.goldenSnapshot = goldenById.get(mapped.goldenCustomerId) ?? null
-      }
-      return mapped
-    })
-    setGoldenSnapshots(goldenData)
-    setDbCustomers(mappedDbCustomers)
-    setCustomerRows(mappedDbCustomers)
+    const effectiveGolden = settled[1].status === 'fulfilled' ? goldenData : goldenSnapshots
+    const goldenById = new Map(effectiveGolden.map((snap) => [snap.golden_customer_id, snap]))
+    const mappedDbCustomers =
+      settled[0].status === 'fulfilled'
+        ? customerData.map((row) => {
+            const mapped = mapCustomer(row)
+            if (mapped.goldenCustomerId && goldenById.has(mapped.goldenCustomerId)) {
+              mapped.goldenSnapshot = goldenById.get(mapped.goldenCustomerId) ?? null
+            }
+            return mapped
+          })
+        : dbCustomers
+    if (settled[1].status === 'fulfilled') setGoldenSnapshots(goldenData)
+    if (settled[0].status === 'fulfilled') {
+      setDbCustomers(mappedDbCustomers)
+      setCustomerRows(mappedDbCustomers)
+    }
 
     const activeCustomer =
       mappedDbCustomers.find((customer) => customer.id === selectedCustomer?.id) ??
       mappedDbCustomers[0] ??
-      (goldenData[0] ? mapGoldenSnapshotToCustomer(goldenData[0], 0) : null)
+      (effectiveGolden[0] ? mapGoldenSnapshotToCustomer(effectiveGolden[0], 0) : null)
 
     setSelectedCustomer(activeCustomer)
     if (activeCustomer && activeCustomer.apiId > 0) {
@@ -886,10 +1013,10 @@ function App() {
     } else {
       setProvenance(null)
     }
-    setCampaigns(campaignData.map(mapCampaign))
-    setReviews(reviewData.map(mapReview))
-    setDecisions(decisionData.map(mapDecision))
-    setMonitoringData(monitoring)
+    if (settled[2].status === 'fulfilled') setCampaigns(campaignData.map(mapCampaign))
+    if (settled[3].status === 'fulfilled') setReviews(reviewData.map(mapReview))
+    if (settled[4].status === 'fulfilled') setDecisions(decisionData.map(mapDecision))
+    if (settled[5].status === 'fulfilled') setMonitoringData(monitoring)
     // Endpoint Iterasi 4 dimuat terpisah: kegagalannya tidak menjatuhkan halaman inti.
     const iter4 = await Promise.allSettled([
       api.decisionsSummary(sessionToken),
@@ -903,6 +1030,66 @@ function App() {
     setForecast(iter4Value(iter4[2]))
     if (iter4.some((result) => result.status === 'rejected')) {
       setApiError((prev) => prev || 'Sebagian ringkasan (dashboard, monitoring, atau proyeksi) belum dapat dimuat.')
+    }
+  }
+
+  async function retryWorkspaceSection(key: WorkspaceSectionKey) {
+    if (!token || sectionStates[key].status === 'loading') return
+    setSectionStates((prev) => ({ ...prev, [key]: { status: 'loading' } }))
+    try {
+      if (key === 'customers') {
+        const customerData = await api.customers(token, { limit: 100 })
+        const goldenById = new Map(goldenSnapshots.map((snap) => [snap.golden_customer_id, snap]))
+        const mapped = customerData.map((row) => {
+          const item = mapCustomer(row)
+          if (item.goldenCustomerId && goldenById.has(item.goldenCustomerId)) {
+            item.goldenSnapshot = goldenById.get(item.goldenCustomerId) ?? null
+          }
+          return item
+        })
+        setDbCustomers(mapped)
+        setCustomerRows(mapped)
+        setSourceFailed((prev) => ({ ...prev, crm: false }))
+      } else if (key === 'golden') {
+        const goldenData = await api.goldenCustomers(token, { limit: 200 })
+        setGoldenSnapshots(goldenData)
+        setSourceFailed((prev) => ({ ...prev, golden: false }))
+      } else if (key === 'campaigns') {
+        const campaignData = await api.campaigns(token)
+        setCampaigns(campaignData.map(mapCampaign))
+      } else if (key === 'reviews') {
+        const reviewData = await api.reviews(token)
+        setReviewsError('')
+        setReviews(reviewData.map(mapReview))
+      } else if (key === 'decisions') {
+        const decisionData = await api.decisions(token)
+        setDecisions(decisionData.map(mapDecision))
+      } else if (key === 'monitoring') {
+        const monitoring = await api.monitoring(token)
+        setMonitoringData(monitoring)
+      } else if (key === 'models') {
+        const runsData = await api.modelPredictionRuns(token)
+        setModelRuns(runsData)
+      }
+      setSectionStates((prev) => {
+        const next: Record<WorkspaceSectionKey, SectionLoadState> = { ...prev, [key]: { status: 'success' } }
+        setApiError(formatWorkspaceBanner(next, attemptedSections))
+        return next
+      })
+    } catch (error: unknown) {
+      if (error instanceof ApiError && error.status === 401) {
+        expireSession(token)
+        return
+      }
+      const classified = classifySectionError(error)
+      setSectionStates((prev) => {
+        const next: Record<WorkspaceSectionKey, SectionLoadState> = {
+          ...prev,
+          [key]: { status: 'error', ...classified },
+        }
+        setApiError(formatWorkspaceBanner(next, attemptedSections))
+        return next
+      })
     }
   }
 
@@ -1314,8 +1501,32 @@ function App() {
 
         {apiError && (
           <div className="api-alert" role="alert">
-            <span>{apiError}</span>
-            <button onClick={() => setApiError('')} aria-label="Tutup pesan">
+            <div className="api-alert-content">
+              <span>{apiError}</span>
+              {attemptedSections.some((key) => sectionStates[key].status === 'error') && (
+                <div className="api-alert-actions">
+                  {attemptedSections
+                    .filter((key) => sectionStates[key].status === 'error' || sectionStates[key].status === 'loading')
+                    .map((key) => {
+                      const isRetrying = sectionStates[key].status === 'loading'
+                      return (
+                        <button
+                          key={key}
+                          type="button"
+                          className="api-alert-retry"
+                          disabled={isRetrying}
+                          onClick={() => void retryWorkspaceSection(key)}
+                        >
+                          {isRetrying
+                            ? `Memuat ${WORKSPACE_SECTION_LABELS[key]}…`
+                            : `Coba lagi ${WORKSPACE_SECTION_LABELS[key]}`}
+                        </button>
+                      )
+                    })}
+                </div>
+              )}
+            </div>
+            <button type="button" onClick={() => setApiError('')} aria-label="Tutup pesan">
               <X size={15} />
             </button>
           </div>

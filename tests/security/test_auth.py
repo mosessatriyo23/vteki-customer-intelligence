@@ -1271,3 +1271,84 @@ def test_golden_customers_reads_live_identity_status_over_stale_snapshot(client)
     assert len(rows) == 1
     assert rows[0]["golden_customer_id"] == "GC-LIVE-001"
     assert rows[0]["identity_status"] == "APPROVED"
+
+
+def test_monitoring_dashboard_distinguishes_not_configured_healthy_and_warning(client):
+    headers = {
+        "Authorization": f"Bearer {token_for(client, 'admin@example.com')}",
+    }
+    empty_resp = client.get("/monitoring/dashboard", headers=headers)
+    assert empty_resp.status_code == 200
+    empty_body = empty_resp.json()
+    assert empty_body["health_status"] == "not_configured"
+    assert empty_body["section_status"]["drift"] == "available"
+    assert empty_body["section_status"]["pipeline_runs"] == "available"
+
+    ok_metric = client.post(
+        "/monitoring/drift",
+        headers=headers,
+        json={
+            "model_name": "churn-v1",
+            "metric_name": "psi",
+            "metric_value": 0.05,
+            "threshold": 0.2,
+        },
+    )
+    assert ok_metric.status_code == 201
+    healthy_resp = client.get("/monitoring/dashboard", headers=headers)
+    assert healthy_resp.status_code == 200
+    assert healthy_resp.json()["health_status"] == "healthy"
+
+    drift_metric = client.post(
+        "/monitoring/drift",
+        headers=headers,
+        json={
+            "model_name": "churn-v1",
+            "metric_name": "psi",
+            "metric_value": 0.35,
+            "threshold": 0.2,
+        },
+    )
+    assert drift_metric.status_code == 201
+    warning_resp = client.get("/monitoring/dashboard", headers=headers)
+    assert warning_resp.status_code == 200
+    assert warning_resp.json()["health_status"] == "warning"
+
+
+def test_safe_exception_middleware_returns_503_on_pool_timeout_and_preserves_correlation_id():
+    import asyncio
+
+    from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
+
+    from api.diagnostics import SafeExceptionMiddleware
+
+    async def failing_db_app(scope, receive, send):
+        scope["state"]["request_id"] = "req-pool-503"
+        scope["state"]["correlation_id"] = "corr-pool-503"
+        raise SQLAlchemyTimeoutError("QueuePool limit reached")
+
+    messages = []
+
+    async def send(msg):
+        messages.append(msg)
+
+    async def receive():
+        return {"type": "http.request", "body": b""}
+
+    scope = {
+        "type": "http",
+        "method": "GET",
+        "path": "/customers/golden",
+        "headers": [],
+        "query_string": b"",
+        "scheme": "http",
+        "server": ("test", 80),
+        "state": {},
+    }
+    asyncio.run(SafeExceptionMiddleware(failing_db_app)(scope, receive, send))
+    start = next(m for m in messages if m["type"] == "http.response.start")
+    assert start["status"] == 503
+    resp_headers = {k.decode().lower(): v.decode() for k, v in start["headers"]}
+    assert resp_headers["x-request-id"] == "req-pool-503"
+    assert resp_headers["x-correlation-id"] == "corr-pool-503"
+    assert resp_headers["retry-after"] == "2"

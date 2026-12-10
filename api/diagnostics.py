@@ -1,6 +1,8 @@
 import logging
 import traceback
 
+from sqlalchemy.exc import DisconnectionError, OperationalError
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -56,8 +58,28 @@ class SafeExceptionMiddleware:
             )
             if response_started:
                 return
-            response = JSONResponse(
-                status_code=500,
-                content={"detail": "Internal server error"},
-            )
+            headers: dict[str, str] = {}
+            request_id = getattr(request.state, "request_id", None)
+            correlation_id = getattr(request.state, "correlation_id", None)
+            if isinstance(request_id, str) and request_id:
+                headers["X-Request-ID"] = request_id
+            if isinstance(correlation_id, str) and correlation_id:
+                headers["X-Correlation-ID"] = correlation_id
+            if isinstance(
+                error, (SQLAlchemyTimeoutError, OperationalError, DisconnectionError)
+            ):
+                headers["Retry-After"] = "2"
+                response = JSONResponse(
+                    status_code=503,
+                    content={
+                        "detail": "Layanan database sementara tidak tersedia. Silakan coba lagi."
+                    },
+                    headers=headers,
+                )
+            else:
+                response = JSONResponse(
+                    status_code=500,
+                    content={"detail": "Internal server error"},
+                    headers=headers,
+                )
             await response(scope, receive, send)
