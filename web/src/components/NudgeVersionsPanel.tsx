@@ -123,6 +123,7 @@ export function NudgeVersionsPanel({
                   <Check size={14} /> Setujui versi
                 </button>
                 <input
+                  className="vteki-input"
                   aria-label={`Alasan penolakan versi ${version.version_no}`}
                   placeholder="Alasan penolakan (min. 5 karakter)"
                   value={rejectReason}
@@ -151,6 +152,7 @@ export function NudgeVersionsPanel({
           <label className="field-label">
             {latest ? 'Edit: simpan sebagai versi baru' : 'Tulis versi pesan pertama'}
             <textarea
+              className="vteki-textarea"
               aria-label="Teks versi pesan"
               value={newBody}
               onChange={(event) => setNewBody(event.target.value)}

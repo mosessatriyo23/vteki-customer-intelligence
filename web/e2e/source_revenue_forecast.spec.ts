@@ -192,4 +192,88 @@ test.describe('Revenue forecast panel (mock-only, values from generator ZIP)', (
       expect(overflow).toBe(false)
     }
   })
+
+  test('ForecastRunsPanel form renders with uniform V-TEKI controls, submits scenario, and stays overflow-free across 4 viewports', async ({ page }) => {
+    let submittedPayload: Record<string, unknown> | null = null
+    await page.route('**/api/**', async (route) => {
+      const url = new URL(route.request().url())
+      const json = (body: unknown, status = 200) =>
+        route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+      if (url.pathname === '/api/auth/me') return json({ id: 1, email: 'user@example.com', roles: ['admin'] })
+      if (url.pathname === '/api/forecasts/revenue/runs' && route.request().method() === 'GET') {
+        return json({ runs: [{ run_id: 1, forecast_id: 'abc1234567890000', created_at: '2026-12-10T00:00:00Z', has_scenario: false }] })
+      }
+      if (url.pathname === '/api/forecasts/revenue/runs' && route.request().method() === 'POST') {
+        submittedPayload = JSON.parse(route.request().postData() ?? '{}') as Record<string, unknown>
+        return json({
+          run_id: 2,
+          forecast_id: 'def9876543210000',
+          created_at: '2026-12-10T01:00:00Z',
+          result: {
+            segments: {
+              status: 'AVAILABLE',
+              basis: 'Segmentasi berdasarkan snapshot RFM/Lifecycle terbaru.',
+              reconciliation: { matches_company_total: true },
+              unmapped_revenue: 0,
+              no_snapshot_revenue: 0,
+              items: [
+                { segment: 'Active', status: 'FORECASTED', observed_total: 12000000, projections: [{ point_forecast: 4200000 }] },
+              ],
+            },
+            scenario: {
+              status: 'AVAILABLE',
+              label: 'ASSUMPTION_ONLY',
+              projection: { incremental_total: 12500000 },
+              note: 'Hanya asumsi skenario pengguna.',
+            },
+          },
+        }, 201)
+      }
+      return json(standardMockResponse(url.pathname, url.searchParams, pkg) ?? [])
+    })
+    await page.addInitScript(() => window.localStorage.setItem('vteki.access-token', 'token-mock'))
+    await page.goto('/')
+
+    const formSection = page.getByRole('region', { name: 'Simpan forecast & skenario kampanye' })
+    await expect(formSection).toBeVisible()
+
+    const batchInput = formSection.getByLabel(/ID batch sumber/i)
+    const horizonSelect = formSection.getByLabel(/Horizon \(bulan\)/i)
+    const audienceInput = formSection.getByLabel(/Ukuran audiens rencana/i)
+    const incrementalInput = formSection.getByLabel(/Asumsi incremental per pelanggan/i)
+    const submitBtn = formSection.getByRole('button', { name: 'Hitung & simpan forecast' })
+
+    // Uniform 40px control height across input and select
+    const batchBox = await batchInput.boundingBox()
+    const horizonBox = await horizonSelect.boundingBox()
+    expect(batchBox).not.toBeNull()
+    expect(horizonBox).not.toBeNull()
+    expect(Math.abs(batchBox!.height - horizonBox!.height)).toBeLessThanOrEqual(2)
+
+    await audienceInput.fill('50')
+    await incrementalInput.fill('250000')
+    await submitBtn.click()
+
+    await expect(formSection.getByText(/run #2/i)).toBeVisible()
+    await expect(formSection.getByLabel('Skenario kampanye')).toContainText('ASSUMPTION_ONLY')
+    expect(submittedPayload).toMatchObject({
+      source_batch_id: pkg.batchId,
+      horizon_months: 3,
+      scenario: {
+        planned_audience_size: 50,
+        assumed_incremental_revenue_per_customer: 250000,
+      },
+    })
+
+    for (const vp of [
+      { width: 1440, height: 900 },
+      { width: 1366, height: 768 },
+      { width: 768, height: 1024 },
+      { width: 375, height: 812 },
+    ]) {
+      await page.setViewportSize(vp)
+      const overflow = await formSection.evaluate((el) => el.scrollWidth > el.clientWidth + 1)
+      expect(overflow).toBe(false)
+    }
+  })
 })

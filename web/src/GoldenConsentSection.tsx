@@ -77,8 +77,20 @@ export function GoldenConsentSection({ goldenId }: { goldenId: string }) {
               {view.channels.map((channel) => (
                 <tr key={`${channel.purpose}-${channel.channel_code}`}>
                   <td>{channel.purpose}</td>
-                  <td>{channel.channel_code}</td>
-                  <td>{STATE_LABEL[channel.effective_state] ?? channel.effective_state}</td>
+                  <td><code>{channel.channel_code}</code></td>
+                  <td>
+                    <span
+                      className={`consent-badge ${
+                        channel.effective_state === 'OPT_IN'
+                          ? 'consent-badge--allow'
+                          : channel.effective_state === 'OPT_OUT'
+                            ? 'consent-badge--block'
+                            : 'consent-badge--warn'
+                      }`}
+                    >
+                      {STATE_LABEL[channel.effective_state] ?? channel.effective_state}
+                    </span>
+                  </td>
                   <td>{formatDate(channel.captured_at)}</td>
                   <td>{formatDate(channel.expires_at)}</td>
                 </tr>
