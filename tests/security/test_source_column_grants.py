@@ -4,6 +4,7 @@ import re
 from pathlib import Path
 
 from api.decision_inputs import SOURCE_COLUMNS_READ
+from api.golden_consent import CONSENT_C360_COLUMNS
 from services.data.ingestion.source_tables import SOURCE_TABLES
 
 SQL_PATH = Path(__file__).resolve().parents[2] / "scripts/runtime_roles.sql"
@@ -54,6 +55,17 @@ def test_ci_privilege_check_mirrors_loader_columns():
         entry = re.search(r'"' + table + r'": \(([^)]*)\)', block)
         assert entry, table
         assert set(re.findall(r'"(\w+)"', entry[1])) == set(columns), table
+
+
+def test_c360_consent_columns_are_granted_and_non_pii():
+    granted = _granted().get("consent_events", set())
+    assert set(CONSENT_C360_COLUMNS) <= granted
+    assert set(CONSENT_C360_COLUMNS) <= set(SOURCE_TABLES["consent_events"].c.keys())
+    assert ("consent_events", "capture_source") in FORBIDDEN
+    assert "capture_source" not in CONSENT_C360_COLUMNS
+    ci = (SQL_PATH.parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+    block = ci.split("# Customer 360 consent", 1)[1].split("):", 1)[0]
+    assert set(re.findall(r'"(\w+)"', block)) == set(CONSENT_C360_COLUMNS)
 
 
 def _strip_column_grants() -> str:

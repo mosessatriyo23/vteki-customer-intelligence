@@ -317,6 +317,23 @@ function goldenParams(identityStatus?: string): URLSearchParams {
   return params
 }
 
+export type ApiForecastRun = {
+  run_id: number
+  forecast_id: string
+  created_at: string
+  result: {
+    segments: {
+      status: string
+      basis: string
+      items: Array<{ segment: string; status: string; observed_total: number; projections?: Array<{ point_forecast: number }> }>
+      unmapped_revenue: number
+      no_snapshot_revenue: number
+      reconciliation: { matches_company_total: boolean }
+    }
+    scenario: null | { label: string; status: string; reason?: string; note?: string; projection?: { incremental_total: number } }
+  }
+}
+
 export const api = {
   login: (email: string, password: string) => request<{ access_token: string; token_type: string; expires_in: number; user?: ApiUser }>('/auth/login', null, { method: 'POST', body: JSON.stringify({ email, password }) }),
   me: (token: string) => request<ApiUser>('/auth/me', token),
@@ -371,7 +388,13 @@ export const api = {
   saveCampaignNudge: (token: string, id: number) => request<ApiNudgePreview>(`/campaigns/${id}/nudge-draft`, token, { method: 'POST' }),
   customerProvenance: (token: string, id: number) => request<Record<string, unknown>>(`/customers/${id}/provenance`, token),
   campaigns: (token: string) => request<ApiCampaign[]>('/campaigns', token),
-  createCampaign: (token: string, payload: { name: string; target_segment: string; channel: string; message_draft: string; nba_decision_id?: number | null }) => request<ApiCampaign>('/campaigns', token, { method: 'POST', body: JSON.stringify(payload) }),
+  goldenConsent: (token: string, goldenId: string) => request<ApiGoldenConsent>(`/customers/golden/${encodeURIComponent(goldenId)}/consent`, token),
+  campaignMessageVersions: (token: string, id: number) => request<ApiMessageVersion[]>(`/campaigns/${id}/message-versions`, token),
+  createManualMessageVersion: (token: string, id: number, body: string) => request<ApiMessageVersion>(`/campaigns/${id}/message-versions`, token, { method: 'POST', body: JSON.stringify({ body }) }),
+  editMessageVersion: (token: string, id: number, versionId: number, body: string) => request<ApiMessageVersion>(`/campaigns/${id}/message-versions/${versionId}/edit`, token, { method: 'POST', body: JSON.stringify({ body }) }),
+  rejectMessageVersion: (token: string, id: number, versionId: number, reason: string) => request<ApiMessageVersion>(`/campaigns/${id}/message-versions/${versionId}/reject`, token, { method: 'POST', body: JSON.stringify({ reason }) }),
+  approveMessageVersion: (token: string, id: number, versionId: number) => request<ApiMessageVersion>(`/campaigns/${id}/message-versions/${versionId}/approve`, token, { method: 'POST' }),
+  createCampaign: (token: string, payload: { name: string; target_segment: string; channel: 'email_sim' | 'push_sim' | 'sms_sim'; nba_decision_id?: number | null }) => request<ApiCampaign>('/campaigns', token, { method: 'POST', body: JSON.stringify(payload) }),
   submitCampaign: (token: string, id: number) => request<ApiCampaign>(`/campaigns/${id}/request-approval`, token, { method: 'POST' }),
   approveCampaign: (token: string, id: number) => request<ApiCampaign>(`/campaigns/${id}/approve`, token, { method: 'POST' }),
   rejectCampaign: (token: string, id: number, reviewComment: string) => request<{ status: string }>(`/governance/campaigns/${id}/approval`, token, { method: 'POST', body: JSON.stringify({ approved: false, review_comment: reviewComment }) }),
@@ -403,5 +426,44 @@ export const api = {
     const params = new URLSearchParams({ source_batch_id: GENERATOR_BATCH_ID, horizon_months: String(horizonMonths) })
     return request<unknown>(`/forecasts/revenue?${params.toString()}`, token)
   },
+  listForecastRuns: (token: string) => request<{ empty: boolean; runs: Array<{ run_id: number; forecast_id: string; created_at: string; has_scenario: boolean }> }>('/forecasts/revenue/runs', token),
+  createForecastRun: (token: string, payload: { source_batch_id: string; horizon_months: number; scenario?: { planned_audience_size: number; assumed_incremental_revenue_per_customer: number } }) => request<ApiForecastRun>('/forecasts/revenue/runs', token, { method: 'POST', body: JSON.stringify(payload) }),
   reconstruct: (token: string, correlationId: string) => request<Record<string, unknown>>(`/governance/reconstruct/${encodeURIComponent(correlationId)}`, token),
+}
+
+// Campaign message versions (FR-NDG-003): immutable, approved per version.
+export type ApiMessageVersion = {
+  id: number
+  campaign_id: number
+  version_no: number
+  source: 'TEMPLATE' | 'MANUAL' | string
+  action_id: string | null
+  channel: string
+  target_customer_ref: string | null
+  body: string
+  status: 'GENERATED_DRAFT' | 'APPROVED' | 'REJECTED' | string
+  variables_used: Record<string, string>
+  created_by: number | null
+  created_at: string
+  reviewed_by: number | null
+  reviewed_at: string | null
+  review_reason: string | null
+}
+
+// Customer 360 consent (api/golden_consent.py): fail-closed, scoped to the mapping batch.
+export type ApiGoldenConsent = {
+  status: 'AVAILABLE' | 'NO_CONSENT_RECORD' | 'UNAVAILABLE'
+  evaluated_at: string
+  read_mode: string
+  fail_closed: boolean
+  ignored_future_records: number
+  channels: Array<{
+    purpose: string
+    channel_code: string
+    effective_state: 'OPT_IN' | 'OPT_OUT' | 'EXPIRED' | 'UNKNOWN' | 'NO_RECORD'
+    allows_commercial_contact: boolean
+    latest_recorded_state: string | null
+    captured_at: string | null
+    expires_at: string | null
+  }>
 }

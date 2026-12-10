@@ -22,10 +22,15 @@ from api.models import (
     Campaign,
     CampaignContactHistory,
     CampaignMeasurement,
+    CampaignMessageVersion,
     Customer,
     User,
 )
-from services.decision.campaign.pipeline import AudienceMember, run_campaign
+from services.decision.campaign.pipeline import (
+    ApprovedMessage,
+    AudienceMember,
+    run_campaign,
+)
 from services.decision.nba.serving import evaluate_customer
 from worker.prediction_import import prediction_import
 
@@ -92,6 +97,30 @@ def campaign_execution(payload: dict[str, Any]) -> dict[str, Any]:
         target_segment = campaign.target_segment
         if not target_segment:
             raise ValueError("Campaign execution requires a target segment")
+        # Only the latest message version may be sent, and only once a human approved it.
+        latest_version = (
+            session.query(CampaignMessageVersion)
+            .filter(CampaignMessageVersion.campaign_id == campaign.id)
+            .order_by(CampaignMessageVersion.version_no.desc())
+            .first()
+        )
+        if latest_version is None or latest_version.status != "APPROVED":
+            raise ValueError("Campaign message version is not approved")
+        version_reviewer = (
+            session.get(User, latest_version.reviewed_by)
+            if latest_version.reviewed_by is not None
+            else None
+        )
+        if version_reviewer is None:
+            raise ValueError("Message version approver account was not found")
+        approved_message = ApprovedMessage(
+            version_id=latest_version.id,
+            body=latest_version.body,
+            channel=latest_version.channel,
+            approved_by=version_reviewer.email,
+            action_id=latest_version.action_id,
+            target_customer_ref=latest_version.target_customer_ref,
+        )
 
         customer_query = session.query(Customer).filter(
             Customer.segment == target_segment,
@@ -179,6 +208,7 @@ def campaign_execution(payload: dict[str, Any]) -> dict[str, Any]:
             audience=audience,
             correlation_id=correlation_id,
             outcomes=None,
+            approved_message=approved_message,
         )
         job_result = result.to_job_result()
         job_result["target_mode"] = (

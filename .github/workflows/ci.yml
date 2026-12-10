@@ -296,6 +296,74 @@ jobs:
                           'vteki_worker', 'msr.campaign_measurements', 'UPDATE'
                       )
                   """,
+                  "API can insert and review campaign message versions": """
+                      SELECT has_table_privilege(
+                          'vteki_api', 'act.campaign_message_versions', 'SELECT'
+                      )
+                      AND has_table_privilege(
+                          'vteki_api', 'act.campaign_message_versions', 'INSERT'
+                      )
+                      AND has_column_privilege(
+                          'vteki_api', 'act.campaign_message_versions',
+                          'status', 'UPDATE'
+                      )
+                      AND has_column_privilege(
+                          'vteki_api', 'act.campaign_message_versions',
+                          'review_reason', 'UPDATE'
+                      )
+                      AND has_sequence_privilege(
+                          'vteki_api',
+                          pg_get_serial_sequence(
+                              'act.campaign_message_versions', 'id'
+                          ),
+                          'USAGE'
+                      )
+                  """,
+                  "API cannot rewrite or delete campaign message versions": """
+                      SELECT NOT has_column_privilege(
+                          'vteki_api', 'act.campaign_message_versions',
+                          'body', 'UPDATE'
+                      )
+                      AND NOT has_column_privilege(
+                          'vteki_api', 'act.campaign_message_versions',
+                          'created_by', 'UPDATE'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_api', 'act.campaign_message_versions', 'DELETE'
+                      )
+                  """,
+                  "Worker can read approved message versions only": """
+                      SELECT has_table_privilege(
+                          'vteki_worker', 'act.campaign_message_versions', 'SELECT'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_worker', 'act.campaign_message_versions', 'INSERT'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_worker', 'act.campaign_message_versions', 'UPDATE'
+                      )
+                  """,
+                  "API can append forecast runs": """
+                      SELECT has_table_privilege(
+                          'vteki_api', 'msr.forecast_runs', 'SELECT'
+                      )
+                      AND has_table_privilege(
+                          'vteki_api', 'msr.forecast_runs', 'INSERT'
+                      )
+                      AND has_sequence_privilege(
+                          'vteki_api',
+                          pg_get_serial_sequence('msr.forecast_runs', 'id'),
+                          'USAGE'
+                      )
+                  """,
+                  "API cannot rewrite or delete forecast runs": """
+                      SELECT NOT has_table_privilege(
+                          'vteki_api', 'msr.forecast_runs', 'UPDATE'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_api', 'msr.forecast_runs', 'DELETE'
+                      )
+                  """,
                   "Worker can allocate campaign contact and measurement IDs": """
                       SELECT has_sequence_privilege(
                           'vteki_worker',
@@ -412,6 +480,20 @@ jobs:
                   ).fetchone()[0]:
                       raise SystemExit(f"FAILED: vteki_api has table-wide SELECT on {table}")
                   print(f"PASS: vteki_api column-scoped NBA read on {table}")
+              # Customer 360 consent (api/golden_consent.py CONSENT_C360_COLUMNS).
+              for column in (
+                  "source_consent_id", "source_customer_ref", "purpose",
+                  "channel_code", "state", "captured_at", "expires_at",
+                  "source_batch_id",
+              ):
+                  if not connection.execute(
+                      "SELECT has_column_privilege('vteki_api', %s, %s, 'SELECT')",
+                      ("source.consent_events", column),
+                  ).fetchone()[0]:
+                      raise SystemExit(
+                          f"FAILED: vteki_api SELECT source.consent_events.{column}"
+                      )
+              print("PASS: vteki_api column-scoped C360 consent read")
               for table, column in (
                   ("source.crm_customers", "phone_raw"),
                   ("source.crm_customers", "email_raw"),

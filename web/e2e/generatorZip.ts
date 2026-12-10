@@ -212,6 +212,48 @@ export function revenueForecastFromZip(horizon = 3) {
   }
 }
 
+// Independent TS re-derivation of GET /customers/golden/{id}/consent (api/golden_consent.py +
+// services/decision/policy/consent_read.py) from package/consent_events.csv and
+// resolution/mapping.csv. `now` is the package as_of_date so the view is deterministic.
+export function consentFromZip(goldenId: string) {
+  const files = unzip(readFileSync(ZIP_PATH))
+  const read = (name: string) => files.get(name)!.toString('utf8')
+  const manifest = JSON.parse(read('package/generation_manifest.json'))
+  const now = new Date(`${manifest.as_of_date}T23:59:59+07:00`)
+  const sources = new Set(
+    parseCsv(read('resolution/mapping.csv')).filter((row) => row.golden_customer_id === goldenId).map((row) => row.source_customer_id),
+  )
+  const purposes = new Set(['MARKETING'])
+  const channels = new Set(['EMAIL', 'PUSH', 'SMS'])
+  const latest = new Map<string, Record<string, string>>()
+  let ignoredFuture = 0
+  for (const row of parseCsv(read('package/consent_events.csv'))) {
+    if (!sources.has(row.source_customer_ref)) continue
+    const captured = new Date(row.captured_at)
+    if (captured > now) { ignoredFuture++; continue }
+    purposes.add(row.purpose); channels.add(row.channel_code)
+    const key = `${row.purpose}|${row.channel_code}`
+    const prev = latest.get(key)
+    const newer = !prev || captured > new Date(prev.captured_at)
+      || (captured.getTime() === new Date(prev.captured_at).getTime() && row.source_consent_id > prev.source_consent_id)
+    if (newer) latest.set(key, row)
+  }
+  const view = [...purposes].sort().flatMap((purpose) => [...channels].sort().map((channel) => {
+    const row = latest.get(`${purpose}|${channel}`)
+    if (!row) return { purpose, channel_code: channel, effective_state: 'NO_RECORD', allows_commercial_contact: false, latest_recorded_state: null, captured_at: null, expires_at: null }
+    const expires = row.expires_at ? new Date(row.expires_at) : null
+    const effective = row.state === 'OPT_OUT' ? 'OPT_OUT'
+      : row.state !== 'OPT_IN' ? 'UNKNOWN'
+        : expires === null ? 'UNKNOWN' : expires <= now ? 'EXPIRED' : 'OPT_IN'
+    return { purpose, channel_code: channel, effective_state: effective, allows_commercial_contact: effective === 'OPT_IN', latest_recorded_state: row.state, captured_at: row.captured_at, expires_at: row.expires_at || null }
+  }))
+  return {
+    status: latest.size > 0 ? 'AVAILABLE' : 'NO_CONSENT_RECORD',
+    evaluated_at: now.toISOString(), read_mode: 'source.consent_events', fail_closed: true,
+    ignored_future_records: ignoredFuture, channels: view,
+  }
+}
+
 export function apiRow(row: GoldenRow) {
   // The API never returns membership_tier; it only exists here to prove the UI ignores it.
   const { membership_tier: _ignored, ...rest } = row
@@ -255,6 +297,8 @@ export function standardMockResponse(
   if (path === '/api/customers/golden') {
     return pkg.rows.slice(0, Number(search.get('limit') ?? 50)).map(apiRow)
   }
+  const consent = path.match(/^\/api\/customers\/golden\/([^/]+)\/consent$/)
+  if (consent) return consentFromZip(decodeURIComponent(consent[1]))
   if (path === '/api/monitoring/dashboard') return { drift: [], campaign_measurements: [], audit: [], pipeline_runs: [] }
   if (path === '/api/decisions/summary') {
     return {

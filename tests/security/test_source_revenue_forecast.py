@@ -233,7 +233,11 @@ def test_method_selection_and_projection_follow_backtest(api, dataset):
     assert [p["horizon"] for p in body["projections"]] == [1, 2, 3]
     assert body["projections"][0]["month"] > body["input_window"]["to"]
     assert body["scenario"] is None
-    assert body["segments"]["status"] == "NOT_AVAILABLE"
+    # No identity mapping is seeded: every qualifying rupiah is UNMAPPED, none dropped.
+    segments = body["segments"]
+    assert segments["status"] == "AVAILABLE" and segments["items"] == []
+    assert segments["unmapped_revenue"] == sum(expected.values())
+    assert segments["reconciliation"]["matches_company_total"] is True
     assert any("bukan laba" in line for line in body["limitations"])
 
 
@@ -363,3 +367,113 @@ def test_fail_closed(api, damage):
     response = _get(client, batch)
     assert response.status_code == (404 if damage == "empty" else 409)
     assert "projections" not in response.json()
+
+
+def _revenue_by_ref(rows):
+    seen, by_ref = set(), defaultdict(int)
+    for row in rows:
+        if not row["source_customer_ref"] or row["status"] not in {
+            "COMPLETED",
+            "PARTIAL_REFUND",
+        }:
+            continue
+        key = tuple(row[f] for f in FP)
+        if key in seen:
+            continue
+        seen.add(key)
+        by_ref[row["source_customer_ref"]] += int(row["actual_revenue"])
+    return by_ref
+
+
+def test_segments_use_only_the_pinned_batch(api, dataset):
+    from api.models import SourceIdentityMapping
+    from tests.security.test_golden_page import add_identity, segment
+
+    client, factory, batch = api
+    by_ref = _revenue_by_ref(dataset[1])
+    pinned_ref, foreign_ref = sorted(by_ref)[:2]
+    other_batch = "f" * 64
+    with factory.begin() as db:
+        add_identity(db, "g-pinned")
+        add_identity(db, "g-foreign")
+        db.add_all(
+            [
+                SourceIdentityMapping(
+                    source_customer_id=pinned_ref,
+                    golden_customer_id="g-pinned",
+                    registry_version="v1",
+                    source_batch_id=batch,
+                    assignment_type="NEW",
+                ),
+                # Mapped only in another batch: must count as UNMAPPED here.
+                SourceIdentityMapping(
+                    source_customer_id=foreign_ref,
+                    golden_customer_id="g-foreign",
+                    registry_version="v1",
+                    source_batch_id=other_batch,
+                    assignment_type="NEW",
+                ),
+                segment("g-pinned", source_batch_id=batch, lifecycle="LOYAL"),
+                # Newer snapshot from another batch must not relabel the segment.
+                segment(
+                    "g-pinned",
+                    source_batch_id=other_batch,
+                    lifecycle="AT_RISK",
+                    rule_version="rfm-v2",
+                    cutoff_at=datetime(2030, 1, 1),
+                ),
+                segment("g-foreign", source_batch_id=other_batch, lifecycle="NEW"),
+            ]
+        )
+    segments = _get(client, batch).json()["segments"]
+    assert [item["segment"] for item in segments["items"]] == ["LOYAL"]
+    assert segments["items"][0]["observed_total"] == by_ref[pinned_ref]
+    assert segments["unmapped_revenue"] == sum(by_ref.values()) - by_ref[pinned_ref]
+    assert segments["no_snapshot_revenue"] == 0
+    assert segments["reconciliation"]["matches_company_total"] is True
+
+
+def test_forecast_run_is_persisted_and_audited(api, dataset):
+    from api.models import AuditEvent, ForecastRun
+
+    client, factory, batch = api
+    app.dependency_overrides[get_current_user] = lambda: SimpleNamespace(
+        id=7, roles=[SimpleNamespace(name="analyst")]
+    )
+    response = client.post(
+        "/forecasts/revenue/runs",
+        json={
+            "source_batch_id": batch,
+            "horizon_months": 2,
+            "scenario": {
+                "planned_audience_size": 10,
+                "assumed_incremental_revenue_per_customer": 1000,
+            },
+        },
+    )
+    assert response.status_code == 201, response.text
+    body = response.json()
+    direct = _get(client, batch, horizon_months=2).json()
+    # The stored result is the same forecast as the read endpoint, plus a scenario
+    # that is labelled as an assumption and never folded into the headline.
+    assert body["forecast_id"] == direct["forecast_id"]
+    assert body["result"]["projections"] == direct["projections"]
+    scenario = body["result"]["scenario"]
+    assert scenario["label"] == "ASSUMPTION_ONLY"
+    assert scenario["excluded_from_headline"] is True
+    with factory() as db:
+        run = db.scalars(select(ForecastRun)).one()
+        assert (run.id, run.created_by, run.source_batch_id) == (
+            body["run_id"],
+            7,
+            batch,
+        )
+        event = db.scalars(
+            select(AuditEvent).where(AuditEvent.event_type == "FORECAST_GENERATED")
+        ).one()
+        assert event.actor_id == 7 and event.entity_id == str(run.id)
+        assert event.details["scenario_included"] is True
+    listing = client.get("/forecasts/revenue/runs").json()
+    assert listing["empty"] is False
+    assert listing["runs"][0]["run_id"] == body["run_id"]
+    assert listing["runs"][0]["has_scenario"] is True

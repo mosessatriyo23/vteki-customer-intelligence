@@ -3,7 +3,7 @@
 // fixtures/demo_packages/SINTETIS-demo100-20261205.zip (see e2e/generatorZip.ts).
 import { readFileSync } from 'node:fs'
 import { expect, test, type Page } from '@playwright/test'
-import { apiRow, loadGeneratorPackage, pageFor, summaryFor, ZIP_SHA256, type GoldenRow } from './generatorZip'
+import { apiRow, consentFromZip, loadGeneratorPackage, pageFor, summaryFor, ZIP_SHA256, type GoldenRow } from './generatorZip'
 
 const basePkg = loadGeneratorPackage()
 const pkg = basePkg
@@ -87,6 +87,8 @@ async function mockApi(page: Page, overrides: Overrides = {}) {
       return json(pkg.rows.filter((row) => !batch || row.source_batch_id === batch).slice(0, limit).map(apiRow))
     }
     if (path === '/api/customers') return json(overrides.coreCustomers ?? [])
+    const consent = path.match(/^\/api\/customers\/golden\/([^/]+)\/consent$/)
+    if (consent) return json(consentFromZip(decodeURIComponent(consent[1])))
     if (path === '/api/monitoring/dashboard') return json({ drift: [], campaign_measurements: [], audit: [], pipeline_runs: [] })
     if (path === '/api/decisions/summary') {
       return json({
@@ -302,6 +304,22 @@ test.describe('Customer 360 — generator dataset (mock-only, values from genera
     await expect(page.locator('.page-heading')).toContainText(`Dataset generator · batch ${pkg.batchId.slice(0, 8)}…`)
     await expect(page.locator('.customer-layout')).not.toContainText('Data Contoh / Simulasi Demo')
     expect(calls.fixture).toBe(0)
+  })
+
+  test('profile shows fail-closed consent derived from the ZIP consent events', async ({ page }) => {
+    await mockApi(page, { rows: approvedRows, coreCustomers: coreCustomersFrom(approvedRows) })
+    await openCustomer360(page)
+    const section = page.getByRole('region', { name: 'Consent pelanggan' })
+    await expect(section).toContainText('CONSENT (FAIL-CLOSED)')
+    const goldenId = approvedRows[0].golden_customer_id
+    const expected = consentFromZip(goldenId)
+    const labels: Record<string, string> = {
+      OPT_IN: 'Diizinkan', OPT_OUT: 'Ditolak', EXPIRED: 'Kedaluwarsa', UNKNOWN: 'Tidak diketahui', NO_RECORD: 'Tidak ada catatan',
+    }
+    for (const channel of expected.channels) {
+      const row = section.locator('tbody tr').filter({ hasText: channel.channel_code }).filter({ hasText: channel.purpose })
+      await expect(row).toContainText(labels[channel.effective_state])
+    }
   })
 
   test('CRM row whose Golden snapshot is not loaded falls back to its own lifecycle segment', async ({ page }) => {

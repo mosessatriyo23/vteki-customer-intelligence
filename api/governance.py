@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from api.audit import record_audit_event
+from api.campaigns import require_separate_approver
 from api.database import get_db
 from api.models import (
     AuditEvent,
@@ -256,6 +257,8 @@ def campaign_approval_workflow(
     if campaign.status != "PendingApproval":
         raise HTTPException(status_code=409, detail="Campaign is not awaiting approval")
     if payload.approved:
+        # Rejecting one's own campaign stays allowed; approving it does not.
+        require_separate_approver(campaign, actor)
         campaign.status = "Approved"
         campaign.approved_by = actor.id
         campaign.approved_at = datetime.now(timezone.utc)

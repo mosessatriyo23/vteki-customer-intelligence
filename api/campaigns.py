@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from typing import Literal, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -7,11 +8,13 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from api.audit import record_audit_event
+from api.campaign_message_versions import latest_version
 from api.database import get_db
 from api.models import (
     BatchJob,
     Campaign,
     CampaignMeasurement,
+    CampaignMessageVersion,
     Customer,
     NBADecision,
     User,
@@ -20,6 +23,28 @@ from api.security import require_roles
 from api.validation import DBId
 
 router = APIRouter(prefix="/campaigns", tags=["campaign builder"])
+
+# Channel simulator whitelist (NFR-10). Must match worker/pipeline (*_sim).
+SimulatedChannel = Literal["email_sim", "push_sim", "sms_sim"]
+SIMULATED_CHANNELS: tuple[str, ...] = get_args(SimulatedChannel)
+
+
+def require_separate_approver(campaign: Campaign, actor: User) -> None:
+    """Separation of duties: the creator may not approve their own campaign.
+
+    Fail-closed: a campaign without a recorded creator cannot be approved,
+    because SoD cannot be proven.
+    """
+    if campaign.created_by is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Pembuat kampanye tidak tercatat; persetujuan tidak dapat diverifikasi",
+        )
+    if campaign.created_by == actor.id:
+        raise HTTPException(
+            status_code=409,
+            detail="Pembuat kampanye tidak boleh menyetujui kampanyenya sendiri",
+        )
 
 
 class CampaignResponse(BaseModel):
@@ -46,13 +71,12 @@ class CampaignResponse(BaseModel):
 class CampaignCreate(BaseModel):
     name: str = Field(min_length=3, max_length=128, pattern=r"^[^\x00]*$")
     target_segment: str = Field(min_length=2, max_length=64, pattern=r"^[^\x00]*$")
-    channel: str = Field(
-        min_length=2, max_length=32, pattern=r"^[^\x00]*$"
-    )  # email_sim, sms_sim, push_sim
+    # Channel simulator whitelist, expressed in the schema (NFR-10).
+    channel: SimulatedChannel
     ab_test_ratio: int = Field(default=50, ge=0, le=100, strict=True)
-    message_draft: str | None = Field(
-        default=None, max_length=2000, pattern=r"^[^\x00]*$"
-    )
+    # Free-text drafts are no longer accepted (only null). Message text is created
+    # as a version (api/campaign_message_versions.py) and approved per version.
+    message_draft: None = None
     nba_decision_id: int | None = Field(
         default=None, ge=1, le=2_147_483_647, strict=True
     )
@@ -154,6 +178,19 @@ def list_campaigns(
             }
         )
     return response
+
+
+def _require_approved_message(
+    db: Session, campaign: Campaign
+) -> CampaignMessageVersion:
+    """The latest message version must be APPROVED; otherwise nothing may be sent."""
+    version = latest_version(db, campaign.id)
+    if version is None or version.status != "APPROVED":
+        raise HTTPException(
+            status_code=409,
+            detail="MESSAGE_NOT_APPROVED: versi pesan terbaru harus disetujui manusia",
+        )
+    return version
 
 
 @router.post("", response_model=CampaignResponse, status_code=status.HTTP_201_CREATED)
@@ -261,10 +298,7 @@ def request_campaign_approval(
         raise HTTPException(
             status_code=409, detail="Only draft campaigns can be submitted"
         )
-    if not campaign.message_draft:
-        raise HTTPException(
-            status_code=409, detail="A message draft is required for approval"
-        )
+    _require_approved_message(db, campaign)
     campaign.status = "PendingApproval"
     record_audit_event(
         db,
@@ -293,6 +327,7 @@ def approve_campaign(
         raise HTTPException(status_code=404, detail="Campaign not found")
     if campaign.status != "PendingApproval":
         raise HTTPException(status_code=409, detail="Campaign is not awaiting approval")
+    require_separate_approver(campaign, actor)
     campaign.status = "Approved"
     campaign.approved_by = actor.id
     campaign.approved_at = datetime.now(timezone.utc)
@@ -333,6 +368,7 @@ def launch_campaign(
         raise HTTPException(
             status_code=409, detail="Campaign requires human approval before launch"
         )
+    version = _require_approved_message(db, campaign)
 
     campaign.status = "Active"
 
@@ -347,6 +383,7 @@ def launch_campaign(
             "channel": campaign.channel,
             "ab_test_ratio": campaign.ab_test_ratio,
             "channel_simulator": True,  # Strictly channel simulator compliant with NFR-10
+            "message_version_id": version.id,
             "correlation_id": campaign.correlation_id or request.state.correlation_id,
         },
         max_attempts=3,
