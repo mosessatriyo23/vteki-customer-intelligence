@@ -287,11 +287,19 @@ test.describe('Frontend RBAC - empat role', () => {
     await campaignRow
       .getByRole('button', { name: 'Ajukan Approval' })
       .click()
-    await campaignRow.getByRole('button', { name: 'Setujui' }).click()
-    await expect(campaignRow.getByText('Disetujui')).toBeVisible()
+    await expect(
+      campaignRow.getByRole('button', { name: 'Setujui' }),
+    ).toBeDisabled()
 
     await page.getByRole('button', { name: 'Keluar' }).click()
     await login(page, accounts.admin)
+    await openPage(page, 'Kampanye & Persetujuan')
+    const adminCampaignRow = page
+      .getByRole('row')
+      .filter({ hasText: campaignName })
+    await adminCampaignRow.getByRole('button', { name: 'Setujui' }).click()
+    await expect(adminCampaignRow.getByText('Disetujui')).toBeVisible()
+
     await openPage(page, 'Pemantauan & Riwayat Aktivitas')
     await page
       .getByPlaceholder('Masukkan correlation_id workflow...')

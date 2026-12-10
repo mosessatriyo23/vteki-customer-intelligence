@@ -2640,6 +2640,17 @@ code {
     padding: 20px 18px;
   }
 
+  .dashboard-hero .hero-actions {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+
+  .dashboard-hero .button {
+    max-width: 100%;
+    white-space: normal;
+    text-align: left;
+  }
+
   .page-heading {
     flex-direction: column;
     align-items: flex-start;

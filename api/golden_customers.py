@@ -18,6 +18,7 @@ from api.database import get_db
 from api.models import (
     AuditEvent,
     Customer,
+    GoldenCustomer,
     ProfileSnapshot,
     ReviewAuditLog,
     RFMLifecycleSnapshot,
@@ -116,11 +117,22 @@ def _serialize(db: Session, profile: ProfileSnapshot) -> GoldenCustomerResponse:
         .order_by(Customer.id.asc())
         .limit(1)
     ).first()
+    live_status: str | None = None
+    try:
+        with db.begin_nested():
+            live_status = db.scalar(
+                select(GoldenCustomer.status).where(
+                    GoldenCustomer.golden_customer_id == profile.golden_customer_id
+                )
+            )
+    except SQLAlchemyError:
+        live_status = None
     return _response(
         profile,
         segment,
         crm_customer,
         _lookup_source_crm_identity(db, profile) if crm_customer is None else None,
+        live_identity_status=live_status,
     )
 
 
@@ -129,6 +141,8 @@ def _response(
     segment: RFMLifecycleSnapshot | None,
     crm_customer: Customer | None,
     source_identity: tuple[str, str] | None,
+    *,
+    live_identity_status: str | None = None,
 ) -> GoldenCustomerResponse:
     crm_customer_name: str | None = None
     crm_customer_code: str | None = None
@@ -140,6 +154,12 @@ def _response(
     elif source_identity is not None:
         crm_customer_code, crm_customer_name = source_identity
         identity_mapping_status = "MAPPED_SOURCE"
+    effective_identity_status = (
+        "APPROVED"
+        if profile.identity_status == "PROVISIONAL"
+        and live_identity_status == "APPROVED"
+        else profile.identity_status
+    )
     return GoldenCustomerResponse(
         golden_customer_id=profile.golden_customer_id,
         cutoff_at=profile.cutoff_at,
@@ -147,7 +167,7 @@ def _response(
         identity_registry_version=profile.identity_registry_version,
         rule_version=profile.rule_version,
         source_batch_id=profile.source_batch_id,
-        identity_status=profile.identity_status,
+        identity_status=effective_identity_status,
         source_identity_count=profile.source_identity_count,
         transaction_count=profile.transaction_count,
         retained_revenue=profile.retained_revenue,
@@ -212,9 +232,10 @@ def _enrich(
     # Enrich the selected page in batches, not five roundtrips per profile.
     profile_ids = [p.id for p in profiles]
     segments: dict[int, RFMLifecycleSnapshot] = {}
-    for profile_id, segment in db.execute(
-        select(ProfileSnapshot.id, RFMLifecycleSnapshot)
-        .join(
+    live_statuses: dict[int, str] = {}
+    for profile_id, segment, golden_status in db.execute(
+        select(ProfileSnapshot.id, RFMLifecycleSnapshot, GoldenCustomer.status)
+        .outerjoin(
             RFMLifecycleSnapshot,
             (
                 RFMLifecycleSnapshot.golden_customer_id
@@ -227,12 +248,19 @@ def _enrich(
             )
             & (RFMLifecycleSnapshot.source_batch_id == ProfileSnapshot.source_batch_id),
         )
+        .outerjoin(
+            GoldenCustomer,
+            GoldenCustomer.golden_customer_id == ProfileSnapshot.golden_customer_id,
+        )
         .where(ProfileSnapshot.id.in_(profile_ids))
         .order_by(
             RFMLifecycleSnapshot.generated_at.desc(), RFMLifecycleSnapshot.id.desc()
         )
     ):
-        segments.setdefault(profile_id, segment)
+        if segment is not None:
+            segments.setdefault(profile_id, segment)
+        if golden_status:
+            live_statuses.setdefault(profile_id, str(golden_status))
 
     customers: dict[str, Customer] = {}
     for customer in db.scalars(
@@ -298,6 +326,7 @@ def _enrich(
             segments.get(p.id),
             customers.get(p.golden_customer_id),
             source_identities.get(p.id),
+            live_identity_status=live_statuses.get(p.id),
         )
         for p in profiles
     ], source_projection_status

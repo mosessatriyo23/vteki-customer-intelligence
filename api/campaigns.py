@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -46,9 +47,9 @@ class CampaignResponse(BaseModel):
 class CampaignCreate(BaseModel):
     name: str = Field(min_length=3, max_length=128, pattern=r"^[^\x00]*$")
     target_segment: str = Field(min_length=2, max_length=64, pattern=r"^[^\x00]*$")
-    channel: str = Field(
-        min_length=2, max_length=32, pattern=r"^[^\x00]*$"
-    )  # email_sim, sms_sim, push_sim
+    channel: Literal["email_sim", "sms_sim", "push_sim"] = Field(
+        description="Simulator channel only (email_sim, sms_sim, push_sim)"
+    )
     ab_test_ratio: int = Field(default=50, ge=0, le=100, strict=True)
     message_draft: str | None = Field(
         default=None, max_length=2000, pattern=r"^[^\x00]*$"
@@ -293,6 +294,11 @@ def approve_campaign(
         raise HTTPException(status_code=404, detail="Campaign not found")
     if campaign.status != "PendingApproval":
         raise HTTPException(status_code=409, detail="Campaign is not awaiting approval")
+    if campaign.created_by is not None and campaign.created_by == actor.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Campaign creator cannot approve their own campaign",
+        )
     campaign.status = "Approved"
     campaign.approved_by = actor.id
     campaign.approved_at = datetime.now(timezone.utc)

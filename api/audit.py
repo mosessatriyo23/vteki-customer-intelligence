@@ -1,10 +1,13 @@
 import logging
 import os
 import re
+import time
 from uuid import uuid4
 
 import anyio
 import jwt
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import MutableHeaders
@@ -102,23 +105,38 @@ class AuditMiddleware:
                 )
 
                 def persist() -> None:
-                    with session_factory() as session:
-                        session.add(
-                            AuditEvent(
-                                request_id=request_id,
-                                correlation_id=correlation_id,
-                                actor_id=actor_id,
-                                method=request.method,
-                                path=request.url.path[:512],
-                                status_code=status_code,
-                                client_ip=(
-                                    request.client.host if request.client else None
-                                ),
-                                user_agent=request.headers.get("user-agent", "")[:512]
-                                or None,
-                            )
-                        )
-                        session.commit()
+                    max_attempts = 4
+                    for attempt in range(max_attempts):
+                        try:
+                            with session_factory() as session:
+                                session.add(
+                                    AuditEvent(
+                                        request_id=request_id,
+                                        correlation_id=correlation_id,
+                                        actor_id=actor_id,
+                                        method=request.method,
+                                        path=request.url.path[:512],
+                                        status_code=status_code,
+                                        client_ip=(
+                                            request.client.host
+                                            if request.client
+                                            else None
+                                        ),
+                                        user_agent=request.headers.get(
+                                            "user-agent", ""
+                                        )[:512]
+                                        or None,
+                                    )
+                                )
+                                session.commit()
+                            return
+                        except (SQLAlchemyTimeoutError, OperationalError) as exc:
+                            is_transient_lock = isinstance(
+                                exc, SQLAlchemyTimeoutError
+                            ) or ("locked" in str(exc).lower())
+                            if not is_transient_lock or attempt == max_attempts - 1:
+                                raise
+                            time.sleep(0.025 * (attempt + 1))
 
                 try:
                     # Finish this awaited write even if the request was cancelled.

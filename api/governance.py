@@ -255,6 +255,15 @@ def campaign_approval_workflow(
         raise HTTPException(status_code=404, detail="Campaign not found")
     if campaign.status != "PendingApproval":
         raise HTTPException(status_code=409, detail="Campaign is not awaiting approval")
+    if (
+        payload.approved
+        and campaign.created_by is not None
+        and campaign.created_by == actor.id
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail="Campaign creator cannot approve their own campaign",
+        )
     if payload.approved:
         campaign.status = "Approved"
         campaign.approved_by = actor.id

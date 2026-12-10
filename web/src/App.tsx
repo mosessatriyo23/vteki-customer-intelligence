@@ -110,6 +110,7 @@ type Campaign = {
   executionSummary?: string
   nbaDecisionId?: number | null
   targetCustomerId?: number | null
+  createdBy?: number | null
   latestMeasurement?: ApiCampaign['latest_measurement']
 }
 
@@ -280,6 +281,7 @@ function mapCampaign(row: ApiCampaign): Campaign {
     executionSummary,
     nbaDecisionId: row.nba_decision_id,
     targetCustomerId: row.target_customer_id,
+    createdBy: row.created_by ?? null,
     latestMeasurement: row.latest_measurement,
   }
 }
@@ -1382,6 +1384,7 @@ function App() {
           {page === 'campaigns' && (
             <CampaignPage
               token={token}
+              currentUserId={user.id}
               onNudgeSaved={() => {
                 void refreshWorkspace(token, user.roles)
                 setNotice('Draf nudge tersimpan pada kampanye. Persetujuan manusia tetap diperlukan.')
@@ -3386,6 +3389,7 @@ function NudgeDraftPanel({
 
 function CampaignPage({
   token,
+  currentUserId,
   campaigns,
   canManage,
   onNew,
@@ -3393,6 +3397,7 @@ function CampaignPage({
   onNudgeSaved,
 }: {
   token: string
+  currentUserId: number
   campaigns: Campaign[]
   canManage: boolean
   onNew: () => void
@@ -3592,7 +3597,16 @@ function CampaignPage({
                           </>
                         ) : campaign.status === 'Pending approval' ? (
                           <>
-                            <button className="button button-primary" onClick={() => onTransition(campaign.apiId, 'Approved')}>
+                            <button
+                              className="button button-primary"
+                              disabled={campaign.createdBy !== null && campaign.createdBy !== undefined && campaign.createdBy === currentUserId}
+                              title={
+                                campaign.createdBy !== null && campaign.createdBy !== undefined && campaign.createdBy === currentUserId
+                                  ? 'Pembuat kampanye tidak dapat menyetujui kampanyenya sendiri (FRD §4)'
+                                  : undefined
+                              }
+                              onClick={() => onTransition(campaign.apiId, 'Approved')}
+                            >
                               <Check size={14} /> Setujui
                             </button>
                             <button className="button button-danger" onClick={() => onTransition(campaign.apiId, 'Rejected')}>

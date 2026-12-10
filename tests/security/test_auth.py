@@ -543,7 +543,12 @@ def test_campaign_launch_enqueues_simulated_batch_job(client: TestClient, monkey
         ).status_code
         == 403
     )
-    approved = client.post(f"/campaigns/{campaign_id}/approve", headers=headers)
+    # FRD §4 separation of duties: campaign creator cannot self-approve.
+    assert (
+        client.post(f"/campaigns/{campaign_id}/approve", headers=headers).status_code
+        == 403
+    )
+    approved = client.post(f"/campaigns/{campaign_id}/approve", headers=admin_headers)
     assert approved.status_code == 200
     assert approved.json()["status"] == "Approved"
     launched = client.post(f"/campaigns/{campaign_id}/launch", headers=headers)
@@ -1156,3 +1161,113 @@ def test_email_schema_pattern_handles_many_subdomains():
 
     email = f"person@{'.'.join(['a'] * 25)}.example.com"
     assert re.fullmatch(EMAIL_SCHEMA_PATTERN, email) is not None
+
+
+def test_campaign_rejects_non_simulator_channel(client):
+    headers = {
+        "Authorization": f"Bearer {token_for(client, 'campaign@example.com')}",
+    }
+    response = client.post(
+        "/campaigns",
+        headers=headers,
+        json={
+            "name": "Invalid channel campaign",
+            "target_segment": "Enterprise VIP",
+            "channel": "email",
+            "message_draft": "Should be rejected at API validation.",
+        },
+    )
+    assert response.status_code == 422
+
+
+def test_governance_campaign_approval_blocks_self_approval(client):
+    cm_headers = {
+        "Authorization": f"Bearer {token_for(client, 'campaign@example.com')}",
+    }
+    admin_headers = {
+        "Authorization": f"Bearer {token_for(client, 'admin@example.com')}",
+    }
+    created = client.post(
+        "/campaigns",
+        headers=cm_headers,
+        json={
+            "name": "Dual control check",
+            "target_segment": "Enterprise VIP",
+            "channel": "email_sim",
+            "message_draft": "Requires independent approver.",
+        },
+    )
+    assert created.status_code == 201
+    campaign_id = created.json()["id"]
+    submitted = client.post(
+        f"/campaigns/{campaign_id}/request-approval", headers=cm_headers
+    )
+    assert submitted.status_code == 200
+
+    self_approve = client.post(
+        f"/governance/campaigns/{campaign_id}/approval",
+        headers=cm_headers,
+        json={"approved": True, "review_comment": "Self approval attempt"},
+    )
+    assert self_approve.status_code == 403
+
+    peer_approve = client.post(
+        f"/governance/campaigns/{campaign_id}/approval",
+        headers=admin_headers,
+        json={"approved": True, "review_comment": "Approved by independent admin"},
+    )
+    assert peer_approve.status_code == 200
+    assert peer_approve.json()["status"] == "Approved"
+
+
+def test_golden_customers_reads_live_identity_status_over_stale_snapshot(client):
+    from datetime import datetime, timezone
+
+    from api.models import GoldenCustomer, ProfileSnapshot, RegistryVersion
+
+    now = datetime(2026, 12, 5, tzinfo=timezone.utc)
+    with app.state.audit_session_factory() as db:
+        db.add(
+            RegistryVersion(
+                version_tag="reg-v1-live-test",
+                algorithm="rule-v1",
+            )
+        )
+        db.add(
+            GoldenCustomer(
+                golden_customer_id="GC-LIVE-001",
+                first_source_batch_id="batch-live-001",
+                anchor_source_id="CRM-LIVE-001",
+                status="APPROVED",
+            )
+        )
+        db.add(
+            ProfileSnapshot(
+                golden_customer_id="GC-LIVE-001",
+                cutoff_at=now,
+                generated_at=now,
+                identity_registry_version="reg-v1-live-test",
+                rule_version="c360-v1",
+                source_batch_id="batch-live-001",
+                identity_status="PROVISIONAL",
+                source_identity_count=1,
+                first_join_date=now.date(),
+                transaction_count=3,
+                retained_revenue=150000,
+                visit_count=2,
+                renewal_count=1,
+            )
+        )
+        db.commit()
+
+    headers = {
+        "Authorization": f"Bearer {token_for(client, 'analyst@example.com')}",
+    }
+    resp = client.get(
+        "/customers/golden?source_batch_id=batch-live-001", headers=headers
+    )
+    assert resp.status_code == 200
+    rows = resp.json()
+    assert len(rows) == 1
+    assert rows[0]["golden_customer_id"] == "GC-LIVE-001"
+    assert rows[0]["identity_status"] == "APPROVED"
