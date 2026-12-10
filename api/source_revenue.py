@@ -18,6 +18,7 @@ from sqlalchemy.orm import Session
 
 from api.models import IngestionBatch
 from api.source_forecast_scope import approved_batch_ids
+from api.source_segments import customer_lifecycles, segment_breakdown
 from services.data.ingestion.pg_loader import PostgresIngestionLoader
 from services.data.ingestion.source_tables import SOURCE_TABLES
 from services.decision.forecasting.source_baseline import (
@@ -57,7 +58,7 @@ LIMITATIONS = (
     "Pendapatan (actual_revenue, sudah dikurangi refund), bukan laba; biaya, biaya diskon dan margin di luar cakupan.",
     "Dihitung dari data generator sintetis; menggambarkan generatornya, bukan pasar nyata.",
     "Ramalan indikatif, bukan komitmen atau target.",
-    "Tingkat perusahaan saja; ramalan per segment belum tersedia.",
+    "Ramalan per segmen memakai lifecycle terkini batch yang sama, bukan historis; transaksi tanpa identitas terpetakan dihitung terpisah.",
     "Tanpa skenario kampanye: tidak ada lift atau pendapatan inkremental yang ditambahkan.",
     "Bulan parsial dan bulan tanpa transaksi tidak diisi nol; titik yang membutuhkannya dilewati.",
     "Rentang = galat absolut terbesar backtest; bukan interval keyakinan statistik.",
@@ -176,6 +177,7 @@ def build_source_revenue_forecast(
         )
 
     observed: dict[date, int] = defaultdict(int)
+    qualifying: list[tuple[date, str, int]] = []
     seen: dict[tuple, int] = {}
     for row in rows:
         moment = _local(row["transaction_datetime"])
@@ -196,6 +198,9 @@ def build_source_revenue_forecast(
             continue
         seen[key] = row["actual_revenue"]
         observed[moment.date().replace(day=1)] += row["actual_revenue"]
+        qualifying.append(
+            (moment.date(), row["source_customer_ref"], row["actual_revenue"])
+        )
 
     history: list[dict[str, Any]] = []
     month = start.date().replace(day=1)
@@ -248,6 +253,15 @@ def build_source_revenue_forecast(
         projection["month"] = target.strftime("%Y-%m")
         target = _month_after(target)
 
+    segments_payload = segment_breakdown(
+        qualifying=qualifying,
+        lifecycles=customer_lifecycles(
+            db, source_batch_id, [ref for _, ref, _ in qualifying]
+        ),
+        series=series,
+        horizon_months=horizon_months,
+        company_observed_total=sum(observed.values()),
+    )
     inputs = {
         "batch": source_batch_id,
         "horizon": horizon_months,
@@ -288,10 +302,7 @@ def build_source_revenue_forecast(
         "monthly_history": history,
         "backtest": result["backtest"],
         "projections": result["projections"],
-        "segments": {
-            "status": "NOT_AVAILABLE",
-            "reason": "Segment-level forecast is not implemented; company level only.",
-        },
+        "segments": segments_payload,
         "scenario": None,
         "limitations": list(LIMITATIONS),
     }

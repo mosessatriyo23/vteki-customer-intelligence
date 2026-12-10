@@ -109,12 +109,13 @@ def headers(client, role="admin"):
     return {"Authorization": f"Bearer {login.json()['access_token']}"}
 
 
-def add_identity(db, golden_id):
+def add_identity(db, golden_id, status="PROVISIONAL"):
     db.add(
         GoldenCustomer(
             golden_customer_id=golden_id,
             first_source_batch_id="batch-a",
             anchor_source_id=golden_id,
+            status=status,
         )
     )
     db.flush()
@@ -239,7 +240,7 @@ def test_page_filters_apply_before_latest_snapshot_ranking(page_client):
                 ),
             ]
         )
-        add_identity(db, "review")
+        add_identity(db, "review", status="REVIEW_REQUIRED")
         db.add(
             profile("review", identity_status="REVIEW_REQUIRED", transaction_count=5)
         )

@@ -519,12 +519,48 @@ def test_campaign_launch_enqueues_simulated_batch_job(client: TestClient, monkey
             "name": "October return",
             "target_segment": "Enterprise VIP",
             "channel": "email_sim",
-            "message_draft": "A considered offer for your next visit.",
         },
     )
     assert created.status_code == 201
     campaign_id = created.json()["id"]
     assert created.json()["status"] == "Draft"
+    # Free-text drafts are no longer accepted at creation; a message version is required.
+    legacy_draft = client.post(
+        "/campaigns",
+        headers=create_headers,
+        json={
+            "name": "Legacy draft",
+            "target_segment": "Enterprise VIP",
+            "channel": "email_sim",
+            "message_draft": "Not allowed anymore",
+        },
+    )
+    assert legacy_draft.status_code == 422
+    # Launch/approval are blocked until a human approved the latest message version.
+    blocked = client.post(f"/campaigns/{campaign_id}/request-approval", headers=headers)
+    assert blocked.status_code == 409
+    assert "MESSAGE_NOT_APPROVED" in blocked.json()["detail"]
+    version = client.post(
+        f"/campaigns/{campaign_id}/message-versions",
+        headers=headers,
+        json={"body": "A considered offer for your next visit."},
+    )
+    assert version.status_code == 201
+    version_id = version.json()["id"]
+    # Separation of duties: the creator cannot approve their own message version.
+    assert (
+        client.post(
+            f"/campaigns/{campaign_id}/message-versions/{version_id}/approve",
+            headers=headers,
+        ).status_code
+        == 409
+    )
+    version_approved = client.post(
+        f"/campaigns/{campaign_id}/message-versions/{version_id}/approve",
+        headers=admin_headers,
+    )
+    assert version_approved.status_code == 200
+    assert version_approved.json()["status"] == "APPROVED"
     submitted = client.post(
         f"/campaigns/{campaign_id}/request-approval", headers=headers
     )
@@ -543,11 +579,9 @@ def test_campaign_launch_enqueues_simulated_batch_job(client: TestClient, monkey
         ).status_code
         == 403
     )
-    # FRD §4 separation of duties: campaign creator cannot self-approve.
-    assert (
-        client.post(f"/campaigns/{campaign_id}/approve", headers=headers).status_code
-        == 403
-    )
+    # Separation of duties on campaign approval: creator may not approve.
+    self_approval = client.post(f"/campaigns/{campaign_id}/approve", headers=headers)
+    assert self_approval.status_code == 409
     approved = client.post(f"/campaigns/{campaign_id}/approve", headers=admin_headers)
     assert approved.status_code == 200
     assert approved.json()["status"] == "Approved"
@@ -1075,7 +1109,6 @@ def test_measurement_integral_float_campaign_id(client):
             "name": "Integral float test",
             "target_segment": "Enterprise VIP",
             "channel": "email_sim",
-            "message_draft": "Testing measurement references",
         },
     )
     assert created.status_code == 201
@@ -1124,7 +1157,6 @@ def test_measurement_with_missing_values_is_recorded_as_awaiting_outcomes(client
             "name": "Awaiting outcomes measurement test",
             "target_segment": "Enterprise VIP",
             "channel": "email_sim",
-            "message_draft": "Measurement values are not available yet.",
         },
     )
     assert created.status_code == 201
@@ -1194,11 +1226,23 @@ def test_governance_campaign_approval_blocks_self_approval(client):
             "name": "Dual control check",
             "target_segment": "Enterprise VIP",
             "channel": "email_sim",
-            "message_draft": "Requires independent approver.",
         },
     )
     assert created.status_code == 201
     campaign_id = created.json()["id"]
+    draft_ver = client.post(
+        f"/campaigns/{campaign_id}/messages",
+        headers=cm_headers,
+        json={"body": "Requires independent approver."},
+    )
+    assert draft_ver.status_code == 201
+    ver_id = draft_ver.json()["id"]
+    approved_ver = client.post(
+        f"/campaigns/{campaign_id}/messages/{ver_id}/approve",
+        headers=admin_headers,
+        json={"decision": "approved", "note": "Message approved"},
+    )
+    assert approved_ver.status_code == 200
     submitted = client.post(
         f"/campaigns/{campaign_id}/request-approval", headers=cm_headers
     )
@@ -1209,7 +1253,7 @@ def test_governance_campaign_approval_blocks_self_approval(client):
         headers=cm_headers,
         json={"approved": True, "review_comment": "Self approval attempt"},
     )
-    assert self_approve.status_code == 403
+    assert self_approve.status_code == 409
 
     peer_approve = client.post(
         f"/governance/campaigns/{campaign_id}/approval",

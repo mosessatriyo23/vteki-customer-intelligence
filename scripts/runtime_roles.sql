@@ -63,6 +63,14 @@ TO vteki_api_runtime;
 -- NBA reads recent contacts to enforce contact-frequency policies.
 GRANT SELECT ON act.campaign_contact_history TO vteki_api_runtime;
 
+-- Campaign message versions (FR-NDG-003, migration 0030): the API inserts
+-- versions and records reviews only. Body and provenance columns are not
+-- granted for UPDATE and are also protected by a PostgreSQL trigger.
+GRANT SELECT, INSERT ON act.campaign_message_versions TO vteki_api_runtime;
+GRANT UPDATE (status, reviewed_by, reviewed_at, review_reason)
+    ON act.campaign_message_versions TO vteki_api_runtime;
+GRANT USAGE ON SEQUENCE act.campaign_message_versions_id_seq TO vteki_api_runtime;
+
 -- Decisions and human overrides.
 GRANT SELECT, INSERT, UPDATE ON
     dec.nba_decisions,
@@ -88,6 +96,10 @@ GRANT SELECT, INSERT ON
 TO vteki_api_runtime;
 
 GRANT SELECT, INSERT ON msr.campaign_measurements TO vteki_api_runtime;
+
+-- Forecast runs (FR-FCT-001, migration 0031) are append-only: no UPDATE/DELETE.
+GRANT SELECT, INSERT ON msr.forecast_runs TO vteki_api_runtime;
+GRANT USAGE ON SEQUENCE msr.forecast_runs_id_seq TO vteki_api_runtime;
 
 GRANT SELECT ON stg.pipeline_runs TO vteki_api_runtime;
 
@@ -138,6 +150,12 @@ GRANT SELECT (item_code, item_type, category, availability_flag, status)
 GRANT SELECT (branch_code, branch_name)
     ON source.branches TO vteki_api_runtime;
 
+-- Customer 360 consent view (api/golden_consent.py CONSENT_C360_COLUMNS): the
+-- columns above plus the batch id, used to scope consent rows to the batch in
+-- which the source ID was mapped to the Golden customer. Not PII.
+GRANT SELECT (source_batch_id)
+    ON source.consent_events TO vteki_api_runtime;
+
 -- Worker schema access for campaign execution and Moses score reads.
 GRANT USAGE ON SCHEMA core, act, gov, ml, msr, stg TO vteki_worker_runtime;
 
@@ -151,6 +169,9 @@ GRANT SELECT ON
     ml.prediction_review_runs,
     ml.prediction_review_records
 TO vteki_worker_runtime;
+
+-- Worker sends only the latest APPROVED message version (never a draft).
+GRANT SELECT ON act.campaign_message_versions TO vteki_worker_runtime;
 
 -- Worker checks contact frequency and persists contacts produced by simulation.
 GRANT SELECT, INSERT ON act.campaign_contact_history TO vteki_worker_runtime;

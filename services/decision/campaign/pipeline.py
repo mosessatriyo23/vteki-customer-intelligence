@@ -46,6 +46,7 @@ from services.decision.nudge.generator import (
     approve_draft,
     generate_nudge,
 )
+from services.decision.nudge.versioning import check_message_body
 from services.decision.policy.suppression import CustomerConsent, is_opted_out
 from services.decision.simulator.channel_sim import (
     ChannelSimulator,
@@ -66,6 +67,7 @@ SKIP_NO_PROMO_DECISION = "NBA_NO_PROMOTION"
 SKIP_CHANNEL_OPTED_OUT = "CHANNEL_NOT_CONSENTED"
 SKIP_DRAFT_NOT_SAFE = "DRAFT_NOT_RELEASABLE"
 SKIP_DUPLICATE = "DUPLICATE_CUSTOMER"
+SKIP_MESSAGE_NOT_APPROVED_FOR_MEMBER = "MESSAGE_NOT_APPROVED_FOR_MEMBER"
 
 EVENT_CAMPAIGN_EXECUTED = "campaign.executed"
 EVENT_CAMPAIGN_MEASURED = "campaign.measured"
@@ -84,6 +86,22 @@ class AudienceMember:
     decision: DecisionOutput
     consent_doc: Mapping[str, Any]
     fact_package: Mapping[str, Any] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class ApprovedMessage:
+    """Versi pesan terakhir campaign yang sudah disetujui manusia (FR-NDG-003).
+
+    `target_customer_ref` None = berlaku untuk seluruh audiens; isi = hanya untuk
+    pelanggan tersebut. `action_id` None = tidak dikunci ke aksi tertentu.
+    """
+
+    version_id: int
+    body: str
+    channel: str
+    approved_by: str
+    action_id: Optional[str] = None
+    target_customer_ref: Optional[str] = None
 
 
 @dataclass(frozen=True)
@@ -106,6 +124,7 @@ class CampaignRunResult:
     measurement: Optional[Dict[str, Any]]
     measurement_rows: tuple[Dict[str, Any], ...]
     split: Optional[HoldoutSplit] = None
+    message_version_id: Optional[int] = None
 
     @property
     def control_isolated(self) -> bool:
@@ -137,6 +156,7 @@ class CampaignRunResult:
             "measurement_status": self.measurement_status,
             "deliveries": list(self.deliveries),
             "skipped": list(self.skipped),
+            "message_version_id": self.message_version_id,
         }
 
     def audit_events(self) -> List[Dict[str, Any]]:
@@ -207,6 +227,7 @@ def run_campaign(
     as_of: Optional[datetime] = None,
     sent_at: Optional[datetime] = None,
     clock: Optional[Callable[[], datetime]] = None,
+    approved_message: Optional[ApprovedMessage] = None,
 ) -> CampaignRunResult:
     """
     Menjalankan satu campaign simulasi dari ujung ke ujung.
@@ -258,6 +279,42 @@ def run_campaign(
         consent = CustomerConsent.from_k10(member.consent_doc, now=sent_at)
         if is_opted_out(consent, channel):
             skipped.append(_skip(member, SKIP_CHANNEL_OPTED_OUT, channel))
+            continue
+        if approved_message is not None:
+            # Jalur produksi: hanya body versi yang disetujui manusia yang dikirim.
+            scope = approved_message.target_customer_ref
+            if scope is not None and scope != member.customer_ref:
+                skipped.append(
+                    _skip(
+                        member,
+                        SKIP_MESSAGE_NOT_APPROVED_FOR_MEMBER,
+                        "versi untuk pelanggan lain",
+                    )
+                )
+                continue
+            locked_action = approved_message.action_id
+            if locked_action is not None and locked_action != action_id:
+                skipped.append(
+                    _skip(
+                        member,
+                        SKIP_MESSAGE_NOT_APPROVED_FOR_MEMBER,
+                        "aksi berbeda dari versi",
+                    )
+                )
+                continue
+            recheck = check_message_body(approved_message.body, action_id)
+            if not recheck.ok:
+                skipped.append(_skip(member, SKIP_DRAFT_NOT_SAFE, recheck.reason))
+                continue
+            drafts[member.customer_ref] = NudgeDraft(
+                customer_id=member.customer_ref,
+                action_id=action_id,
+                channel=channel,
+                status=STATUS_GENERATED_DRAFT,
+                body=approved_message.body,
+                approved_by=approved_message.approved_by,
+                reason="Body dari versi pesan yang disetujui manusia.",
+            )
             continue
         draft = generate_nudge(
             member.customer_ref, action_id, channel, member.fact_package
@@ -340,4 +397,5 @@ def run_campaign(
         measurement=uplift.to_dict() if uplift is not None else None,
         measurement_rows=tuple(uplift.measurement_rows()) if uplift is not None else (),
         split=split,
+        message_version_id=approved_message.version_id if approved_message else None,
     )

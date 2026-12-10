@@ -263,10 +263,6 @@ test.describe('Frontend RBAC - empat role', () => {
     await page
       .getByLabel('Target Segmen Pelanggan')
       .selectOption({ index: 1 })
-    await page
-      .getByLabel('Draf Pesan Kampanye (Persetujuan Draf)')
-      .fill('Pesan approval E2E untuk channel simulator.')
-
     const createdResponse = page.waitForResponse(
       (response) =>
         response.url().endsWith('/api/campaigns') &&
@@ -284,21 +280,24 @@ test.describe('Frontend RBAC - empat role', () => {
     const campaignRow = page
       .getByRole('row')
       .filter({ hasText: campaignName })
-    await campaignRow
-      .getByRole('button', { name: 'Ajukan Approval' })
-      .click()
-    await expect(
-      campaignRow.getByRole('button', { name: 'Setujui' }),
-    ).toBeDisabled()
+    // Pemisahan tugas: pembuat hanya menulis versi pesan; pengguna lain menyetujui.
+    await campaignRow.getByRole('button', { name: 'Kelola versi pesan' }).click()
+    await page.getByLabel('Teks versi pesan').fill('Pesan approval E2E untuk channel simulator.')
+    await page.getByRole('button', { name: 'Simpan versi' }).click()
+    await expect(page.getByText('Menunggu persetujuan').first()).toBeVisible()
 
     await page.getByRole('button', { name: 'Keluar' }).click()
     await login(page, accounts.admin)
     await openPage(page, 'Kampanye & Persetujuan')
-    const adminCampaignRow = page
+    const adminRow = page
       .getByRole('row')
       .filter({ hasText: campaignName })
-    await adminCampaignRow.getByRole('button', { name: 'Setujui' }).click()
-    await expect(adminCampaignRow.getByText('Disetujui')).toBeVisible()
+    await adminRow.getByRole('button', { name: 'Kelola versi pesan' }).click()
+    await page.getByRole('button', { name: 'Setujui versi' }).click()
+    await expect(page.getByText('Disetujui').first()).toBeVisible()
+    await adminRow.getByRole('button', { name: 'Ajukan Approval' }).click()
+    await adminRow.getByRole('button', { name: 'Setujui', exact: true }).click()
+    await expect(adminRow.getByText('Disetujui')).toBeVisible()
 
     await openPage(page, 'Pemantauan & Riwayat Aktivitas')
     await page

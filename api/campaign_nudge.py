@@ -11,9 +11,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session
-from starlette.requests import Request
 
-from api.audit import record_audit_event
 from api.customer_prediction import latest_prediction
 from api.database import get_db
 from api.decision_inputs import (
@@ -175,43 +173,3 @@ def preview_campaign_nudge(
     _: User = Depends(require_roles(*MANAGE_ROLES)),
 ) -> dict[str, Any]:
     return build_preview(db, _campaign(db, campaign_id))
-
-
-@router.post("/{campaign_id}/nudge-draft")
-def save_campaign_nudge(
-    campaign_id: DBId,
-    request: Request,
-    db: Session = Depends(get_db),
-    actor: User = Depends(require_roles(*MANAGE_ROLES)),
-) -> dict[str, Any]:
-    campaign = _campaign(db, campaign_id)
-    if campaign.status != "Draft":
-        raise HTTPException(
-            status_code=409, detail="Only draft campaigns can receive a nudge draft"
-        )
-    preview = build_preview(db, campaign)
-    if preview["status"] != STATUS_GENERATED_DRAFT:
-        # Keep the documented string detail; the full blocked preview is
-        # available from /nudge-preview.
-        raise HTTPException(
-            status_code=409,
-            detail=f"Nudge draft blocked: {preview.get('reason') or preview['status']}",
-        )
-    campaign.message_draft = preview["body"]
-    record_audit_event(
-        db,
-        request_id=request.state.request_id,
-        correlation_id=campaign.correlation_id or request.state.correlation_id,
-        event_type="campaign.nudge_drafted",
-        actor_id=actor.id,
-        entity_type="campaign",
-        entity_id=campaign.id,
-        details={
-            "action_id": preview["action_id"],
-            "channel": preview["channel"],
-            "variables_used": sorted(preview["variables_used"]),
-            "generator": preview["generator"],
-        },
-    )
-    db.commit()
-    return {**preview, "saved": True, "campaign_status": campaign.status}
