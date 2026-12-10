@@ -4,7 +4,8 @@ Aturan (FRD FR-NDG-002/003, G-05/G-06):
 - Versi hanya boleh dibuat, diedit, ditolak, atau disetujui saat campaign berstatus Draft.
   Setelah diajukan (PendingApproval) isi pesan terkunci.
 - Setiap body diperiksa ulang: panjang, karakter terlarang, dan Safety Scanner dengan
-  pagu diskon aksi. Gagal = 422 dan tidak ada baris yang dibuat.
+  pagu diskon aksi. Gagal = 409 (aturan konten, bukan validasi skema) dan tidak
+  ada baris yang dibuat.
 - Pemisahan tugas: pembuat versi tidak boleh menyetujui versinya sendiri (409).
 - Hanya versi terbaru yang boleh disetujui. Status hanya berpindah dari GENERATED_DRAFT.
 - Body tidak pernah diubah setelah baris dibuat (dijaga juga oleh trigger PostgreSQL).
@@ -136,7 +137,7 @@ def _insert_version(
     check = check_message_body(body, action_id)
     if not check.ok:
         raise HTTPException(
-            status_code=422,
+            status_code=409,
             detail={
                 "reason": check.reason,
                 "rule_ids": list(check.rule_ids),
@@ -408,7 +409,7 @@ def approve_message_version(
     recheck = check_message_body(row.body, row.action_id)
     if not recheck.ok:
         raise HTTPException(
-            status_code=422,
+            status_code=409,
             detail={"reason": recheck.reason, "rule_ids": list(recheck.rule_ids)},
         )
     row.status = STATUS_APPROVED

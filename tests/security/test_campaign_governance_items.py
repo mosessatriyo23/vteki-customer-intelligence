@@ -192,12 +192,12 @@ def test_version_review_rules(gov):
         campaign_id,
         body="Produk ini terbukti secara klinis dapat menyembuhkan semua penyakit.",
     )
-    assert claim.status_code == 422
+    assert claim.status_code == 409
     assert claim.json()["detail"]["reason"] == "MESSAGE_BLOCKED_BY_GUARDRAIL"
     braces = _version(
         client, cm, campaign_id, body="Halo {first_name}, selamat datang kembali."
     )
-    assert braces.status_code == 422
+    assert braces.status_code == 409
     # Reject needs a reason; edit creates version n+1 and keeps n intact.
     assert (
         client.post(
