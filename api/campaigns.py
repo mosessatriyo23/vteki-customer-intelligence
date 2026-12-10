@@ -21,6 +21,27 @@ from api.validation import DBId
 
 router = APIRouter(prefix="/campaigns", tags=["campaign builder"])
 
+# Channel simulator whitelist (NFR-10). Must match worker/pipeline (*_sim).
+SIMULATED_CHANNELS = ("email_sim", "push_sim", "sms_sim")
+
+
+def require_separate_approver(campaign: Campaign, actor: User) -> None:
+    """Separation of duties: the creator may not approve their own campaign.
+
+    Fail-closed: a campaign without a recorded creator cannot be approved,
+    because SoD cannot be proven.
+    """
+    if campaign.created_by is None:
+        raise HTTPException(
+            status_code=409,
+            detail="Pembuat kampanye tidak tercatat; persetujuan tidak dapat diverifikasi",
+        )
+    if campaign.created_by == actor.id:
+        raise HTTPException(
+            status_code=409,
+            detail="Pembuat kampanye tidak boleh menyetujui kampanyenya sendiri",
+        )
+
 
 class CampaignResponse(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -64,6 +85,13 @@ class CampaignCreate(BaseModel):
             raise ValueError("ab_test_ratio must be an integer, not a boolean")
         if isinstance(value, float) and value.is_integer():
             return int(value)
+        return value
+
+    @field_validator("channel")
+    @classmethod
+    def channel_must_be_simulated(cls, value: str) -> str:
+        if value not in SIMULATED_CHANNELS:
+            raise ValueError("channel must be one of: " + ", ".join(SIMULATED_CHANNELS))
         return value
 
     @field_validator("nba_decision_id", mode="before")
@@ -293,6 +321,7 @@ def approve_campaign(
         raise HTTPException(status_code=404, detail="Campaign not found")
     if campaign.status != "PendingApproval":
         raise HTTPException(status_code=409, detail="Campaign is not awaiting approval")
+    require_separate_approver(campaign, actor)
     campaign.status = "Approved"
     campaign.approved_by = actor.id
     campaign.approved_at = datetime.now(timezone.utc)

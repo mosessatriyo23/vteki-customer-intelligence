@@ -675,6 +675,9 @@ function clvTierLabel(prediction: ApiLatestPrediction | null | undefined): strin
   return `${prediction.clv_tier_frd}${amount}`
 }
 
+// Channel simulator whitelist; must match api/campaigns.py SIMULATED_CHANNELS.
+type SimulatedChannel = 'email_sim' | 'push_sim' | 'sms_sim'
+
 const NUDGE_REASON_LABELS: Record<string, string> = {
   NO_NBA_DECISION: 'Kampanye tidak berasal dari rekomendasi NBA; draf personal butuh satu pelanggan target dari NBA.',
   NO_PROMOTION_ACTION: 'Aksi NBA ini tidak memiliki template pesan otomatis.',
@@ -979,17 +982,16 @@ function App() {
   async function saveCampaign(
     name: string,
     segment: string,
-    channel: string,
+    channel: SimulatedChannel,
     messageDraft: string,
     nbaDecisionId: number | null,
   ) {
     if (!token) return
     try {
-      const simulatorChannel = `${channel.toLowerCase().replace(/[^a-z]+/g, '_').replace(/^_|_$/g, '')}_sim`
       await api.createCampaign(token, {
         name,
         target_segment: segment,
-        channel: simulatorChannel,
+        channel,
         message_draft: messageDraft,
         nba_decision_id: nbaDecisionId,
       })
@@ -5301,7 +5303,7 @@ function CampaignBuilder({
   decisions: Decision[]
   presetDecisionId: number | null
   onClose: () => void
-  onSave: (name: string, segment: string, channel: string, draft: string, nbaDecisionId: number | null) => void
+  onSave: (name: string, segment: string, channel: SimulatedChannel, draft: string, nbaDecisionId: number | null) => void
 }) {
   const availableDecisions = decisions.filter(
     (decision) =>
@@ -5315,7 +5317,7 @@ function CampaignBuilder({
   const [name, setName] = useState('')
   const [segment, setSegment] = useState(initialCustomer?.segment ?? segments[0] ?? '')
   const [nbaDecisionId, setNbaDecisionId] = useState(initialDecision ? String(initialDecision.apiId) : '')
-  const [channel, setChannel] = useState('WhatsApp')
+  const [channel, setChannel] = useState<SimulatedChannel>('email_sim')
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
 
@@ -5418,11 +5420,10 @@ function CampaignBuilder({
 
               <label className="field-label">
                 Channel Delivery (Channel Simulator)
-                <select value={channel} onChange={(e) => setChannel(e.target.value)}>
-                  <option>WhatsApp</option>
-                  <option>Email</option>
-                  <option>In-app</option>
-                  <option>SMS</option>
+                <select value={channel} onChange={(e) => setChannel(e.target.value as SimulatedChannel)}>
+                  <option value="email_sim">Email (email_sim)</option>
+                  <option value="push_sim">Push (push_sim)</option>
+                  <option value="sms_sim">SMS (sms_sim)</option>
                 </select>
               </label>
 

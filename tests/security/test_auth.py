@@ -543,7 +543,10 @@ def test_campaign_launch_enqueues_simulated_batch_job(client: TestClient, monkey
         ).status_code
         == 403
     )
-    approved = client.post(f"/campaigns/{campaign_id}/approve", headers=headers)
+    # Separation of duties on campaign approval: creator may not approve.
+    self_approval = client.post(f"/campaigns/{campaign_id}/approve", headers=headers)
+    assert self_approval.status_code == 409
+    approved = client.post(f"/campaigns/{campaign_id}/approve", headers=admin_headers)
     assert approved.status_code == 200
     assert approved.json()["status"] == "Approved"
     launched = client.post(f"/campaigns/{campaign_id}/launch", headers=headers)
