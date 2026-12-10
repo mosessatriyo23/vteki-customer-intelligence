@@ -40,6 +40,7 @@ import { GovernancePage, type GovernanceTab } from './components/GovernancePage'
 import { GoldenConsentSection } from './GoldenConsentSection'
 import { NudgeVersionsPanel } from './components/NudgeVersionsPanel'
 import { SourceRevenueForecastPanel } from './components/SourceRevenueForecast'
+import { ForecastRunsPanel } from './components/ForecastRunsPanel'
 import { describeAuditEvent, formatActualTimestamp } from './auditDescriptions'
 import type {
   ApiCampaign,
@@ -1734,6 +1735,7 @@ function Dashboard({
         </div>
       </section>
       <SourceRevenueForecastPanel token={sessionToken} canRead={canReadForecast} onSessionExpired={onSessionExpired} />
+      <ForecastRunsPanel token={sessionToken} canRun={canReadForecast} />
 
       <section className="metric-grid" aria-label="Ringkasan data">
         <Metric

@@ -1073,6 +1073,26 @@ class BusinessEventHistory(Base):
     payload: Mapped[dict] = mapped_column(JSON, nullable=False)
 
 
+class ForecastRun(Base):
+    """Forecast revenue yang disimpan utuh (append-only, FR-FCT-001)."""
+
+    __tablename__ = "forecast_runs"
+    __table_args__ = {"schema": "msr"}
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    forecast_id: Mapped[str] = mapped_column(String(64), index=True)
+    source_batch_id: Mapped[str] = mapped_column(String(64), index=True)
+    horizon_months: Mapped[int] = mapped_column(Integer)
+    method_version: Mapped[str] = mapped_column(String(64))
+    result: Mapped[dict] = mapped_column(JSON)
+    created_by: Mapped[int] = mapped_column(Integer)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        default=lambda: datetime.now(timezone.utc),
+        nullable=False,
+    )
+
+
 # Register the source tables before callers build Base.metadata (including the
 # SQLite API fixtures) so foreign keys declared above resolve consistently.
 from services.data.ingestion import source_tables as _source_tables  # noqa: E402,F401

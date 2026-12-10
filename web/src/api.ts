@@ -317,6 +317,23 @@ function goldenParams(identityStatus?: string): URLSearchParams {
   return params
 }
 
+export type ApiForecastRun = {
+  run_id: number
+  forecast_id: string
+  created_at: string
+  result: {
+    segments: {
+      status: string
+      basis: string
+      items: Array<{ segment: string; status: string; observed_total: number; projections?: Array<{ point_forecast: number }> }>
+      unmapped_revenue: number
+      no_snapshot_revenue: number
+      reconciliation: { matches_company_total: boolean }
+    }
+    scenario: null | { label: string; status: string; reason?: string; note?: string; projection?: { incremental_total: number } }
+  }
+}
+
 export const api = {
   login: (email: string, password: string) => request<{ access_token: string; token_type: string; expires_in: number; user?: ApiUser }>('/auth/login', null, { method: 'POST', body: JSON.stringify({ email, password }) }),
   me: (token: string) => request<ApiUser>('/auth/me', token),
@@ -409,6 +426,8 @@ export const api = {
     const params = new URLSearchParams({ source_batch_id: GENERATOR_BATCH_ID, horizon_months: String(horizonMonths) })
     return request<unknown>(`/forecasts/revenue?${params.toString()}`, token)
   },
+  listForecastRuns: (token: string) => request<{ empty: boolean; runs: Array<{ run_id: number; forecast_id: string; created_at: string; has_scenario: boolean }> }>('/forecasts/revenue/runs', token),
+  createForecastRun: (token: string, payload: { source_batch_id: string; horizon_months: number; planned_audience_size?: number; assumed_incremental_revenue_per_customer?: number }) => request<ApiForecastRun>('/forecasts/revenue/runs', token, { method: 'POST', body: JSON.stringify(payload) }),
   reconstruct: (token: string, correlationId: string) => request<Record<string, unknown>>(`/governance/reconstruct/${encodeURIComponent(correlationId)}`, token),
 }
 
