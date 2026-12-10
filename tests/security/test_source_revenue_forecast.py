@@ -445,8 +445,10 @@ def test_forecast_run_is_persisted_and_audited(api, dataset):
         json={
             "source_batch_id": batch,
             "horizon_months": 2,
-            "planned_audience_size": 10,
-            "assumed_incremental_revenue_per_customer": 1000,
+            "scenario": {
+                "planned_audience_size": 10,
+                "assumed_incremental_revenue_per_customer": 1000,
+            },
         },
     )
     assert response.status_code == 201, response.text

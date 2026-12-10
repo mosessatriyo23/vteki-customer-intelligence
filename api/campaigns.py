@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from typing import Literal, get_args
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -24,7 +25,8 @@ from api.validation import DBId
 router = APIRouter(prefix="/campaigns", tags=["campaign builder"])
 
 # Channel simulator whitelist (NFR-10). Must match worker/pipeline (*_sim).
-SIMULATED_CHANNELS = ("email_sim", "push_sim", "sms_sim")
+SimulatedChannel = Literal["email_sim", "push_sim", "sms_sim"]
+SIMULATED_CHANNELS: tuple[str, ...] = get_args(SimulatedChannel)
 
 
 def require_separate_approver(campaign: Campaign, actor: User) -> None:
@@ -69,13 +71,12 @@ class CampaignResponse(BaseModel):
 class CampaignCreate(BaseModel):
     name: str = Field(min_length=3, max_length=128, pattern=r"^[^\x00]*$")
     target_segment: str = Field(min_length=2, max_length=64, pattern=r"^[^\x00]*$")
-    channel: str = Field(
-        min_length=2, max_length=32, pattern=r"^[^\x00]*$"
-    )  # email_sim, sms_sim, push_sim
+    # Channel simulator whitelist, expressed in the schema (NFR-10).
+    channel: SimulatedChannel
     ab_test_ratio: int = Field(default=50, ge=0, le=100, strict=True)
-    # Free-text drafts are no longer accepted. Message text is created as a
-    # version (api/campaign_message_versions.py) and approved per version.
-    message_draft: str | None = Field(default=None, max_length=2000)
+    # Free-text drafts are no longer accepted (only null). Message text is created
+    # as a version (api/campaign_message_versions.py) and approved per version.
+    message_draft: None = None
     nba_decision_id: int | None = Field(
         default=None, ge=1, le=2_147_483_647, strict=True
     )
@@ -88,22 +89,6 @@ class CampaignCreate(BaseModel):
         if isinstance(value, float) and value.is_integer():
             return int(value)
         return value
-
-    @field_validator("channel")
-    @classmethod
-    def channel_must_be_simulated(cls, value: str) -> str:
-        if value not in SIMULATED_CHANNELS:
-            raise ValueError("channel must be one of: " + ", ".join(SIMULATED_CHANNELS))
-        return value
-
-    @field_validator("message_draft")
-    @classmethod
-    def message_draft_not_accepted(cls, value: str | None) -> str | None:
-        if value is not None:
-            raise ValueError(
-                "message_draft is no longer accepted; create a message version instead"
-            )
-        return None
 
     @field_validator("nba_decision_id", mode="before")
     @classmethod

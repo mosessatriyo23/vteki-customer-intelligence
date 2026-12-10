@@ -103,7 +103,7 @@ def test_scenario_inputs_must_come_together(client):
     test_client, headers = client
     response = test_client.post(
         "/forecasts/revenue/runs",
-        json={"source_batch_id": BATCH, "planned_audience_size": 500},
+        json={"source_batch_id": BATCH, "scenario": {"planned_audience_size": 500}},
         headers=headers["analyst"],
     )
     assert response.status_code == 422

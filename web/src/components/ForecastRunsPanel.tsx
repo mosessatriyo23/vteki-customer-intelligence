@@ -31,8 +31,10 @@ export function ForecastRunsPanel({ token, canRun }: { token: string; canRun: bo
         horizon_months: horizon,
         ...(scenarioGiven
           ? {
-              planned_audience_size: Number(audience),
-              assumed_incremental_revenue_per_customer: Number(incrementalRpc),
+              scenario: {
+                planned_audience_size: Number(audience),
+                assumed_incremental_revenue_per_customer: Number(incrementalRpc),
+              },
             }
           : {}),
       }

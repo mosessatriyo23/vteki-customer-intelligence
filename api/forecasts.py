@@ -1,7 +1,7 @@
 """Revenue forecasting endpoints (Iterasi 2 + Item #8). Proyeksi hanya asumsi sampai outcome ada."""
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from api.audit import record_audit_event
@@ -18,26 +18,19 @@ READ_ROLES = ("admin", "analyst", "campaign_manager", "operator")
 SOURCE_FORECAST_ROLES = ("admin", "analyst", "campaign_manager")
 
 
+class ScenarioIn(BaseModel):
+    """Both inputs are required together; expressed in the schema, not a validator."""
+
+    planned_audience_size: int = Field(ge=0, le=10_000_000)
+    assumed_incremental_revenue_per_customer: float = Field(
+        ge=0, le=10_000_000, allow_inf_nan=False
+    )
+
+
 class ForecastRunIn(BaseModel):
     source_batch_id: str = Field(pattern=r"^[a-f0-9]{64}$")
     horizon_months: int = Field(default=3, ge=1, le=3)
-    planned_audience_size: int | None = Field(default=None, ge=0, le=10_000_000)
-    assumed_incremental_revenue_per_customer: float | None = Field(
-        default=None, ge=0, le=10_000_000, allow_inf_nan=False
-    )
-
-    @model_validator(mode="after")
-    def scenario_inputs_come_together(self) -> "ForecastRunIn":
-        given = (
-            self.planned_audience_size is not None,
-            self.assumed_incremental_revenue_per_customer is not None,
-        )
-        if any(given) and not all(given):
-            raise ValueError(
-                "Skenario membutuhkan planned_audience_size dan "
-                "assumed_incremental_revenue_per_customer sekaligus"
-            )
-        return self
+    scenario: ScenarioIn | None = None
 
 
 def build_forecast_response(*, computed_measurements: int) -> dict:
@@ -89,7 +82,7 @@ def create_source_forecast_run(
         raise HTTPException(error.status_code, error.detail) from None
 
     scenario = None
-    if payload.planned_audience_size is not None:
+    if payload.scenario is not None:
         complete_history = [
             float(row["revenue"])
             for row in forecast["monthly_history"]
@@ -98,9 +91,9 @@ def create_source_forecast_run(
         scenario = build_scenario(
             monthly_history=complete_history,
             horizon_months=payload.horizon_months,
-            planned_audience_size=payload.planned_audience_size,
+            planned_audience_size=payload.scenario.planned_audience_size,
             assumed_incremental_revenue_per_customer=(
-                payload.assumed_incremental_revenue_per_customer or 0.0
+                payload.scenario.assumed_incremental_revenue_per_customer
             ),
         )
 
