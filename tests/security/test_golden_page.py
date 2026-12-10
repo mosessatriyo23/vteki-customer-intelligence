@@ -109,12 +109,13 @@ def headers(client, role="admin"):
     return {"Authorization": f"Bearer {login.json()['access_token']}"}
 
 
-def add_identity(db, golden_id):
+def add_identity(db, golden_id, status="PROVISIONAL"):
     db.add(
         GoldenCustomer(
             golden_customer_id=golden_id,
             first_source_batch_id="batch-a",
             anchor_source_id=golden_id,
+            status=status,
         )
     )
     db.flush()

@@ -459,6 +459,20 @@ jobs:
                   ).fetchone()[0]:
                       raise SystemExit(f"FAILED: vteki_api has table-wide SELECT on {table}")
                   print(f"PASS: vteki_api column-scoped NBA read on {table}")
+              # Customer 360 consent (api/golden_consent.py CONSENT_C360_COLUMNS).
+              for column in (
+                  "source_consent_id", "source_customer_ref", "purpose",
+                  "channel_code", "state", "captured_at", "expires_at",
+                  "source_batch_id",
+              ):
+                  if not connection.execute(
+                      "SELECT has_column_privilege('vteki_api', %s, %s, 'SELECT')",
+                      ("source.consent_events", column),
+                  ).fetchone()[0]:
+                      raise SystemExit(
+                          f"FAILED: vteki_api SELECT source.consent_events.{column}"
+                      )
+              print("PASS: vteki_api column-scoped C360 consent read")
               for table, column in (
                   ("source.crm_customers", "phone_raw"),
                   ("source.crm_customers", "email_raw"),

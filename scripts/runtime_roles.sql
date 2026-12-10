@@ -146,6 +146,12 @@ GRANT SELECT (item_code, item_type, category, availability_flag, status)
 GRANT SELECT (branch_code, branch_name)
     ON source.branches TO vteki_api_runtime;
 
+-- Customer 360 consent view (api/golden_consent.py CONSENT_C360_COLUMNS): the
+-- columns above plus the batch id, used to scope consent rows to the batch in
+-- which the source ID was mapped to the Golden customer. Not PII.
+GRANT SELECT (source_batch_id)
+    ON source.consent_events TO vteki_api_runtime;
+
 -- Worker schema access for campaign execution and Moses score reads.
 GRANT USAGE ON SCHEMA core, act, gov, ml, msr, stg TO vteki_worker_runtime;
 

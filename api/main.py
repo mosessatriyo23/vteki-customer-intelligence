@@ -26,6 +26,7 @@ from api.database import engine
 from api.decisions import router as decisions_router
 from api.diagnostics import SafeExceptionMiddleware
 from api.forecasts import router as forecasts_router
+from api.golden_consent import router as golden_consent_router
 from api.golden_customers import router as golden_customers_router
 from api.governance import router as governance_router
 from api.identity_reviews import router as identity_reviews_router
@@ -155,6 +156,7 @@ app.include_router(customers_router)
 app.include_router(campaigns_router)
 app.include_router(campaign_nudge_router)
 app.include_router(campaign_message_versions_router)
+app.include_router(golden_consent_router)
 app.include_router(audit_router)
 app.include_router(identity_reviews_router)
 app.include_router(decisions_router)

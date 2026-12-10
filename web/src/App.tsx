@@ -37,6 +37,7 @@ import { api, ApiError, getStoredToken, storeToken } from './api'
 import { GENERATOR_BATCH_ID } from './generatorDataset'
 import { GoldenSnapshotsPanel } from './GoldenSnapshotsPanel'
 import { GovernancePage, type GovernanceTab } from './components/GovernancePage'
+import { GoldenConsentSection } from './GoldenConsentSection'
 import { NudgeVersionsPanel } from './components/NudgeVersionsPanel'
 import { SourceRevenueForecastPanel } from './components/SourceRevenueForecast'
 import { describeAuditEvent, formatActualTimestamp } from './auditDescriptions'
@@ -3145,7 +3146,10 @@ function CustomerProfile({
 
         <div className="profile-section-title">SKOR MODEL: CHURN, PROPENSITY, CLV</div>
         {customer.goldenCustomerId ? (
-          <PredictionSection prediction={prediction} />
+          <>
+            <PredictionSection prediction={prediction} />
+            {activeGolden && <GoldenConsentSection goldenId={activeGolden.golden_customer_id} />}
+          </>
         ) : (
           <div className="profile-meta-list prediction-section" style={{ marginBottom: 12 }}>
             <span className="muted-inline">Belum diskor: Golden ID belum terhubung, skor model tidak dapat dicocokkan.</span>

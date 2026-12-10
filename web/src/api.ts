@@ -371,6 +371,7 @@ export const api = {
   saveCampaignNudge: (token: string, id: number) => request<ApiNudgePreview>(`/campaigns/${id}/nudge-draft`, token, { method: 'POST' }),
   customerProvenance: (token: string, id: number) => request<Record<string, unknown>>(`/customers/${id}/provenance`, token),
   campaigns: (token: string) => request<ApiCampaign[]>('/campaigns', token),
+  goldenConsent: (token: string, goldenId: string) => request<ApiGoldenConsent>(`/customers/golden/${encodeURIComponent(goldenId)}/consent`, token),
   campaignMessageVersions: (token: string, id: number) => request<ApiMessageVersion[]>(`/campaigns/${id}/message-versions`, token),
   createManualMessageVersion: (token: string, id: number, body: string) => request<ApiMessageVersion>(`/campaigns/${id}/message-versions`, token, { method: 'POST', body: JSON.stringify({ body }) }),
   editMessageVersion: (token: string, id: number, versionId: number, body: string) => request<ApiMessageVersion>(`/campaigns/${id}/message-versions/${versionId}/edit`, token, { method: 'POST', body: JSON.stringify({ body }) }),
@@ -428,4 +429,22 @@ export type ApiMessageVersion = {
   reviewed_by: number | null
   reviewed_at: string | null
   review_reason: string | null
+}
+
+// Customer 360 consent (api/golden_consent.py): fail-closed, scoped to the mapping batch.
+export type ApiGoldenConsent = {
+  status: 'AVAILABLE' | 'NO_CONSENT_RECORD' | 'UNAVAILABLE'
+  evaluated_at: string
+  read_mode: string
+  fail_closed: boolean
+  ignored_future_records: number
+  channels: Array<{
+    purpose: string
+    channel_code: string
+    effective_state: 'OPT_IN' | 'OPT_OUT' | 'EXPIRED' | 'UNKNOWN' | 'NO_RECORD'
+    allows_commercial_contact: boolean
+    latest_recorded_state: string | null
+    captured_at: string | null
+    expires_at: string | null
+  }>
 }
