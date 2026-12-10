@@ -276,4 +276,39 @@ test.describe('Revenue forecast panel (mock-only, values from generator ZIP)', (
       expect(overflow).toBe(false)
     }
   })
+
+  test('preserves valid forecast data when manual refresh fails with HTTP 504 and recovers on retry', async ({ page }) => {
+    let failForecast = false
+    await page.route('**/api/**', (route) => {
+      const url = new URL(route.request().url())
+      const json = (body: unknown, status = 200) =>
+        route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+      if (url.pathname === '/api/auth/me') {
+        return json({ id: 1, email: 'analyst@example.com', roles: ['analyst'] })
+      }
+      if (url.pathname === '/api/forecasts/revenue') {
+        if (failForecast) return json({ detail: 'Gateway timeout' }, 504)
+        return json(forecast)
+      }
+      return json(standardMockResponse(url.pathname, url.searchParams, pkg) ?? [])
+    })
+    await page.addInitScript(() => window.localStorage.setItem('vteki.access-token', 'token-stale-preserve'))
+    await page.goto('/')
+
+    const region = panel(page)
+    const trendChart = region.getByRole('img', { name: /Grafik tren pendapatan aktual dibandingkan proyeksi baseline/ })
+    await expect(trendChart).toBeVisible()
+
+    // Trigger refresh that fails with HTTP 504; previously valid chart must remain visible
+    failForecast = true
+    await region.getByRole('button', { name: 'Muat ulang' }).click()
+    await expect(region.getByRole('alert')).toContainText(/HTTP 504|Gateway timeout/i)
+    await expect(trendChart).toBeVisible()
+
+    // Retry recovers and clears alert
+    failForecast = false
+    await region.getByRole('button', { name: 'Coba Lagi Proyeksi' }).click()
+    await expect(region.getByRole('alert')).toHaveCount(0)
+    await expect(trendChart).toBeVisible()
+  })
 })

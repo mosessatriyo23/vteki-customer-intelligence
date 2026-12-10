@@ -232,4 +232,50 @@ test.describe('Partial data loading, HTTP 500 graceful degradation, and per-sect
     expect(counts['/api/customers/golden']).toBe(goldenBefore)
     expect(counts['/api/forecasts']).toBe(forecastsBefore)
   })
+
+  test('wave 3 requests (reviews, models) do not start before wave 1 (customers, golden) settles', async ({ page }) => {
+    let wave1Resolved = false
+    let wave3StartedBeforeWave1Settled = false
+
+    await page.route('**/api/**', async (route) => {
+      const url = new URL(route.request().url())
+      const p = url.pathname
+      const json = (body: unknown, status = 200) =>
+        route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) })
+      if (p === '/api/auth/me') return json({ id: 1, email: 'admin@example.com', roles: ['admin'] })
+      if (p === '/api/customers' || p === '/api/customers/golden') {
+        await new Promise((r) => setTimeout(r, 80))
+        wave1Resolved = true
+        return json(standardMockResponse(p, url.searchParams, pkg) ?? [])
+      }
+      if (p === '/api/governance/identity-reviews' || p === '/api/model-predictions/runs') {
+        if (!wave1Resolved) wave3StartedBeforeWave1Settled = true
+        return json(standardMockResponse(p, url.searchParams, pkg) ?? [])
+      }
+      return json(standardMockResponse(p, url.searchParams, pkg) ?? [])
+    })
+
+    await page.addInitScript(() => window.localStorage.setItem('vteki.access-token', 'token-wave-order'))
+    await page.goto('/')
+    await expect(page.getByRole('region', { name: 'Proyeksi pendapatan', exact: true })).toBeVisible()
+    await expect.poll(() => wave1Resolved).toBe(true)
+    expect(wave3StartedBeforeWave1Settled).toBe(false)
+  })
+
+  test('HTTP 504 server timeout on /monitoring/metrics degrades independently and recovers on retry', async ({ page }) => {
+    let failMetrics = true
+    await openWithOverrides(page, {
+      '/api/monitoring/metrics': () => (failMetrics ? { status: 504, body: { detail: 'Gateway timeout' } } : null),
+    })
+
+    const alert = page.locator('.api-alert')
+    await expect(alert).toBeVisible()
+    await expect(alert).toContainText('ringkasan monitoring')
+    await expect(alert).not.toContainText('ringkasan dashboard')
+    await expect(alert).not.toContainText('ringkasan proyeksi')
+
+    failMetrics = false
+    await page.getByRole('button', { name: 'Coba Lagi Ringkasan Monitoring' }).click()
+    await expect(alert).toHaveCount(0)
+  })
 })

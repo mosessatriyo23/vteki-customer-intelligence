@@ -908,18 +908,9 @@ function App() {
       return next
     })
     setReviewsError('')
-    const reviewRequest = canLoadReviews
-      ? api.reviews(sessionToken).catch((err: unknown) => {
-          setReviewsError(err instanceof Error ? err.message : 'Gagal memuat antrean cek kecocokan identitas.')
-          throw err
-        })
-      : Promise.resolve([] as Awaited<ReturnType<typeof api.reviews>>)
-    const modelRunsRequest = canLoadModels
-      ? api.modelPredictionRuns(sessionToken)
-      : Promise.resolve([] as ApiModelPredictionRun[])
-
-    // Resiliensi: muat dalam 3 gelombang kecil (maks 2-3 request paralel) untuk
-    // mencegah pool starvation pada DB_POOL_SIZE=1 serverless saat cold start.
+    // Resiliensi: muat dalam gelombang berurutan (maks 2-3 request paralel per gelombang)
+    // agar tidak menimbulkan burst/pool starvation pada DB_POOL_SIZE=1 serverless.
+    // Jangan memulai promise gelombang berikutnya sebelum gelombang sebelumnya selesai.
     const wave1 = await Promise.allSettled([
       api.customers(sessionToken, { limit: 100 }),
       api.goldenCustomers(sessionToken, { limit: 200 }),
@@ -930,8 +921,15 @@ function App() {
       api.decisions(sessionToken),
     ])
     const wave3 = await Promise.allSettled([
-      reviewRequest,
-      modelRunsRequest,
+      canLoadReviews
+        ? api.reviews(sessionToken).catch((err: unknown) => {
+            setReviewsError(err instanceof Error ? err.message : 'Gagal memuat antrean cek kecocokan identitas.')
+            throw err
+          })
+        : Promise.resolve([] as Awaited<ReturnType<typeof api.reviews>>),
+      canLoadModels
+        ? api.modelPredictionRuns(sessionToken)
+        : Promise.resolve([] as ApiModelPredictionRun[]),
     ])
     const settled = [
       wave1[0],
@@ -1033,6 +1031,51 @@ function App() {
       (effectiveGolden[0] ? mapGoldenSnapshotToCustomer(effectiveGolden[0], 0) : null)
 
     setSelectedCustomer(activeCustomer)
+    if (settled[2].status === 'fulfilled') setCampaigns(campaignData.map(mapCampaign))
+    if (settled[3].status === 'fulfilled') setReviews(reviewData.map(mapReview))
+    if (settled[4].status === 'fulfilled') setDecisions(decisionData.map(mapDecision))
+    if (settled[5].status === 'fulfilled') setMonitoringData(monitoring)
+    // Endpoint ringkasan dimuat bertahap (Wave 4 lalu Wave 5) agar decisionsSummary
+    // dan monitoringMetrics tidak berebut koneksi pool secara bersamaan.
+    const wave4 = await Promise.allSettled([
+      api.decisionsSummary(sessionToken),
+    ])
+    const wave5 = await Promise.allSettled([
+      api.monitoringMetrics(sessionToken),
+      api.forecasts(sessionToken),
+    ])
+    const summaryResults = [wave4[0], wave5[0], wave5[1]] as const
+    if (
+      summaryResults.some(
+        (res) => res.status === 'rejected' && res.reason instanceof ApiError && res.reason.status === 401,
+      )
+    ) {
+      expireSession(sessionToken)
+      return
+    }
+    if (wave4[0].status === 'fulfilled') setDecisionSummary(wave4[0].value)
+    if (wave5[0].status === 'fulfilled') setMonitoringMetrics(wave5[0].value)
+    if (wave5[1].status === 'fulfilled') setForecast(wave5[1].value)
+
+    const summaryKeys: WorkspaceSectionKey[] = [
+      'decisionsSummary',
+      'monitoringMetrics',
+      'forecastSummary',
+    ]
+    const finalStates: Record<WorkspaceSectionKey, SectionLoadState> = { ...nextStates }
+    summaryResults.forEach((result, idx) => {
+      const key = summaryKeys[idx]
+      if (result.status === 'fulfilled') {
+        finalStates[key] = { status: 'success' }
+      } else {
+        finalStates[key] = { status: 'error', ...classifySectionError(result.reason) }
+      }
+    })
+    setSectionStates(finalStates)
+    setApiError(formatWorkspaceBanner(finalStates, activeKeys))
+
+    // Muat provenance setelah gelombang ringkasan selesai agar tidak mengganggu
+    // koneksi pool pada Wave 4-5.
     if (activeCustomer && activeCustomer.apiId > 0) {
       const reqId = ++provenanceRequestRef.current
       void api
@@ -1070,46 +1113,6 @@ function App() {
     } else {
       setProvenance(null)
     }
-    if (settled[2].status === 'fulfilled') setCampaigns(campaignData.map(mapCampaign))
-    if (settled[3].status === 'fulfilled') setReviews(reviewData.map(mapReview))
-    if (settled[4].status === 'fulfilled') setDecisions(decisionData.map(mapDecision))
-    if (settled[5].status === 'fulfilled') setMonitoringData(monitoring)
-    // Endpoint ringkasan dimuat bertahap (Wave 4 & 5) dengan status & retry independen
-    // agar kegagalan satu ringkasan melaporkan bagian persisnya tanpa menimpa data valid.
-    const wave4 = await Promise.allSettled([
-      api.decisionsSummary(sessionToken),
-      api.monitoringMetrics(sessionToken),
-    ])
-    const wave5 = await Promise.allSettled([api.forecasts(sessionToken)])
-    const summaryResults = [wave4[0], wave4[1], wave5[0]] as const
-    if (
-      summaryResults.some(
-        (res) => res.status === 'rejected' && res.reason instanceof ApiError && res.reason.status === 401,
-      )
-    ) {
-      expireSession(sessionToken)
-      return
-    }
-    if (wave4[0].status === 'fulfilled') setDecisionSummary(wave4[0].value)
-    if (wave4[1].status === 'fulfilled') setMonitoringMetrics(wave4[1].value)
-    if (wave5[0].status === 'fulfilled') setForecast(wave5[0].value)
-
-    const summaryKeys: WorkspaceSectionKey[] = [
-      'decisionsSummary',
-      'monitoringMetrics',
-      'forecastSummary',
-    ]
-    const finalStates: Record<WorkspaceSectionKey, SectionLoadState> = { ...nextStates }
-    summaryResults.forEach((result, idx) => {
-      const key = summaryKeys[idx]
-      if (result.status === 'fulfilled') {
-        finalStates[key] = { status: 'success' }
-      } else {
-        finalStates[key] = { status: 'error', ...classifySectionError(result.reason) }
-      }
-    })
-    setSectionStates(finalStates)
-    setApiError(formatWorkspaceBanner(finalStates, activeKeys))
   }
 
   async function retryWorkspaceSection(key: WorkspaceSectionKey) {

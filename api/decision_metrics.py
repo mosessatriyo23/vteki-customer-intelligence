@@ -10,6 +10,7 @@ import math
 from collections import Counter
 from typing import Any, Iterable, Sequence
 
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
@@ -88,22 +89,29 @@ def aggregate_decisions(decisions: Sequence[NBADecision]) -> dict[str, Any]:
 
 
 def aggregate_score_records(
-    rows: Iterable[tuple[ModelPredictionRecord, ModelPredictionRun]],
+    rows: Iterable[Any],
 ) -> dict[str, Any]:
     """Ringkasan skor churn dari run yang sudah diberi izin pakai (usage_approved)."""
     records = 0
     high_risk = 0
     clv_values: list[float] = []
     simulated = 0
-    for record, run in rows:
+    for row in rows:
+        if len(row) == 3:
+            band, source_raw, manifest_raw = row
+        else:
+            record, run = row
+            band = record.band
+            source_raw = record.source_record
+            manifest_raw = run.manifest
         records += 1
-        if record.band in HIGH_RISK_BANDS:
+        if band in HIGH_RISK_BANDS:
             high_risk += 1
-        source = record.source_record if isinstance(record.source_record, dict) else {}
+        source = source_raw if isinstance(source_raw, dict) else {}
         clv = _finite_number(source.get("clv_amount"))
         if clv is not None:
             clv_values.append(clv)
-        manifest = run.manifest if isinstance(run.manifest, dict) else {}
+        manifest = manifest_raw if isinstance(manifest_raw, dict) else {}
         if manifest.get("is_simulated") is True or source.get("is_simulated") is True:
             simulated += 1
     return {
@@ -121,20 +129,24 @@ def aggregate_score_records(
 def load_approved_score_overview(db: Session) -> dict[str, Any]:
     try:
         with db.begin_nested():
-            rows = (
-                db.query(ModelPredictionRecord, ModelPredictionRun)
+            stmt = (
+                select(
+                    ModelPredictionRecord.band,
+                    ModelPredictionRecord.source_record,
+                    ModelPredictionRun.manifest,
+                )
                 .join(
                     ModelPredictionRun,
                     ModelPredictionRun.id == ModelPredictionRecord.run_id,
                 )
-                .filter(
+                .where(
                     ModelPredictionRun.usage_approved.is_(True),
                     ModelPredictionRun.prediction_type == "CHURN",
                 )
                 .order_by(ModelPredictionRecord.id.desc())
                 .limit(SCORE_WINDOW_LIMIT)
-                .all()
             )
+            rows = db.execute(stmt).all()
     except SQLAlchemyError:
         return {
             "records": 0,
@@ -147,15 +159,19 @@ def load_approved_score_overview(db: Session) -> dict[str, Any]:
     return aggregate_score_records(rows)
 
 
-def load_recent_decisions(db: Session) -> list[NBADecision]:
-    return (
-        db.query(NBADecision)
+def load_recent_decisions(db: Session) -> Sequence[Any]:
+    stmt = (
+        select(
+            NBADecision.status,
+            NBADecision.recommended_action,
+            NBADecision.rationale,
+        )
         .join(Customer, Customer.id == NBADecision.customer_id)
-        .filter(Customer.is_demo.is_(False))
+        .where(Customer.is_demo.is_(False))
         .order_by(NBADecision.id.desc())
         .limit(DECISION_WINDOW_LIMIT)
-        .all()
     )
+    return db.execute(stmt).all()
 
 
 def summarize_for_api(db: Session) -> dict[str, Any]:

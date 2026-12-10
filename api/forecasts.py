@@ -2,6 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from api.audit import record_audit_event
@@ -142,20 +143,32 @@ def list_source_forecast_runs(
     db: Session = Depends(get_db),
     _: User = Depends(require_roles(*SOURCE_FORECAST_ROLES)),
 ) -> dict:
-    runs = db.query(ForecastRun).order_by(ForecastRun.id.desc()).limit(limit).all()
+    rows = db.execute(
+        select(
+            ForecastRun.id,
+            ForecastRun.forecast_id,
+            ForecastRun.source_batch_id,
+            ForecastRun.horizon_months,
+            ForecastRun.method_version,
+            ForecastRun.created_at,
+            ForecastRun.result["scenario"].label("scenario_value"),
+        )
+        .order_by(ForecastRun.id.desc())
+        .limit(limit)
+    ).all()
     return {
-        "empty": len(runs) == 0,
+        "empty": len(rows) == 0,
         "runs": [
             {
-                "run_id": run.id,
-                "forecast_id": run.forecast_id,
-                "source_batch_id": run.source_batch_id,
-                "horizon_months": run.horizon_months,
-                "method_version": run.method_version,
-                "created_at": run.created_at.isoformat(),
-                "has_scenario": bool((run.result or {}).get("scenario")),
+                "run_id": row.id,
+                "forecast_id": row.forecast_id,
+                "source_batch_id": row.source_batch_id,
+                "horizon_months": row.horizon_months,
+                "method_version": row.method_version,
+                "created_at": row.created_at.isoformat(),
+                "has_scenario": bool(row.scenario_value),
             }
-            for run in runs
+            for row in rows
         ],
     }
 

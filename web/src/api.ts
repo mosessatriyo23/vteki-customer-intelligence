@@ -321,6 +321,7 @@ export type ApiNudgePreview = {
 }
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 25_000
+const EVALUATE_REQUEST_TIMEOUT_MS = 35_000
 const FORECAST_REQUEST_TIMEOUT_MS = 45_000
 const inFlightGetRequests = new Map<string, Promise<unknown>>()
 
@@ -560,7 +561,7 @@ export const api = {
       : { approved: false, note }),
   }),
   createReview: (token: string, payload: { subject_reference: string; candidate_references: string[]; confidence: number; reason: string }) => request<{ id: number; status: string }>('/identity-reviews', token, { method: 'POST', body: JSON.stringify(payload) }),
-  evaluateDecision: (token: string, customerId: number) => request<{ id: number; status: string; selected_action: string; reason: string; expected_value?: number | null; model_version?: string | null; engine_version?: string; no_action_reason: string | null; degraded_input: boolean; serving_ready: boolean; unavailable_sources?: string[] }>('/decisions/next-best-actions/evaluate', token, { method: 'POST', body: JSON.stringify({ customer_id: customerId }) }),
+  evaluateDecision: (token: string, customerId: number) => request<{ id: number; status: string; selected_action: string; reason: string; expected_value?: number | null; model_version?: string | null; engine_version?: string; no_action_reason: string | null; degraded_input: boolean; serving_ready: boolean; unavailable_sources?: string[] }>('/decisions/next-best-actions/evaluate', token, { method: 'POST', body: JSON.stringify({ customer_id: customerId }) }, EVALUATE_REQUEST_TIMEOUT_MS),
   overrideDecision: (token: string, id: number, selectedAction: string, reason: string) => request<Record<string, unknown>>(`/governance/nba-decisions/${id}/override`, token, { method: 'POST', body: JSON.stringify({ selected_action: selectedAction, override_reason: reason }) }),
   monitoring: (token: string) => request<{ drift: Array<Record<string, unknown>>; campaign_measurements: Array<Record<string, unknown>>; audit: Array<Record<string, unknown>>; pipeline_runs: Array<Record<string, unknown>> }>('/monitoring/dashboard', token),
   auditEvents: (token: string, limit = 100) => request<ApiAuditEvent[]>(`/audit/events?limit=${limit}`, token),
@@ -574,7 +575,7 @@ export const api = {
     return request<unknown>(`/forecasts/revenue?${params.toString()}`, token, {}, FORECAST_REQUEST_TIMEOUT_MS)
   },
   listForecastRuns: (token: string) => request<{ empty: boolean; runs: Array<{ run_id: number; forecast_id: string; created_at: string; has_scenario: boolean }> }>('/forecasts/revenue/runs', token),
-  createForecastRun: (token: string, payload: { source_batch_id: string; horizon_months: number; scenario?: { planned_audience_size: number; assumed_incremental_revenue_per_customer: number } }) => request<ApiForecastRun>('/forecasts/revenue/runs', token, { method: 'POST', body: JSON.stringify(payload) }),
+  createForecastRun: (token: string, payload: { source_batch_id: string; horizon_months: number; scenario?: { planned_audience_size: number; assumed_incremental_revenue_per_customer: number } }) => request<ApiForecastRun>('/forecasts/revenue/runs', token, { method: 'POST', body: JSON.stringify(payload) }, FORECAST_REQUEST_TIMEOUT_MS),
   reconstruct: (token: string, correlationId: string) => request<Record<string, unknown>>(`/governance/reconstruct/${encodeURIComponent(correlationId)}`, token),
 }
 

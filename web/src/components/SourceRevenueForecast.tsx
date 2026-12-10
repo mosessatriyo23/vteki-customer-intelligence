@@ -392,7 +392,7 @@ export function SourceRevenueForecastPanel({ token, canRead, onSessionExpired }:
   canRead: boolean
   onSessionExpired: (forToken: string) => void
 }) {
-  const [state, setState] = useState<{ token: string; data?: SourceRevenueForecast; error?: string } | null>(null)
+  const [state, setState] = useState<{ token: string; data?: SourceRevenueForecast; error?: string; loading?: boolean } | null>(null)
   const [attempt, setAttempt] = useState(0)
   const expired = useRef(onSessionExpired)
   expired.current = onSessionExpired
@@ -400,20 +400,30 @@ export function SourceRevenueForecastPanel({ token, canRead, onSessionExpired }:
   useEffect(() => {
     if (!canRead) return
     let active = true
-    setState(null)
+    setState((prev) =>
+      prev && prev.token === token && prev.data
+        ? { token, data: prev.data, loading: true }
+        : { token, loading: true },
+    )
     api.sourceRevenueForecast(token, 3)
-      .then((raw) => { if (active) setState({ token, data: validateSourceForecast(raw) }) })
+      .then((raw) => { if (active) setState({ token, data: validateSourceForecast(raw), loading: false }) })
       .catch((error: unknown) => {
         if (!active) return
         if (error instanceof ApiError && error.status === 401) expired.current(token)
-        setState({ token, error: forecastErrorMessage(error) })
+        setState((prev) => ({
+          token,
+          data: prev?.token === token ? prev.data : undefined,
+          error: forecastErrorMessage(error),
+          loading: false,
+        }))
       })
     return () => { active = false }
   }, [token, canRead, attempt])
 
   const current = state?.token === token ? state : null
   const data = current?.data
-  const isLoading = canRead && !current
+  const isInitialLoading = canRead && (!current || (Boolean(current.loading) && !data))
+  const isBusy = canRead && (!current || Boolean(current.loading))
   const selected = data?.backtest.metrics.find((m) => m.method === data.method)
 
   // Valid aggregations strictly over API-returned values (never fabricated when data is absent)
@@ -428,7 +438,7 @@ export function SourceRevenueForecastPanel({ token, canRead, onSessionExpired }:
     : 1
 
   return (
-    <section className="panel vteki-forecast" aria-label="Proyeksi pendapatan" aria-busy={isLoading}>
+    <section className="panel vteki-forecast" aria-label="Proyeksi pendapatan" aria-busy={isBusy}>
       <header className="vteki-forecast__header">
         <div className="vteki-forecast__header-copy">
           <div className="vteki-forecast__kicker-row">
@@ -450,7 +460,7 @@ export function SourceRevenueForecastPanel({ token, canRead, onSessionExpired }:
               type="button"
               className="vteki-forecast__refresh-btn"
               onClick={() => setAttempt((n) => n + 1)}
-              disabled={isLoading}
+              disabled={isBusy}
             >
               <RefreshCw size={14} aria-hidden="true" />
               <span>Muat ulang</span>
@@ -471,7 +481,7 @@ export function SourceRevenueForecastPanel({ token, canRead, onSessionExpired }:
         </div>
       )}
 
-      {isLoading && (
+      {isInitialLoading && (
         <div role="status" aria-live="polite">
           <div className="vteki-forecast__state" style={{ marginBottom: 12 }}>
             <Activity size={18} className="vteki-forecast__state-icon" aria-hidden="true" />
