@@ -519,12 +519,48 @@ def test_campaign_launch_enqueues_simulated_batch_job(client: TestClient, monkey
             "name": "October return",
             "target_segment": "Enterprise VIP",
             "channel": "email_sim",
-            "message_draft": "A considered offer for your next visit.",
         },
     )
     assert created.status_code == 201
     campaign_id = created.json()["id"]
     assert created.json()["status"] == "Draft"
+    # Free-text drafts are no longer accepted at creation; a message version is required.
+    legacy_draft = client.post(
+        "/campaigns",
+        headers=create_headers,
+        json={
+            "name": "Legacy draft",
+            "target_segment": "Enterprise VIP",
+            "channel": "email_sim",
+            "message_draft": "Not allowed anymore",
+        },
+    )
+    assert legacy_draft.status_code == 422
+    # Launch/approval are blocked until a human approved the latest message version.
+    blocked = client.post(f"/campaigns/{campaign_id}/request-approval", headers=headers)
+    assert blocked.status_code == 409
+    assert "MESSAGE_NOT_APPROVED" in blocked.json()["detail"]
+    version = client.post(
+        f"/campaigns/{campaign_id}/message-versions",
+        headers=headers,
+        json={"body": "A considered offer for your next visit."},
+    )
+    assert version.status_code == 201
+    version_id = version.json()["id"]
+    # Separation of duties: the creator cannot approve their own message version.
+    assert (
+        client.post(
+            f"/campaigns/{campaign_id}/message-versions/{version_id}/approve",
+            headers=headers,
+        ).status_code
+        == 409
+    )
+    version_approved = client.post(
+        f"/campaigns/{campaign_id}/message-versions/{version_id}/approve",
+        headers=admin_headers,
+    )
+    assert version_approved.status_code == 200
+    assert version_approved.json()["status"] == "APPROVED"
     submitted = client.post(
         f"/campaigns/{campaign_id}/request-approval", headers=headers
     )
@@ -1073,7 +1109,6 @@ def test_measurement_integral_float_campaign_id(client):
             "name": "Integral float test",
             "target_segment": "Enterprise VIP",
             "channel": "email_sim",
-            "message_draft": "Testing measurement references",
         },
     )
     assert created.status_code == 201
@@ -1122,7 +1157,6 @@ def test_measurement_with_missing_values_is_recorded_as_awaiting_outcomes(client
             "name": "Awaiting outcomes measurement test",
             "target_segment": "Enterprise VIP",
             "channel": "email_sim",
-            "message_draft": "Measurement values are not available yet.",
         },
     )
     assert created.status_code == 201

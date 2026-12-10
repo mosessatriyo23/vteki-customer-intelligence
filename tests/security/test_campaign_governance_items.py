@@ -1,4 +1,4 @@
-"""Item #1 lewat API: whitelist channel simulator dan pemisahan tugas (SoD)."""
+"""Item #1, #2, #4 lewat API: whitelist channel, SoD, dan siklus versi pesan."""
 
 import os
 
@@ -13,7 +13,7 @@ from sqlalchemy.pool import StaticPool
 
 from api.database import SQLITE_SCHEMA_TRANSLATE_MAP, Base, get_db
 from api.main import app
-from api.models import Campaign, Role, User
+from api.models import Campaign, CampaignMessageVersion, Role, User
 from api.security import hash_password
 
 PASSWORD = "correct-horse-battery"
@@ -106,30 +106,47 @@ def test_simulator_channels_are_accepted(gov, channel):
     _campaign(client, tokens["campaign_manager"], channel=channel)
 
 
-def _pending_campaign(client, headers):
-    campaign_id = client.post(
+def test_free_text_message_draft_is_refused_at_creation(gov):
+    client, tokens = gov
+    response = client.post(
         "/campaigns",
-        headers=headers,
+        headers=tokens["campaign_manager"],
         json={
-            "name": "Governance test",
+            "name": "Free text",
             "target_segment": "Segmen Uji",
             "channel": "email_sim",
-            "message_draft": "Penawaran khusus untuk Anda minggu ini.",
+            "message_draft": "Tulis bebas",
         },
-    ).json()["id"]
+    )
+    assert response.status_code == 422
+
+
+def test_creator_cannot_approve_own_campaign_or_its_version(gov):
+    client, tokens = gov
+    cm = tokens["campaign_manager"]
+    campaign_id = _campaign(client, cm)
+    version_id = _version(client, cm, campaign_id).json()["id"]
     assert (
         client.post(
-            f"/campaigns/{campaign_id}/request-approval", headers=headers
+            f"/campaigns/{campaign_id}/message-versions/{version_id}/approve",
+            headers=cm,
+        ).status_code
+        == 409
+    )
+    assert (
+        client.post(
+            f"/campaigns/{campaign_id}/message-versions/{version_id}/approve",
+            headers=tokens["admin"],
         ).status_code
         == 200
     )
-    return campaign_id
-
-
-def test_creator_cannot_approve_own_campaign_on_either_path(gov):
-    client, tokens = gov
-    cm = tokens["campaign_manager"]
-    campaign_id = _pending_campaign(client, cm)
+    assert (
+        client.post(
+            f"/campaigns/{campaign_id}/request-approval", headers=cm
+        ).status_code
+        == 200
+    )
+    # Item #1, both approval paths: creator cannot approve.
     assert (
         client.post(f"/campaigns/{campaign_id}/approve", headers=cm).status_code == 409
     )
@@ -139,6 +156,7 @@ def test_creator_cannot_approve_own_campaign_on_either_path(gov):
         json={"approved": True},
     )
     assert governance.status_code == 409
+    # A different approver can.
     approved = client.post(f"/campaigns/{campaign_id}/approve", headers=tokens["admin"])
     assert approved.status_code == 200 and approved.json()["status"] == "Approved"
 
@@ -146,7 +164,13 @@ def test_creator_cannot_approve_own_campaign_on_either_path(gov):
 def test_creator_may_reject_own_pending_campaign(gov):
     client, tokens = gov
     cm = tokens["campaign_manager"]
-    campaign_id = _pending_campaign(client, cm)
+    campaign_id = _campaign(client, cm)
+    version_id = _version(client, cm, campaign_id).json()["id"]
+    client.post(
+        f"/campaigns/{campaign_id}/message-versions/{version_id}/approve",
+        headers=tokens["admin"],
+    )
+    client.post(f"/campaigns/{campaign_id}/request-approval", headers=cm)
     rejected = client.post(
         f"/governance/campaigns/{campaign_id}/approval",
         headers=cm,
@@ -155,21 +179,146 @@ def test_creator_may_reject_own_pending_campaign(gov):
     assert rejected.status_code == 200 and rejected.json()["status"] == "Rejected"
 
 
+def test_version_review_rules(gov):
+    client, tokens = gov
+    cm, admin = tokens["campaign_manager"], tokens["admin"]
+    campaign_id = _campaign(client, cm)
+    first = _version(client, cm, campaign_id).json()
+    assert first["status"] == "GENERATED_DRAFT" and first["version_no"] == 1
+    # Forbidden content and placeholders never create a row.
+    claim = _version(
+        client,
+        cm,
+        campaign_id,
+        body="Produk ini terbukti secara klinis dapat menyembuhkan semua penyakit.",
+    )
+    assert claim.status_code == 422
+    assert claim.json()["detail"]["reason"] == "MESSAGE_BLOCKED_BY_GUARDRAIL"
+    braces = _version(
+        client, cm, campaign_id, body="Halo {first_name}, selamat datang kembali."
+    )
+    assert braces.status_code == 422
+    # Reject needs a reason; edit creates version n+1 and keeps n intact.
+    assert (
+        client.post(
+            f"/campaigns/{campaign_id}/message-versions/{first['id']}/reject",
+            headers=admin,
+            json={"reason": "x"},
+        ).status_code
+        == 422
+    )
+    rejected = client.post(
+        f"/campaigns/{campaign_id}/message-versions/{first['id']}/reject",
+        headers=admin,
+        json={"reason": "Perlu bahasa yang lebih ramah."},
+    )
+    assert rejected.status_code == 200 and rejected.json()["status"] == "REJECTED"
+    edited = client.post(
+        f"/campaigns/{campaign_id}/message-versions/{first['id']}/edit",
+        headers=cm,
+        json={"body": "Penawaran yang lebih ramah untuk Anda."},
+    )
+    assert edited.status_code == 201
+    assert (
+        edited.json()["version_no"] == 2
+        and edited.json()["status"] == "GENERATED_DRAFT"
+    )
+    listing = client.get(
+        f"/campaigns/{campaign_id}/message-versions", headers=admin
+    ).json()
+    assert [v["version_no"] for v in listing] == [2, 1]
+    assert listing[1]["status"] == "REJECTED"  # old version untouched
+    # Only the newest version can be approved.
+    assert (
+        client.post(
+            f"/campaigns/{campaign_id}/message-versions/{first['id']}/approve",
+            headers=admin,
+        ).status_code
+        == 409
+    )
+
+
+def test_editing_pending_campaign_is_blocked_and_launch_needs_approved_version(gov):
+    client, tokens = gov
+    cm, admin = tokens["campaign_manager"], tokens["admin"]
+    campaign_id = _campaign(client, cm)
+    version_id = _version(client, cm, campaign_id).json()["id"]
+    assert (
+        client.post(f"/campaigns/{campaign_id}/launch", headers=admin).status_code
+        == 409
+    )
+    client.post(
+        f"/campaigns/{campaign_id}/message-versions/{version_id}/approve", headers=admin
+    )
+    client.post(f"/campaigns/{campaign_id}/request-approval", headers=cm)
+    blocked_edit = client.post(
+        f"/campaigns/{campaign_id}/message-versions/{version_id}/edit",
+        headers=cm,
+        json={"body": "Perubahan setelah diajukan."},
+    )
+    assert blocked_edit.status_code == 409
+    client.post(f"/campaigns/{campaign_id}/approve", headers=admin)
+    launched = client.post(f"/campaigns/{campaign_id}/launch", headers=cm)
+    assert launched.status_code == 200 and launched.json()["status"] == "Active"
+
+
+def test_launch_refused_when_latest_version_not_approved(gov):
+    client, tokens = gov
+    cm, admin = tokens["campaign_manager"], tokens["admin"]
+    campaign_id = _campaign(client, cm)
+    approved_v1 = _version(client, cm, campaign_id).json()["id"]
+    client.post(
+        f"/campaigns/{campaign_id}/message-versions/{approved_v1}/approve",
+        headers=admin,
+    )
+    _version(client, cm, campaign_id, body="Versi kedua belum disetujui.")
+    assert (
+        client.post(
+            f"/campaigns/{campaign_id}/request-approval", headers=cm
+        ).status_code
+        == 409
+    )
+
+
 @pytest.mark.parametrize("path", ["direct", "governance"])
 def test_campaign_without_recorded_creator_cannot_be_approved(gov, path):
+    """SoD is fail-closed: an unknown creator cannot be proven to differ from the approver."""
     client, tokens = gov
-    campaign_id = _pending_campaign(client, tokens["campaign_manager"])
+    cm, admin = tokens["campaign_manager"], tokens["admin"]
+    campaign_id = _campaign(client, cm)
+    version_id = _version(client, cm, campaign_id).json()["id"]
+    client.post(
+        f"/campaigns/{campaign_id}/message-versions/{version_id}/approve", headers=admin
+    )
+    assert (
+        client.post(
+            f"/campaigns/{campaign_id}/request-approval", headers=cm
+        ).status_code
+        == 200
+    )
     with app.state.audit_session_factory.begin() as db:
         db.get(Campaign, campaign_id).created_by = None
     if path == "direct":
-        response = client.post(
-            f"/campaigns/{campaign_id}/approve", headers=tokens["admin"]
-        )
+        response = client.post(f"/campaigns/{campaign_id}/approve", headers=admin)
     else:
         response = client.post(
             f"/governance/campaigns/{campaign_id}/approval",
-            headers=tokens["admin"],
+            headers=admin,
             json={"approved": True},
         )
+    assert response.status_code == 409
+    assert "tidak tercatat" in response.json()["detail"]
+
+
+def test_message_version_without_recorded_creator_cannot_be_approved(gov):
+    client, tokens = gov
+    cm, admin = tokens["campaign_manager"], tokens["admin"]
+    campaign_id = _campaign(client, cm)
+    version_id = _version(client, cm, campaign_id).json()["id"]
+    with app.state.audit_session_factory.begin() as db:
+        db.get(CampaignMessageVersion, version_id).created_by = None
+    response = client.post(
+        f"/campaigns/{campaign_id}/message-versions/{version_id}/approve", headers=admin
+    )
     assert response.status_code == 409
     assert "tidak tercatat" in response.json()["detail"]

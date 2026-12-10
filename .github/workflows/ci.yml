@@ -296,6 +296,53 @@ jobs:
                           'vteki_worker', 'msr.campaign_measurements', 'UPDATE'
                       )
                   """,
+                  "API can insert and review campaign message versions": """
+                      SELECT has_table_privilege(
+                          'vteki_api', 'act.campaign_message_versions', 'SELECT'
+                      )
+                      AND has_table_privilege(
+                          'vteki_api', 'act.campaign_message_versions', 'INSERT'
+                      )
+                      AND has_column_privilege(
+                          'vteki_api', 'act.campaign_message_versions',
+                          'status', 'UPDATE'
+                      )
+                      AND has_column_privilege(
+                          'vteki_api', 'act.campaign_message_versions',
+                          'review_reason', 'UPDATE'
+                      )
+                      AND has_sequence_privilege(
+                          'vteki_api',
+                          pg_get_serial_sequence(
+                              'act.campaign_message_versions', 'id'
+                          ),
+                          'USAGE'
+                      )
+                  """,
+                  "API cannot rewrite or delete campaign message versions": """
+                      SELECT NOT has_column_privilege(
+                          'vteki_api', 'act.campaign_message_versions',
+                          'body', 'UPDATE'
+                      )
+                      AND NOT has_column_privilege(
+                          'vteki_api', 'act.campaign_message_versions',
+                          'created_by', 'UPDATE'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_api', 'act.campaign_message_versions', 'DELETE'
+                      )
+                  """,
+                  "Worker can read approved message versions only": """
+                      SELECT has_table_privilege(
+                          'vteki_worker', 'act.campaign_message_versions', 'SELECT'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_worker', 'act.campaign_message_versions', 'INSERT'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_worker', 'act.campaign_message_versions', 'UPDATE'
+                      )
+                  """,
                   "Worker can allocate campaign contact and measurement IDs": """
                       SELECT has_sequence_privilege(
                           'vteki_worker',

@@ -37,6 +37,7 @@ import { api, ApiError, getStoredToken, storeToken } from './api'
 import { GENERATOR_BATCH_ID } from './generatorDataset'
 import { GoldenSnapshotsPanel } from './GoldenSnapshotsPanel'
 import { GovernancePage, type GovernanceTab } from './components/GovernancePage'
+import { NudgeVersionsPanel } from './components/NudgeVersionsPanel'
 import { SourceRevenueForecastPanel } from './components/SourceRevenueForecast'
 import { describeAuditEvent, formatActualTimestamp } from './auditDescriptions'
 import type {
@@ -983,7 +984,6 @@ function App() {
     name: string,
     segment: string,
     channel: SimulatedChannel,
-    messageDraft: string,
     nbaDecisionId: number | null,
   ) {
     if (!token) return
@@ -992,7 +992,6 @@ function App() {
         name,
         target_segment: segment,
         channel,
-        message_draft: messageDraft,
         nba_decision_id: nbaDecisionId,
       })
       await refreshWorkspace(token, user?.roles ?? [])
@@ -1386,8 +1385,9 @@ function App() {
               token={token}
               onNudgeSaved={() => {
                 void refreshWorkspace(token, user.roles)
-                setNotice('Draf nudge tersimpan pada kampanye. Persetujuan manusia tetap diperlukan.')
+                setNotice('Draf nudge tersimpan sebagai versi pesan baru. Persetujuan pengguna lain tetap diperlukan.')
               }}
+              onVersionsChanged={() => void refreshWorkspace(token, user.roles)}
               campaigns={campaigns}
               canManage={canManageCampaigns}
               onNew={() => {
@@ -3376,7 +3376,7 @@ function NudgeDraftPanel({
           {ready && (
             <div className="action-cell" style={{ marginTop: 10 }}>
               <button className="button button-primary" disabled={saving} onClick={() => void save()}>
-                <Check size={14} /> {saving ? 'Menyimpan…' : 'Pakai draf ini'}
+                <Check size={14} /> {saving ? 'Menyimpan…' : 'Pakai draf ini sebagai versi baru'}
               </button>
             </div>
           )}
@@ -3393,6 +3393,7 @@ function CampaignPage({
   onNew,
   onTransition,
   onNudgeSaved,
+  onVersionsChanged,
 }: {
   token: string
   campaigns: Campaign[]
@@ -3400,8 +3401,10 @@ function CampaignPage({
   onNew: () => void
   onTransition: (campaignId: number, status: Campaign['status']) => void
   onNudgeSaved: () => void
+  onVersionsChanged: () => void
 }) {
   const [nudgeCampaignId, setNudgeCampaignId] = useState<number | null>(null)
+  const [versionsReload, setVersionsReload] = useState(0)
   const nudgeCampaign = campaigns.find((item) => item.apiId === nudgeCampaignId) ?? null
   const [activeFilter, setActiveFilter] = useState('All campaigns')
   const [query, setQuery] = useState('')
@@ -3495,16 +3498,30 @@ function CampaignPage({
       </div>
 
       {nudgeCampaign && canManage && (
-        <NudgeDraftPanel
-          key={nudgeCampaign.apiId}
-          token={token}
-          campaign={nudgeCampaign}
-          onClose={() => setNudgeCampaignId(null)}
-          onSaved={() => {
-            setNudgeCampaignId(null)
-            onNudgeSaved()
-          }}
-        />
+        <>
+          {nudgeCampaign.status === 'Draft' && (
+            <NudgeDraftPanel
+              key={nudgeCampaign.apiId}
+              token={token}
+              campaign={nudgeCampaign}
+              onClose={() => setNudgeCampaignId(null)}
+              onSaved={() => {
+                setVersionsReload((value) => value + 1)
+                onNudgeSaved()
+              }}
+            />
+          )}
+          <NudgeVersionsPanel
+            key={`${nudgeCampaign.apiId}-${versionsReload}`}
+            token={token}
+            campaignId={nudgeCampaign.apiId}
+            campaignName={nudgeCampaign.name}
+            campaignStatus={nudgeCampaign.status}
+            canManage={canManage}
+            onChanged={onVersionsChanged}
+            onClose={() => setNudgeCampaignId(null)}
+          />
+        </>
       )}
 
       <section className="panel">
@@ -3583,7 +3600,7 @@ function CampaignPage({
                         ) : campaign.status === 'Draft' ? (
                           <>
                             <button className="button button-secondary" onClick={() => setNudgeCampaignId(campaign.apiId)}>
-                              <Sparkles size={14} /> Buat draf nudge dari template
+                              <Sparkles size={14} /> Kelola versi pesan
                             </button>
                             <button
                               className="button button-secondary"
@@ -5303,7 +5320,7 @@ function CampaignBuilder({
   decisions: Decision[]
   presetDecisionId: number | null
   onClose: () => void
-  onSave: (name: string, segment: string, channel: SimulatedChannel, draft: string, nbaDecisionId: number | null) => void
+  onSave: (name: string, segment: string, channel: SimulatedChannel, nbaDecisionId: number | null) => void
 }) {
   const availableDecisions = decisions.filter(
     (decision) =>
@@ -5318,7 +5335,6 @@ function CampaignBuilder({
   const [segment, setSegment] = useState(initialCustomer?.segment ?? segments[0] ?? '')
   const [nbaDecisionId, setNbaDecisionId] = useState(initialDecision ? String(initialDecision.apiId) : '')
   const [channel, setChannel] = useState<SimulatedChannel>('email_sim')
-  const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
 
   useEffect(() => {
@@ -5339,11 +5355,7 @@ function CampaignBuilder({
       setError('Muat atau pilih segmen customer yang tersedia sebelum membuat campaign.')
       return
     }
-    if (draft.trim().length < 5) {
-      setError('Tulis draf pesan minimal 5 karakter agar dapat ditinjau approver.')
-      return
-    }
-    onSave(name.trim(), segment, channel, draft.trim(), nbaDecisionId ? Number(nbaDecisionId) : null)
+    onSave(name.trim(), segment, channel, nbaDecisionId ? Number(nbaDecisionId) : null)
   }
 
   return (
@@ -5427,17 +5439,10 @@ function CampaignBuilder({
                 </select>
               </label>
 
-              <label className="field-label">
-                Draf Pesan Kampanye (Persetujuan Draf)
-                <textarea
-                  value={draft}
-                  onChange={(e) => setDraft(e.target.value)}
-                  required
-                  minLength={5}
-                  placeholder="Tulis draf pesan penawaran yang akan direview oleh Campaign Manager…"
-                  rows={3}
-                />
-              </label>
+              <p className="campaign-execution-note">
+                Isi pesan dibuat setelah kampanye disimpan (tombol Kelola versi pesan), lalu disetujui pengguna lain
+                sebelum diajukan.
+              </p>
 
               {error && <p className="field-error">{error}</p>}
             </div>

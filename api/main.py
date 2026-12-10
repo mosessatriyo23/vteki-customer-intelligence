@@ -18,6 +18,7 @@ from starlette.types import Receive, Scope, Send
 from api.audit import AuditMiddleware
 from api.audit_router import router as audit_router
 from api.auth import router as auth_router
+from api.campaign_message_versions import router as campaign_message_versions_router
 from api.campaign_nudge import router as campaign_nudge_router
 from api.campaigns import router as campaigns_router
 from api.customers import router as customers_router
@@ -153,6 +154,7 @@ app.include_router(golden_customers_router)
 app.include_router(customers_router)
 app.include_router(campaigns_router)
 app.include_router(campaign_nudge_router)
+app.include_router(campaign_message_versions_router)
 app.include_router(audit_router)
 app.include_router(identity_reviews_router)
 app.include_router(decisions_router)

@@ -119,6 +119,8 @@ const decisions = [
 type Options = { roles?: string[]; nudge?: Record<string, unknown> }
 async function open(page: Page, path: string, { roles = ['admin'], nudge }: Options = {}) {
   const calls = { batch: [] as string[][], saved: 0, preview: 0 }
+  // api/campaign_message_versions.py shape; nudge-draft stores the template body as a version.
+  const versions: Array<Record<string, unknown>> = []
   await page.route('**/api/**', async (route) => {
     const url = new URL(route.request().url())
     const p = url.pathname
@@ -140,8 +142,16 @@ async function open(page: Page, path: string, { roles = ['admin'], nudge }: Opti
     }
     if (p === '/api/campaigns/7/nudge-draft') {
       calls.saved += 1
-      return json({ ...nudge, saved: true, campaign_status: 'Draft' })
+      const version = {
+        id: versions.length + 1, campaign_id: 7, version_no: versions.length + 1, source: 'TEMPLATE',
+        action_id: nudge?.action_id ?? null, channel: 'email_sim', target_customer_ref: target.golden_customer_id,
+        body: nudge?.body, status: 'GENERATED_DRAFT', variables_used: nudge?.variables_used ?? {}, created_by: 1,
+        created_at: target.cutoff_at, reviewed_by: null, reviewed_at: null, review_reason: null,
+      }
+      versions.unshift(version)
+      return json({ ...nudge, saved: true, campaign_status: 'Draft', version_id: version.id })
     }
+    if (p === '/api/campaigns/7/message-versions') return json(versions)
     return json(standardMockResponse(p, url.searchParams, pkg) ?? [])
   })
   await page.addInitScript(() => window.localStorage.setItem('vteki.access-token', 'token-mock'))
@@ -217,25 +227,32 @@ test.describe('Module completion UI (mock-only, values from committed ZIPs)', ()
         variables_used: { first_name: firstName, preferred_branch: branchName },
       },
     })
-    await page.getByRole('button', { name: 'Buat draf nudge dari template' }).click()
+    await page.getByRole('button', { name: 'Kelola versi pesan' }).click()
     const panel = page.getByRole('region', { name: 'Draf nudge untuk Edukasi pelanggan' })
     await expect(panel.locator('.nudge-draft-body')).toHaveText(educationBody)
     await expect(panel).toContainText('tanpa LLM'.toUpperCase())
     await expect(panel).toContainText('persetujuan manusia tetap wajib')
-    await panel.getByRole('button', { name: 'Pakai draf ini' }).click()
+    const versionsPanel = page.getByRole('region', { name: 'Versi pesan untuk Edukasi pelanggan' })
+    await expect(versionsPanel).toContainText('Belum ada versi pesan')
+    await panel.getByRole('button', { name: 'Pakai draf ini sebagai versi baru' }).click()
     await expect.poll(() => calls.saved).toBe(1)
-    await expect(page.getByText('Draf nudge tersimpan pada kampanye')).toBeVisible()
+    await expect(page.getByText('Draf nudge tersimpan sebagai versi pesan baru')).toBeVisible()
+    // The saved template body appears as version 1, awaiting another user's approval.
+    await expect(versionsPanel.locator('.nudge-draft-body')).toHaveText(educationBody)
+    await expect(versionsPanel).toContainText('Versi 1')
+    await expect(versionsPanel).toContainText('Menunggu persetujuan')
   })
 
   test('missing consent blocks the nudge draft with an honest reason', async ({ page }) => {
     await open(page, '/campaigns', {
       nudge: { ...nudgeBase, status: 'BLOCKED', reason: 'CONSENT_UNAVAILABLE', body: null, detail: 'fail-closed' },
     })
-    await page.getByRole('button', { name: 'Buat draf nudge dari template' }).click()
+    await page.getByRole('button', { name: 'Kelola versi pesan' }).click()
     const panel = page.getByRole('region', { name: 'Draf nudge untuk Edukasi pelanggan' })
     await expect(panel).toContainText('Draf tidak dibuat (CONSENT_UNAVAILABLE)')
-    await expect(panel).toContainText('fail-closed')
-    await expect(panel.getByRole('button', { name: 'Pakai draf ini' })).toHaveCount(0)
+    // Readable Indonesian reason (NUDGE_REASON_LABELS), not just the code.
+    await expect(panel).toContainText('Data izin kontak (consent K-10) tidak tersedia')
+    await expect(panel.getByRole('button', { name: /Pakai draf ini/ })).toHaveCount(0)
   })
 
   test('attribution explains AWAITING_OUTCOMES instead of "Kosong"', async ({ page }) => {

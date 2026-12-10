@@ -7,11 +7,13 @@ from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from api.audit import record_audit_event
+from api.campaign_message_versions import latest_version
 from api.database import get_db
 from api.models import (
     BatchJob,
     Campaign,
     CampaignMeasurement,
+    CampaignMessageVersion,
     Customer,
     NBADecision,
     User,
@@ -71,9 +73,9 @@ class CampaignCreate(BaseModel):
         min_length=2, max_length=32, pattern=r"^[^\x00]*$"
     )  # email_sim, sms_sim, push_sim
     ab_test_ratio: int = Field(default=50, ge=0, le=100, strict=True)
-    message_draft: str | None = Field(
-        default=None, max_length=2000, pattern=r"^[^\x00]*$"
-    )
+    # Free-text drafts are no longer accepted. Message text is created as a
+    # version (api/campaign_message_versions.py) and approved per version.
+    message_draft: str | None = Field(default=None, max_length=2000)
     nba_decision_id: int | None = Field(
         default=None, ge=1, le=2_147_483_647, strict=True
     )
@@ -93,6 +95,15 @@ class CampaignCreate(BaseModel):
         if value not in SIMULATED_CHANNELS:
             raise ValueError("channel must be one of: " + ", ".join(SIMULATED_CHANNELS))
         return value
+
+    @field_validator("message_draft")
+    @classmethod
+    def message_draft_not_accepted(cls, value: str | None) -> str | None:
+        if value is not None:
+            raise ValueError(
+                "message_draft is no longer accepted; create a message version instead"
+            )
+        return None
 
     @field_validator("nba_decision_id", mode="before")
     @classmethod
@@ -182,6 +193,19 @@ def list_campaigns(
             }
         )
     return response
+
+
+def _require_approved_message(
+    db: Session, campaign: Campaign
+) -> CampaignMessageVersion:
+    """The latest message version must be APPROVED; otherwise nothing may be sent."""
+    version = latest_version(db, campaign.id)
+    if version is None or version.status != "APPROVED":
+        raise HTTPException(
+            status_code=409,
+            detail="MESSAGE_NOT_APPROVED: versi pesan terbaru harus disetujui manusia",
+        )
+    return version
 
 
 @router.post("", response_model=CampaignResponse, status_code=status.HTTP_201_CREATED)
@@ -289,10 +313,7 @@ def request_campaign_approval(
         raise HTTPException(
             status_code=409, detail="Only draft campaigns can be submitted"
         )
-    if not campaign.message_draft:
-        raise HTTPException(
-            status_code=409, detail="A message draft is required for approval"
-        )
+    _require_approved_message(db, campaign)
     campaign.status = "PendingApproval"
     record_audit_event(
         db,
@@ -362,6 +383,7 @@ def launch_campaign(
         raise HTTPException(
             status_code=409, detail="Campaign requires human approval before launch"
         )
+    version = _require_approved_message(db, campaign)
 
     campaign.status = "Active"
 
@@ -376,6 +398,7 @@ def launch_campaign(
             "channel": campaign.channel,
             "ab_test_ratio": campaign.ab_test_ratio,
             "channel_simulator": True,  # Strictly channel simulator compliant with NFR-10
+            "message_version_id": version.id,
             "correlation_id": campaign.correlation_id or request.state.correlation_id,
         },
         max_attempts=3,

@@ -63,6 +63,14 @@ TO vteki_api_runtime;
 -- NBA reads recent contacts to enforce contact-frequency policies.
 GRANT SELECT ON act.campaign_contact_history TO vteki_api_runtime;
 
+-- Campaign message versions (FR-NDG-003, migration 0030): the API inserts
+-- versions and records reviews only. Body and provenance columns are not
+-- granted for UPDATE and are also protected by a PostgreSQL trigger.
+GRANT SELECT, INSERT ON act.campaign_message_versions TO vteki_api_runtime;
+GRANT UPDATE (status, reviewed_by, reviewed_at, review_reason)
+    ON act.campaign_message_versions TO vteki_api_runtime;
+GRANT USAGE ON SEQUENCE act.campaign_message_versions_id_seq TO vteki_api_runtime;
+
 -- Decisions and human overrides.
 GRANT SELECT, INSERT, UPDATE ON
     dec.nba_decisions,
@@ -151,6 +159,9 @@ GRANT SELECT ON
     ml.prediction_review_runs,
     ml.prediction_review_records
 TO vteki_worker_runtime;
+
+-- Worker sends only the latest APPROVED message version (never a draft).
+GRANT SELECT ON act.campaign_message_versions TO vteki_worker_runtime;
 
 -- Worker checks contact frequency and persists contacts produced by simulation.
 GRANT SELECT, INSERT ON act.campaign_contact_history TO vteki_worker_runtime;
