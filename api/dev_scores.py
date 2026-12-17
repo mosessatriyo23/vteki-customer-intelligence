@@ -168,14 +168,21 @@ def _propensity(artifact: dict, rows: list[dict]) -> list[float]:
     return out
 
 
-@router.post("", summary="Inspect saved development-only scores; NOT serving ready")
+@router.post(
+    "",
+    summary="Inspect saved development-only scores; NOT serving ready",
+    responses={
+        400: {"description": "Invalid feature rows"},
+        503: {"description": "Development score assets unavailable"},
+    },
+)
 def score(
     request: ScoreRequest, _: User = Depends(require_roles("admin", "analyst"))
 ) -> dict:
     try:
         _validate(request.rows)
     except (ValueError, TypeError, OverflowError) as exc:
-        raise HTTPException(status_code=422, detail="Invalid feature rows") from exc
+        raise HTTPException(status_code=400, detail="Invalid feature rows") from exc
     try:
         models = _models()
     except (ValueError, KeyError, TypeError, OSError, OverflowError) as exc:
@@ -188,7 +195,7 @@ def score(
         retail = _propensity(models["retail_purchase30"], request.rows)
         renewal = _propensity(models["renewal60"], request.rows)
     except (ValueError, TypeError, OverflowError) as exc:
-        raise HTTPException(status_code=422, detail="Invalid feature rows") from exc
+        raise HTTPException(status_code=400, detail="Invalid feature rows") from exc
     return {
         "development_only": True,
         "serving_ready": False,

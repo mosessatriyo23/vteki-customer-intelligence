@@ -60,7 +60,7 @@ def test_boundary_rejects_bad_rows_and_oversized_batch():
         ScoreRequest(rows=[{}] * 101)
     with pytest.raises(HTTPException) as error:
         score(ScoreRequest(rows=[{"ground_truth": 1}]), None)
-    assert error.value.status_code == 422
+    assert error.value.status_code == 400
 
 
 def test_requires_auth():
