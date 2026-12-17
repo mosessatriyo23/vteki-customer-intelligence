@@ -24,6 +24,7 @@ from api.campaigns import router as campaigns_router
 from api.customers import router as customers_router
 from api.database import engine
 from api.decisions import router as decisions_router
+from api.dev_scores import router as dev_scores_router
 from api.diagnostics import SafeExceptionMiddleware, SecurityHeadersMiddleware
 from api.forecasts import router as forecasts_router
 from api.golden_consent import router as golden_consent_router
@@ -165,6 +166,7 @@ app.include_router(monitoring_router)
 app.include_router(model_predictions_router)
 app.include_router(governance_router)
 app.include_router(forecasts_router)
+app.include_router(dev_scores_router)
 
 
 @app.get("/health", tags=["health"])

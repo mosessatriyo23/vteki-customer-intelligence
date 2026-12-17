@@ -1,0 +1,147 @@
+{
+  "calibration_cutoffs": [
+    "2026-03-01T00:00:00+07:00"
+  ],
+  "calibration_final": false,
+  "development_only": true,
+  "experiment_ready": false,
+  "feature_version": "event-time-dev-1.0",
+  "features": [
+    "recency_days",
+    "tenure_days",
+    "purchase_count_365d",
+    "retained_revenue_365d",
+    "purchase_count_60d",
+    "purchase_count_90d",
+    "retained_revenue_90d"
+  ],
+  "final_model": false,
+  "horizon_days": 60,
+  "isotonic": {
+    "out_of_bounds": "clip",
+    "status": "fit_on_calibration_only",
+    "x_thresholds": [
+      0.00333760041259955,
+      0.0033395078411011594,
+      0.0038277373024343587,
+      0.0038419826174211987,
+      0.3841033168577736,
+      0.384336251041112,
+      0.3983317283797552,
+      0.3984679637416867,
+      0.3999906081850077,
+      0.40013666311970175,
+      0.4167203950902248,
+      0.4167495904845012,
+      0.48903411458195545,
+      0.4890882288146994,
+      0.5290378442196243,
+      0.5290401473283094,
+      0.7983361607070766
+    ],
+    "y_thresholds": [
+      0.0,
+      0.5,
+      0.5,
+      0.5112479914301014,
+      0.5112479914301014,
+      0.575,
+      0.575,
+      0.631578947368421,
+      0.631578947368421,
+      0.6378378378378378,
+      0.6378378378378378,
+      0.641434262948207,
+      0.641434262948207,
+      0.6417233560090703,
+      0.6417233560090703,
+      0.6467857142857142,
+      0.6467857142857142
+    ]
+  },
+  "label_version": "moses-membership-renewal60-proposed-dev-1.0",
+  "limitations": [
+    "PROPOSED labels pending Christ's approval; not production approved",
+    "Synthetic retrospective identity; not point-in-time (PIT) safe",
+    "POS-purchase features only; no membership expiry, tier or tenure predictors",
+    "Development isotonic calibration only; not final or production calibration",
+    "Calibration-fold threshold only; no production threshold authorization",
+    "Test results retained even when calibration worsens Brier or ECE",
+    "Observational only; no causal or campaign-effect claims",
+    "Not I-04 compliant; no reason codes; valid_until is null",
+    "The June test cohort was inspected in earlier experiments; this is a reused cohort, not an independent holdout, and does not establish generalization",
+    "No membership attributes (expiry, tier, membership tenure) are available, so the strongest renewal signal is absent; do not read this as a membership model",
+    "Renewal is not upgrade; upgrade is not labelled or modelled"
+  ],
+  "logistic": {
+    "coef": [
+      0.08115561417812278,
+      -0.6598988758195019,
+      0.21091217339482604,
+      -0.1309719103483474,
+      0.021432608735235184,
+      -0.0006954533365254286,
+      -0.09612434316060296
+    ],
+    "imputer_medians": [
+      19.0,
+      156.0,
+      2.0,
+      3127008.0,
+      0.0,
+      1.0,
+      48188.0
+    ],
+    "intercept": [
+      0.1788300902405823
+    ],
+    "scaler_mean": [
+      37.1397413626713,
+      156.73557228334298,
+      3.8183748311136845,
+      6253650.81760278,
+      1.3667245705462265,
+      2.098629608183748,
+      3443695.7004439295
+    ],
+    "scaler_scale": [
+      43.90106797120585,
+      23.1830148592318,
+      4.148007028402664,
+      7080293.621687635,
+      1.744056735359145,
+      2.5726502470438546,
+      4466782.626873611
+    ]
+  },
+  "model_version": "moses-calibrated-pos-propensity-dev-1.0",
+  "seed": 42,
+  "serialization": "JSON inspection only; not a loadable serving model",
+  "serving_ready": false,
+  "sklearn_version": "1.9.1",
+  "target": "renewal60",
+  "target_version": "moses-membership-renewal60-proposed-dev-1.0",
+  "threshold_rule": "Declared before any test scoring: maximise F1 on the calibration fold over the distinct calibration-fold scores (positive iff score >= threshold); ties go to the highest threshold; fall back to 0.5 when the calibration fold lacks two classes.",
+  "thresholds": {
+    "calibrated": {
+      "f1": 0.7353769158586174,
+      "note": null,
+      "precision": 0.5814988869651249,
+      "recall": 1.0,
+      "rule": "Declared before any test scoring: maximise F1 on the calibration fold over the distinct calibration-fold scores (positive iff score >= threshold); ties go to the highest threshold; fall back to 0.5 when the calibration fold lacks two classes.",
+      "threshold": 0.5
+    },
+    "uncalibrated": {
+      "f1": 0.7353769158586174,
+      "note": null,
+      "precision": 0.5814988869651249,
+      "recall": 1.0,
+      "rule": "Declared before any test scoring: maximise F1 on the calibration fold over the distinct calibration-fold scores (positive iff score >= threshold); ties go to the highest threshold; fall back to 0.5 when the calibration fold lacks two classes.",
+      "threshold": 0.0033395078411011594
+    }
+  },
+  "train_cutoffs": [
+    "2025-12-01T00:00:00+07:00"
+  ],
+  "training_ready": false
+}
