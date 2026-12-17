@@ -5663,7 +5663,7 @@ function CampaignBuilder({
 
   const [name, setName] = useState('')
   const [segment, setSegment] = useState(initialCustomer?.segment ?? segments[0] ?? '')
-  const [nbaDecisionId, setNbaDecisionId] = useState(initialDecision ? String(initialDecision.apiId) : '')
+  const nbaDecisionId = initialDecision ? String(initialDecision.apiId) : ''
   const [channel, setChannel] = useState<SimulatedChannel>('email_sim')
   const [error, setError] = useState('')
 
@@ -5732,32 +5732,6 @@ function CampaignBuilder({
                     </option>
                   ))}
                 </select>
-              </label>
-
-              <label className="field-label">
-                Sumber rekomendasi NBA (opsional)
-                <select
-                  value={nbaDecisionId}
-                  onChange={(event) => {
-                    const id = event.target.value
-                    setNbaDecisionId(id)
-                    const decision = decisions.find((item) => item.apiId === Number(id))
-                    const customer = decision && customers.find((item) => item.apiId === decision.customerApiId)
-                    if (customer) setSegment(customer.segment)
-                  }}
-                >
-                  <option value="">Buat dari segmen</option>
-                  {availableDecisions.map((decision) => (
-                    <option key={decision.apiId} value={decision.apiId}>
-                      {decision.id} · {decision.customer} · {decision.recommendation}
-                    </option>
-                  ))}
-                </select>
-                <small style={{ color: 'var(--text-muted)' }}>
-                  {nbaDecisionId
-                    ? 'Target dibatasi ke pelanggan pada rekomendasi ini.'
-                    : 'Rekomendasi yang tersedia dapat ditautkan ke draf kampanye.'}
-                </small>
               </label>
 
               <label className="field-label">
