@@ -17,7 +17,8 @@ from api.security import require_roles
 from services.data.features.snapshot import FIELDS, VERSION
 from services.data.models.calibrated_propensity_importance import _parameters
 from services.data.models.churn_experiment import FEATURES
-from services.data.models.churn_inference import ChurnModel, _finite_numbers, predict_rows as churn_predict
+from services.data.models.churn_inference import ChurnModel, _finite_numbers
+from services.data.models.churn_inference import predict_rows as churn_predict
 
 router = APIRouter(prefix="/dev/scores", tags=["development-only scores"])
 ASSETS = Path(__file__).with_name("dev_score_assets")
