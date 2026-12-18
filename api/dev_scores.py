@@ -7,10 +7,10 @@ from bisect import bisect_right
 from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
 
 from api.models import User
 from api.security import require_roles
@@ -30,9 +30,40 @@ SHA256 = {
 }
 
 
+Feature = Annotated[float, Field(strict=True, ge=0, le=1e12, allow_inf_nan=False)]
+
+
+class FeatureRow(BaseModel):
+    """OpenAPI-visible feature contract, so schema-valid rows are scoreable rows."""
+
+    model_config = ConfigDict(extra="forbid")
+    golden_customer_id: str = Field(min_length=1, max_length=128, pattern=r"\S")
+    cutoff_at: AwareDatetime
+    identity_status: Literal[
+        "PROVISIONAL", "REVIEW_REQUIRED", "APPROVED", "REJECTED", "UNKNOWN"
+    ]
+    feature_version: Literal["event-time-dev-1.0"]
+    training_ready: Literal[False]
+    identity_time_policy: Literal["CURRENT_SNAPSHOT_RETROSPECTIVE"]
+    recency_days: Feature | None
+    tenure_days: Feature
+    purchase_count_365d: Feature
+    retained_revenue_365d: Feature
+    purchase_count_60d: Feature
+    purchase_count_90d: Feature
+    retained_revenue_90d: Feature
+
+    @field_validator("feature_version")
+    @classmethod
+    def _current_feature_version(cls, value: str) -> str:
+        if value != VERSION:
+            raise ValueError("Unexpected feature version")
+        return value
+
+
 class ScoreRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    rows: list[dict[str, Any]] = Field(min_length=1, max_length=100)
+    rows: list[FeatureRow] = Field(min_length=1, max_length=100)
 
 
 @lru_cache(maxsize=1)
@@ -172,17 +203,20 @@ def _propensity(artifact: dict, rows: list[dict]) -> list[float]:
     "",
     summary="Inspect saved development-only scores; NOT serving ready",
     responses={
-        400: {"description": "Invalid feature rows"},
+        409: {"description": "Feature rows conflict with model contract"},
         503: {"description": "Development score assets unavailable"},
     },
 )
 def score(
     request: ScoreRequest, _: User = Depends(require_roles("admin", "analyst"))
 ) -> dict:
+    rows = [row.model_dump(mode="json") for row in request.rows]
     try:
-        _validate(request.rows)
+        _validate(rows)
     except (ValueError, TypeError, OverflowError) as exc:
-        raise HTTPException(status_code=400, detail="Invalid feature rows") from exc
+        raise HTTPException(
+            status_code=409, detail="Feature rows conflict with model contract"
+        ) from exc
     try:
         models = _models()
     except (ValueError, KeyError, TypeError, OSError, OverflowError) as exc:
@@ -191,11 +225,13 @@ def score(
         ) from exc
     now = datetime.now(timezone.utc)
     try:
-        churn = churn_predict(models["churn"], request.rows, generated_at=now)
-        retail = _propensity(models["retail_purchase30"], request.rows)
-        renewal = _propensity(models["renewal60"], request.rows)
+        churn = churn_predict(models["churn"], rows, generated_at=now)
+        retail = _propensity(models["retail_purchase30"], rows)
+        renewal = _propensity(models["renewal60"], rows)
     except (ValueError, TypeError, OverflowError) as exc:
-        raise HTTPException(status_code=400, detail="Invalid feature rows") from exc
+        raise HTTPException(
+            status_code=409, detail="Feature rows conflict with model contract"
+        ) from exc
     return {
         "development_only": True,
         "serving_ready": False,
@@ -208,6 +244,6 @@ def score(
                 "retail_purchase30": r,
                 "renewal60": n,
             }
-            for row, c, r, n in zip(request.rows, churn, retail, renewal)
+            for row, c, r, n in zip(rows, churn, retail, renewal)
         ],
     }

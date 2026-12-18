@@ -58,9 +58,52 @@ def test_saved_offline_scores():
 def test_boundary_rejects_bad_rows_and_oversized_batch():
     with pytest.raises(ValidationError):
         ScoreRequest(rows=[{}] * 101)
+    with pytest.raises(ValidationError):
+        ScoreRequest(rows=[{"ground_truth": 1}])
+
+
+def test_schema_rejects_invalid_feature_rows_before_scoring():
+    from api.dev_scores import FeatureRow
+
+    fields = set(FeatureRow.model_fields)
+    assert fields == {
+        "golden_customer_id",
+        "cutoff_at",
+        "identity_status",
+        "feature_version",
+        "training_ready",
+        "identity_time_policy",
+        "recency_days",
+        "tenure_days",
+        "purchase_count_365d",
+        "retained_revenue_365d",
+        "purchase_count_60d",
+        "purchase_count_90d",
+        "retained_revenue_90d",
+    }
+    with pytest.raises(ValidationError):
+        ScoreRequest(rows=[{"ground_truth": 1}])
+
+
+def test_schema_valid_cutoff_before_training_boundary_is_conflict():
+    row = {
+        "golden_customer_id": "contract-row",
+        "cutoff_at": "2026-01-01T23:59:59+07:00",
+        "identity_status": "PROVISIONAL",
+        "feature_version": "event-time-dev-1.0",
+        "training_ready": False,
+        "identity_time_policy": "CURRENT_SNAPSHOT_RETROSPECTIVE",
+        "recency_days": 1,
+        "tenure_days": 1,
+        "purchase_count_365d": 1,
+        "retained_revenue_365d": 1,
+        "purchase_count_60d": 1,
+        "purchase_count_90d": 1,
+        "retained_revenue_90d": 1,
+    }
     with pytest.raises(HTTPException) as error:
-        score(ScoreRequest(rows=[{"ground_truth": 1}]), None)
-    assert error.value.status_code == 400
+        score(ScoreRequest(rows=[row]), None)
+    assert error.value.status_code == 409
 
 
 def test_requires_auth():
