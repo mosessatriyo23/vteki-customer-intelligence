@@ -1,0 +1,38 @@
+Churn79 fresh-extraction read-only verification — 2026-12-07
+Base: b6c77f0; branch: docs/final-model-evidence
+ZIP extracted into a new approved temporary directory, removed after verification.
+Only aggregate verifier output retained; extraction path sanitized. No records or mappings included.
+No external/service DB or cloud service accessed.
+
+{
+  "command": "python -m scripts.verify_churn_artifacts <fresh-extracted-directory>",
+  "exit_code": 0,
+  "verifier_output": {
+    "band": {
+      "HIGH": 25,
+      "LOW": 25,
+      "MEDIUM": 25,
+      "VERY_HIGH": 4
+    },
+    "hash_matches": true,
+    "null_valid_until": 79,
+    "path": "<fresh-approved-temp-extraction>",
+    "rows": 79,
+    "sha256": "9f41adde866ccc6d35bdd347c77d7a062e41bb98cf0ce397c2c5b42f34e5e187",
+    "status": {
+      "SCHEMA_PARTIAL": 79
+    },
+    "status_reasons": {
+      "FEWER_THAN_3_REASON_CODES": 1,
+      "INSUFFICIENT_EXPLANATION": 1,
+      "MISSING_BUSINESS_TEXT": 79,
+      "MISSING_PREDICTION_ID": 79,
+      "MISSING_PRODUCER_EXPIRY": 79,
+      "UNAPPROVED_TAXONOMY": 79,
+      "UNCALIBRATED": 79
+    },
+    "with_prediction_id": 0
+  },
+  "zip_crc_pass": true,
+  "zip_sha256": "3543376b077837ecc2091ef97c3314af24330e2ed425e9258ecd52a654c65b91"
+}
