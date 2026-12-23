@@ -381,8 +381,8 @@ def _clv_revenues(
             table.c.source_customer_ref.in_(mapping),
         )
     ).mappings()
-    revenues = {golden: [] for golden in versions}
-    seen = {}
+    revenues: dict[str, list[int]] = {golden: [] for golden in versions}
+    seen: dict[tuple[object, ...], int] = {}
     for row in rows:
         moment = _local(row["transaction_datetime"])
         if row["status"] not in QUALIFYING_STATUSES:

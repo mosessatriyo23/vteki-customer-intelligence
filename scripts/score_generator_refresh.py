@@ -29,6 +29,7 @@ from collections import Counter
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from pathlib import Path
+from typing import cast
 
 from services.data.models.frd_clv import CLVMethod, calculate_frd_clv
 from services.data.models.score_contract import validate_score_handoff
@@ -77,11 +78,13 @@ def clv_for_customer(
     elif frd_tier == "INSUFFICIENT_HISTORY":
         amount, tier = result["historical_value"], "INSUFFICIENT_HISTORY"
     else:
-        amount = result["historical_value"] + result["forward_value"]
+        amount = cast(float, result["historical_value"]) + cast(
+            float, result["forward_value"]
+        )
         # target_definitions v1.5: total < Rp200k groups under INSUFFICIENT_HISTORY.
         tier = frd_tier if frd_tier in VALIDATOR_TIERS else "INSUFFICIENT_HISTORY"
     return {
-        "clv_amount": None if amount is None else _rupiah(amount),
+        "clv_amount": None if amount is None else _rupiah(cast(float, amount)),
         "clv_tier": tier,
         "clv_tier_frd": frd_tier,
         "clv_historical_value": result["historical_value"],
