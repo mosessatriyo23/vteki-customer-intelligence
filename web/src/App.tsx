@@ -4951,6 +4951,12 @@ function ModelPredictionReviewPage({
   const [recordsLoading, setRecordsLoading] = useState(false)
   const [runsLoadFailed, setRunsLoadFailed] = useState(false)
   const [recordsLoadFailed, setRecordsLoadFailed] = useState(false)
+  // Demo package cutoff: docs/moses_data_ai/GENERATOR_REFRESH_20261205.md.
+  const [scoreCutoff, setScoreCutoff] = useState('2026-12-05T23:59:59+07:00')
+  const [scoreCreating, setScoreCreating] = useState(false)
+  const scoreRequestPending = useRef(false)
+  const [scoreError, setScoreError] = useState('')
+  const [scoreNotice, setScoreNotice] = useState('')
 
   const usageGrantEligible = Boolean(
     selectedRun &&
@@ -5019,6 +5025,31 @@ function ModelPredictionReviewPage({
       setError(failure instanceof Error ? failure.message : 'Berkas Moses tidak dapat diimpor.')
     } finally {
       setBusy(false)
+    }
+  }
+
+  async function createScoreRun(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (scoreRequestPending.current) return
+    const cutoff = scoreCutoff.trim()
+    setScoreError('')
+    setScoreNotice('')
+    if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/.test(cutoff) || Number.isNaN(Date.parse(cutoff))) {
+      setScoreError('Cutoff harus ISO 8601 lengkap dengan zona waktu, contoh 2026-12-05T23:59:59+07:00.')
+      return
+    }
+    scoreRequestPending.current = true
+    setScoreCreating(true)
+    try {
+      const created = await api.createModelScoreRun(token, GENERATOR_BATCH_ID, cutoff)
+      setScoreNotice(`Run #${created.id} dibuat dengan status menunggu review. Review independen tetap wajib; izin pakai tidak diberikan otomatis.`)
+      await refreshRuns().catch(() => setScoreError('Run dibuat, tetapi daftar gagal dimuat ulang. Muat ulang halaman.'))
+      await openRun(created)
+    } catch (failure) {
+      setScoreError(failure instanceof Error ? failure.message : 'Skor dev sintetis gagal dibuat.')
+    } finally {
+      scoreRequestPending.current = false
+      setScoreCreating(false)
     }
   }
 
@@ -5127,6 +5158,23 @@ function ModelPredictionReviewPage({
 
       <section className="model-review-layout">
         <div className="model-review-column">
+          <form className="panel" aria-label="Skor dev sintetis" onSubmit={createScoreRun} style={{ display: 'grid', gap: 14 }}>
+            <span className="panel-kicker">SINTETIS · DEVELOPMENT ONLY</span>
+            <h2>Buat skor dev sintetis</h2>
+            <p className="data-note" id="score-dev-help">
+              Maksimal 100 customer dari batch generator, bukan data produksi. CLV belum tersedia / SCHEMA_PARTIAL.
+              Review independen dan izin pakai tetap diperlukan; run ini tidak otomatis siap untuk NBA.
+            </p>
+            <label className="field-label" htmlFor="score-source-batch">Batch generator</label>
+            <input id="score-source-batch" value={GENERATOR_BATCH_ID} readOnly aria-describedby="score-dev-help" />
+            <label className="field-label" htmlFor="score-cutoff">Cutoff skor (ISO 8601 dengan zona waktu)</label>
+            <input id="score-cutoff" value={scoreCutoff} onChange={(event) => setScoreCutoff(event.target.value)} required disabled={scoreCreating} aria-describedby="score-dev-help" />
+            <button className="button button-primary" type="submit" disabled={busy || scoreCreating}>
+              {scoreCreating ? 'Membuat skor…' : 'Buat skor dev sintetis'}
+            </button>
+            {scoreError && <p className="field-error" role="alert">{scoreError}</p>}
+            {scoreNotice && <p role="status">{scoreNotice}</p>}
+          </form>
           <form className="panel" onSubmit={importRun} style={{ display: 'grid', gap: 14 }}>
             <span className="panel-kicker">UNGGAH HASIL MODEL</span>
             <h2 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: 17 }}>Unggah hasil prediksi</h2>

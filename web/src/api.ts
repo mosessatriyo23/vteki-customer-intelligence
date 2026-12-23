@@ -550,6 +550,7 @@ export const api = {
   reviews: (token: string) => request<ApiReview[]>('/governance/identity-reviews?status_filter=all', token),
   resolveReview: (token: string, id: number, approved: boolean, note: string) => request<ApiReview>(`/governance/identity-reviews/${id}/resolve`, token, { method: 'POST', body: JSON.stringify({ decision: approved ? 'approved' : 'rejected', review_note: note }) }),
   decisions: (token: string) => request<ApiDecision[]>('/governance/nba-decisions', token),
+  createModelScoreRun: (token: string, sourceBatchId: string, cutoffAt: string) => request<ApiModelPredictionRun>('/dev/scores/runs', token, { method: 'POST', body: JSON.stringify({ source_batch_id: sourceBatchId, cutoff_at: cutoffAt }) }),
   modelPredictionRuns: (token: string) => request<ApiModelPredictionRun[]>('/model-predictions/runs', token),
   modelPredictionRecords: (token: string, runId: number, offset = 0) => request<{ total: number; offset: number; records: ApiModelPredictionRecord[] }>(`/model-predictions/runs/${runId}/records?limit=100&offset=${offset}`, token),
   importModelPredictionRun: (token: string, manifest: Record<string, unknown>, records: Array<Record<string, unknown>>) => request<ApiModelPredictionRun>('/model-predictions/runs/import', token, { method: 'POST', body: JSON.stringify({ manifest, records }) }),
