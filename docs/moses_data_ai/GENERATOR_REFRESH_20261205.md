@@ -51,3 +51,33 @@ Rows stay `SCHEMA_PARTIAL` (raw uncalibrated churn, unapproved taxonomy, no
 prediction_id). They become serving-eligible only via CR-DEMO-01: `is_simulated` on the run
 and the row, independent review, `usage_approved`, and `VTEKI_ALLOW_SYNTHETIC_DEMO=true`.
 Attribution: AWAITING_OUTCOMES.
+
+## Stored-input score runs (`POST /dev/scores/runs`)
+
+The development endpoint now reuses `score_generator_refresh.clv_for_customer` and
+`enrich_record`, including FRD arithmetic, half-up rupiah rounding, and tier mapping.
+Revenue comes only from explicit non-PII columns of `source.transactions`, scoped to
+the requested batch and Golden customers through persisted
+`identity.source_identity_mapping` with the snapshot's registry version. Missing or
+mismatched mappings fail closed; neither source IDs nor Golden IDs are guessed.
+The window is `(cutoff - 365 days, cutoff]`, with the same qualifying statuses and
+business-fingerprint deduplication as `clv_retention.qualifying_transactions`.
+Conflicting duplicate revenues fail closed rather than selecting an arbitrary value.
+
+The aggregate-only retention table (no `_cohort` or customer rows) is bundled at
+`api/dev_score_assets/retention_table.json`, byte-preserved by `.gitattributes` and
+pinned to SHA256
+`667fbbff9eb1cc8b5721a4ec9e8f955c54dc1a9608dc5310b5a3af9b8d9fe6d6`.
+Its exact factors, not the rounded display values above, drive CLV. Missing factors
+stay unavailable; insufficient history retains the offline observed-value semantics.
+The scoring cutoff must be at or after the table's `outcome_end_at`
+(`2026-12-05T23:59:59+07:00`, timezone-aware comparison); earlier cutoffs would use
+retention outcomes from the future and fail with 409 before any run is created.
+Runs remain `pending_review`, `usage_approved=null`, `serving_ready=false`; CLV does
+not make raw churn contract-compliant or approve usage.
+
+`tests/test_dev_score_runs.py` exercises synthetic SQLite inputs in CI. Its optional
+local parity test reads the private `temp/opencode/generator-refresh-20261205`
+artifacts without copying customer rows into the repo: 100 CLV records match, all
+100 remain `SCHEMA_PARTIAL`, and frozen handoff validation passes 99, rejects 1
+(`clv_amount_invalid`, `clv_tier_unknown`). Missing local artifacts skip only parity.

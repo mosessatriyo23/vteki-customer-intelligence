@@ -1,1 +1,3 @@
 *.json -text
+# Original retention artifact uses CRLF; preserve its pinned bytes.
+retention_table.json whitespace=cr-at-eol

@@ -1,0 +1,64 @@
+{
+  "approved": false,
+  "cohort_customers": 17021,
+  "cutoff_at": "2025-12-05T23:59:59+07:00",
+  "definition": ">=1 deduplicated COMPLETED/PARTIAL_REFUND transaction in (cutoff, cutoff+365d], per frozen lifecycle segment at cutoff",
+  "development_only": true,
+  "history_days_before_cutoff": 183,
+  "horizon_days": 365,
+  "min_cell_customers": 30,
+  "outcome_complete": true,
+  "outcome_end_at": "2026-12-05T23:59:59+07:00",
+  "rfm_window_days": 365,
+  "segments": {
+    "ACTIVE": {
+      "any_activity_rate": 0.9993377483443708,
+      "any_activity_retained": 1509,
+      "customers": 1510,
+      "retained": 1507,
+      "retention_factor": 0.9980132450331126,
+      "status": "ESTIMATED"
+    },
+    "AT_RISK": {
+      "any_activity_rate": 0.8961748633879781,
+      "any_activity_retained": 656,
+      "customers": 732,
+      "retained": 580,
+      "retention_factor": 0.7923497267759563,
+      "status": "ESTIMATED"
+    },
+    "LOYAL": {
+      "any_activity_rate": 1.0,
+      "any_activity_retained": 2337,
+      "customers": 2337,
+      "retained": 2337,
+      "retention_factor": 1.0,
+      "status": "ESTIMATED"
+    },
+    "NEVER_TRANSACTED": {
+      "any_activity_rate": 0.9600427024553911,
+      "any_activity_retained": 6295,
+      "customers": 6557,
+      "retained": 6196,
+      "retention_factor": 0.9449443342992222,
+      "status": "ESTIMATED"
+    },
+    "NEW": {
+      "any_activity_rate": 0.9795011957635804,
+      "any_activity_retained": 2867,
+      "customers": 2927,
+      "retained": 2840,
+      "retention_factor": 0.9702767338571917,
+      "status": "ESTIMATED"
+    },
+    "OCCASIONAL": {
+      "any_activity_rate": 0.9242731575388776,
+      "any_activity_retained": 2734,
+      "customers": 2958,
+      "retained": 2476,
+      "retention_factor": 0.837052062204192,
+      "status": "ESTIMATED"
+    }
+  },
+  "version": "clv-retention-lifecycle-12m-empirical-dev-1"
+}
