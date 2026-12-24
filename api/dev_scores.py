@@ -12,18 +12,36 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import text
+from sqlalchemy import select, text
 from sqlalchemy.orm import Session
 from starlette.requests import Request
 
 from api.audit import get_request_id
 from api.database import get_db
 from api.model_predictions import _run_response, persist_prediction_import
-from api.models import ModelPredictionRun, RFMLifecycleSnapshot, User
+from api.models import (
+    ModelPredictionRun,
+    RFMLifecycleSnapshot,
+    SourceIdentityMapping,
+    User,
+)
 from api.security import require_roles
-from api.source_revenue import SourceForecastError, _load_batch
+from api.source_revenue import (
+    FINGERPRINT,
+    QUALIFYING_STATUSES,
+    TRANSACTION_COLUMNS,
+    SourceForecastError,
+    _load_batch,
+    _local,
+)
 from api.synthetic_feed import synthetic_feed_enabled
+from scripts.score_generator_refresh import (
+    CLV_METHOD_VERSION,
+    clv_for_customer,
+    enrich_record,
+)
 from services.data.features.snapshot import FIELDS, VERSION
+from services.data.ingestion.source_tables import SOURCE_TABLES
 from services.data.models.calibrated_propensity_importance import _parameters
 from services.data.models.churn_experiment import FEATURES
 from services.data.models.churn_inference import ChurnModel, _finite_numbers
@@ -46,6 +64,10 @@ SHA256 = {
     "retail_purchase30": "75b0944df261d44654bf556202f6fb2c5e4e2b9f8d99c78c4e6cc5d2f024170b",
     "renewal60": "7337b36e6b4b7dda311068d029555e1091272a1aa9de25b85376af7cedf1f905",
 }
+# clv_retention.py output (generator-refresh-20261205), aggregate cells only; the
+# customer-level "_cohort" list was stripped before bundling.
+RETENTION_SHA256 = "667fbbff9eb1cc8b5721a4ec9e8f955c54dc1a9608dc5310b5a3af9b8d9fe6d6"
+RETENTION_VERSION = "clv-retention-lifecycle-12m-empirical-dev-1"
 
 
 Feature = Annotated[float, Field(strict=True, ge=0, le=1e12, allow_inf_nan=False)]
@@ -300,11 +322,100 @@ def _snapshot_features(snapshot: RFMLifecycleSnapshot, cutoff: str) -> dict:
     }
 
 
+@lru_cache(maxsize=1)
+def _retention() -> dict:
+    try:
+        data = (ASSETS / "retention_table.json").read_bytes()
+        if hashlib.sha256(data).hexdigest() != RETENTION_SHA256:
+            raise ValueError("Retention checksum mismatch")
+        table = json.loads(data)
+        if (
+            table["version"] != RETENTION_VERSION
+            or table["development_only"] is not True
+            or table["approved"] is not False
+            or table["outcome_complete"] is not True
+            or table["horizon_days"] != 365
+            or "_cohort" in table
+        ):
+            raise ValueError("Unexpected retention contract")
+        return table
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(
+            status_code=503, detail="Development CLV asset unavailable"
+        ) from exc
+
+
+def _clv_revenues(
+    db: Session, snapshots: list[RFMLifecycleSnapshot], cutoff: datetime
+) -> dict[str, list[int]]:
+    """Same qualifying/dedup/window semantics as clv_retention and offline scoring.
+
+    Exact persisted batch + registry mapping, as in golden_customers.py. Only
+    source_revenue's runtime-granted transaction columns; no PII or raw payload.
+    """
+    batch_id = snapshots[0].source_batch_id
+    mappings = db.execute(
+        select(
+            SourceIdentityMapping.source_customer_id,
+            SourceIdentityMapping.golden_customer_id,
+            SourceIdentityMapping.registry_version,
+        ).where(
+            SourceIdentityMapping.source_batch_id == batch_id,
+            SourceIdentityMapping.golden_customer_id.in_(
+                [s.golden_customer_id for s in snapshots]
+            ),
+        )
+    ).all()
+    versions = {s.golden_customer_id: s.identity_registry_version for s in snapshots}
+    mapping = {}
+    for source_id, golden_id, version in mappings:
+        if version != versions[golden_id]:
+            raise ValueError("Stored identity mapping registry differs from snapshot")
+        mapping[source_id] = golden_id
+    if set(mapping.values()) != set(versions):
+        raise ValueError("Stored batch/registry mapping missing for scoring customers")
+    table = SOURCE_TABLES["transactions"]
+    rows = db.execute(
+        select(*(table.c[name] for name in TRANSACTION_COLUMNS)).where(
+            table.c.source_batch_id == batch_id,
+            table.c.source_customer_ref.in_(mapping),
+        )
+    ).mappings()
+    revenues: dict[str, list[int]] = {golden: [] for golden in versions}
+    seen: dict[tuple[object, ...], int] = {}
+    for row in rows:
+        moment = _local(row["transaction_datetime"])
+        if row["status"] not in QUALIFYING_STATUSES:
+            continue
+        key = tuple(
+            moment if f == "transaction_datetime" else row[f] for f in FINGERPRINT
+        )
+        amount = row["actual_revenue"]
+        if key in seen:
+            if seen[key] != amount:
+                raise ValueError("Conflicting duplicate source transactions")
+            continue
+        seen[key] = amount
+        if cutoff - timedelta(days=365) < moment <= cutoff:
+            revenues[mapping[row["source_customer_ref"]]].append(amount)
+    return {golden: sorted(amounts) for golden, amounts in revenues.items()}
+
+
 def _review_records(
-    snapshots: list[RFMLifecycleSnapshot], cutoff: str
+    snapshots: list[RFMLifecycleSnapshot], cutoff: str, revenues: dict[str, list[int]]
 ) -> tuple[list[dict], dict, str]:
+    retention = _retention()
+    if datetime.fromisoformat(cutoff) < datetime.fromisoformat(
+        retention["outcome_end_at"]
+    ):
+        raise ValueError("Scoring cutoff precedes retention outcome end")
     rows = [_snapshot_features(snapshot, cutoff) for snapshot in snapshots]
     churn, retail, renewal = score_features(rows)
+    factors = {
+        segment: cell["retention_factor"]
+        for segment, cell in retention["segments"].items()
+        if cell["status"] == "ESTIMATED"
+    }
     # Fingerprint stored inputs and model assets, never generation time.
     input_sha256 = hashlib.sha256(
         json.dumps(
@@ -320,6 +431,9 @@ def _review_records(
                     for s in snapshots
                 ],
                 "models": SHA256,
+                "clv_revenues": revenues,
+                "retention_sha256": RETENTION_SHA256,
+                "clv_method_version": CLV_METHOD_VERSION,
                 "contract_producer_version": CONTRACT_PRODUCER_VERSION,
                 "producer_version": RUN_PRODUCER_VERSION,
             },
@@ -335,22 +449,26 @@ def _review_records(
         record = build_record(
             prediction, explain(prediction), generated_at=generated_at
         )
-        record_reasons = [*record["contract_status_reasons"], "CLV_UNAVAILABLE"]
+        enriched = enrich_record(
+            record,
+            propensity_purchase=purchase,
+            propensity_renew=renew,
+            clv=clv_for_customer(
+                snapshot.golden_customer_id,
+                revenues[snapshot.golden_customer_id],
+                snapshot.lifecycle,
+                factors=factors,
+                retention_version=retention["version"],
+                computed_at=datetime.fromisoformat(generated_at),
+            ),
+            lifecycle_stage=snapshot.lifecycle,
+        )
         records.append(
             {
-                **record,
-                "contract_status_reasons": record_reasons,
-                "churn_score": record["score"],
-                "churn_risk_band": record["band"],
-                "propensity_purchase": purchase,
-                "propensity_renew": renew,
-                "propensity_booking": None,
-                "propensity_booking_status": "NO_MODEL",
-                "lifecycle_stage": snapshot.lifecycle,
+                **enriched,
                 "identity_status": row["identity_status"],
                 "source_batch_id": snapshot.source_batch_id,
                 "producer_version": RUN_PRODUCER_VERSION,
-                "is_simulated": True,
             }
         )
     data = (
@@ -374,11 +492,21 @@ def _review_records(
         "serving_ready": False,
         "approved": False,
         "prediction_id_produced": False,
-        "clv_fields_produced": False,
-        "clv_blocker": (
-            "RFM snapshots hold aggregates only; FRD CLV needs eligible transaction "
-            "revenues and an estimated retention table"
+        "clv_fields_produced": True,
+        "clv_method_version": CLV_METHOD_VERSION,
+        "clv_revenue_source": (
+            "source.transactions via identity.source_identity_mapping "
+            "(same batch and registry version), 365 days before cutoff"
         ),
+        "clv_retention_table": {
+            "sha256": RETENTION_SHA256,
+            **{
+                k: retention[k]
+                for k in ("version", "cutoff_at", "outcome_end_at", "segments")
+            },
+        },
+        "counts_by_clv_tier": dict(Counter(str(r["clv_tier"]) for r in records)),
+        "counts_by_clv_status": dict(Counter(r["clv_status"] for r in records)),
         "propensity_booking": "NOT_PRODUCED_NO_MODEL",
         "rows": len(records),
         "counts_by_contract_status": dict(
@@ -440,7 +568,10 @@ def create_score_run(
             detail=f"At most {MAX_RUN_CUSTOMERS} customers can be scored per run",
         )
     try:
-        records, manifest, input_sha256 = _review_records(snapshots, cutoff.isoformat())
+        revenues = _clv_revenues(db, snapshots, cutoff)
+        records, manifest, input_sha256 = _review_records(
+            snapshots, cutoff.isoformat(), revenues
+        )
     except (ValueError, TypeError, OverflowError) as exc:
         raise HTTPException(
             status_code=409, detail="Snapshots conflict with model contract"

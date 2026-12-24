@@ -6,6 +6,8 @@ COPY requirements.txt ./requirements.txt
 RUN pip install --no-cache-dir -r requirements.txt
 COPY api ./api
 COPY services ./services
+# Shared stdlib-only CLV enrichment used by development score runs.
+COPY scripts/score_generator_refresh.py ./scripts/score_generator_refresh.py
 COPY migrations ./migrations
 COPY alembic.ini ./alembic.ini
 
