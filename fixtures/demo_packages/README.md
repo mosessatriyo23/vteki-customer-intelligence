@@ -99,4 +99,10 @@ Hash output delivery/replay:
 
 Delivery diverifikasi dengan ekstraksi baru: 20/20 file byte-identik, semua 19 evidence hashes cocok, validator sukses, replay resolver/profile/segmen menghasilkan hash identik. Exporter tests: 7 passed. Tidak ada acceptance PostgreSQL/UI atau approval governance; jangan klaim sudah diterima James.
 
+## Upload browser `/dev/demo-upload` (paket `SINTETIS-demo100-20261205.zip`)
+
+Endpoint admin-only ini menulis raw/source/identity/snapshot, yang **tidak** boleh dilakukan role runtime API (`scripts/runtime_roles.sql`). Grant runtime tidak diperluas. Endpoint memakai engine terpisah dari `VTEKI_DEMO_INGEST_DATABASE_URL` (login demo writer); bila tidak diset, respons `503` dan DB runtime tidak disentuh untuk import (auth admin tetap via `DATABASE_URL` biasa).
+
+**Wajib: database sama, role berbeda.** `/dev/scores/runs` membaca lewat `DATABASE_URL` biasa, jadi `VTEKI_DEMO_INGEST_DATABASE_URL` harus menunjuk ke database **yang sama** yang dibaca app (database demo terisolasi), hanya dengan login writer berhak tulis. URL ke database lain membuat import sukses namun skor tidak melihat datanya. Jangan pernah arahkan ke produksi. Retry `ingest` yang `ALREADY_DONE` memverifikasi payload raw tersimpan sama dengan baris CSV pinned; selisih → `409`.
+
 Boundary import/persistence dan keterbatasan lengkap: [handoff](../../docs/moses_data_ai/SYNTHETIC_DATA_PACKAGE_HANDOFF_2026-12-03.md). Tidak ada perubahan API/worker/services pada delivery ini.

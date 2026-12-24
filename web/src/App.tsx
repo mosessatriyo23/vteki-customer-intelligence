@@ -4888,6 +4888,68 @@ function modelUsagePermissionLabel(run: ApiModelPredictionRun): string {
   return 'Reviewed; permission not granted'
 }
 
+const DEMO_STAGES = ['validate', 'ingest', 'identity', 'publish'] as const
+
+function DemoUploadPanel({ token }: { token: string }) {
+  const [file, setFile] = useState<File | null>(null)
+  const [running, setRunning] = useState(false)
+  const pending = useRef(false)
+  const [statuses, setStatuses] = useState<Record<string, string>>({})
+  const [error, setError] = useState('')
+  const [done, setDone] = useState(false)
+
+  async function upload(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (!file || pending.current) return
+    setError('')
+    setDone(false)
+    setStatuses({})
+    if (file.name !== 'SINTETIS-demo100-20261205.zip' || file.size > 1024 * 1024) {
+      setError('Pilih SINTETIS-demo100-20261205.zip, maksimal 1 MiB.')
+      return
+    }
+    pending.current = true
+    setRunning(true)
+    let active = ''
+    try {
+      for (const stage of DEMO_STAGES) {
+        active = stage
+        setStatuses((current) => ({ ...current, [stage]: 'Memproses…' }))
+        const result = await api.uploadDemoStage(token, stage, file)
+        if (!['DONE', 'ALREADY_DONE'].includes(result.status)) throw new Error('Status tahap tidak dikenal.')
+        setStatuses((current) => ({ ...current, [stage]: result.status }))
+      }
+      setDone(true)
+    } catch (failure) {
+      setStatuses((current) => ({ ...current, [active]: 'Gagal' }))
+      setError(failure instanceof Error ? failure.message : 'Paket demo gagal diproses.')
+    } finally {
+      pending.current = false
+      setRunning(false)
+    }
+  }
+
+  return (
+    <form className="panel" aria-label="Unggah paket demo" onSubmit={upload} style={{ display: 'grid', gap: 14 }}>
+      <span className="panel-kicker">SINTETIS · ADMIN ONLY</span>
+      <h2>Unggah paket demo</h2>
+      <p className="data-note" id="demo-upload-help">
+        Hanya SINTETIS-demo100-20261205.zip: 100 CRM, bukan data produksi. Identitas tetap PROVISIONAL;
+        tidak memberi persetujuan identitas atau izin pakai skor. Biarkan halaman terbuka sampai selesai.
+        Ulangi paket yang sama bila terputus; server memeriksa tahap yang sudah selesai.
+      </p>
+      <label className="field-label" htmlFor="demo-package">Paket demo ZIP</label>
+      <input id="demo-package" type="file" accept=".zip,application/zip" disabled={running} aria-describedby="demo-upload-help" onChange={(event) => { setFile(event.target.files?.[0] ?? null); setDone(false); setStatuses({}); setError('') }} />
+      <button className="button button-primary" type="submit" disabled={!file || running}>{running ? 'Memproses paket…' : 'Proses paket demo'}</button>
+      <ol aria-label="Status tahap demo" aria-live="polite">
+        {DEMO_STAGES.map((stage) => <li key={stage}>{stage}: {statuses[stage] ?? 'Menunggu'}</li>)}
+      </ol>
+      {error && <p className="field-error" role="alert">{error}</p>}
+      {done && <p role="status">Paket siap. Gunakan “Buat skor dev sintetis” di bawah.</p>}
+    </form>
+  )
+}
+
 function ModelPredictionReviewPage({
   token,
   userId,
@@ -5158,6 +5220,7 @@ function ModelPredictionReviewPage({
 
       <section className="model-review-layout">
         <div className="model-review-column">
+          {canDecideUsage && <DemoUploadPanel token={token} />}
           <form className="panel" aria-label="Skor dev sintetis" onSubmit={createScoreRun} style={{ display: 'grid', gap: 14 }}>
             <span className="panel-kicker">SINTETIS · DEVELOPMENT ONLY</span>
             <h2>Buat skor dev sintetis</h2>

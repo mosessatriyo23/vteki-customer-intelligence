@@ -347,7 +347,7 @@ async function executeRequest<T>(
     const headers = new Headers(init.headers)
     headers.set('Accept', 'application/json')
     headers.set('X-Correlation-ID', correlationId)
-    if (init.body) headers.set('Content-Type', 'application/json')
+    if (init.body && !headers.has('Content-Type')) headers.set('Content-Type', 'application/json')
     if (token) headers.set('Authorization', `Bearer ${token}`)
     const controller = new AbortController()
     const externalSignal = init.signal
@@ -550,6 +550,7 @@ export const api = {
   reviews: (token: string) => request<ApiReview[]>('/governance/identity-reviews?status_filter=all', token),
   resolveReview: (token: string, id: number, approved: boolean, note: string) => request<ApiReview>(`/governance/identity-reviews/${id}/resolve`, token, { method: 'POST', body: JSON.stringify({ decision: approved ? 'approved' : 'rejected', review_note: note }) }),
   decisions: (token: string) => request<ApiDecision[]>('/governance/nba-decisions', token),
+  uploadDemoStage: (token: string, stage: string, zip: Blob) => request<{ status: string }>(`/dev/demo-upload?stage=${stage}`, token, { method: 'POST', body: zip, headers: { 'Content-Type': 'application/zip' } }, 60_000),
   createModelScoreRun: (token: string, sourceBatchId: string, cutoffAt: string) => request<ApiModelPredictionRun>('/dev/scores/runs', token, { method: 'POST', body: JSON.stringify({ source_batch_id: sourceBatchId, cutoff_at: cutoffAt }) }),
   modelPredictionRuns: (token: string) => request<ApiModelPredictionRun[]>('/model-predictions/runs', token),
   modelPredictionRecords: (token: string, runId: number, offset = 0) => request<{ total: number; offset: number; records: ApiModelPredictionRecord[] }>(`/model-predictions/runs/${runId}/records?limit=100&offset=${offset}`, token),

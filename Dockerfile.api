@@ -8,6 +8,8 @@ COPY api ./api
 COPY services ./services
 # Shared stdlib-only CLV enrichment used by development score runs.
 COPY scripts/score_generator_refresh.py ./scripts/score_generator_refresh.py
+# Browser upload reuses pins/extractor; ZIP itself arrives in each request.
+COPY scripts/run_synthetic_isolated_publish.py ./scripts/run_synthetic_isolated_publish.py
 COPY migrations ./migrations
 COPY alembic.ini ./alembic.ini
 

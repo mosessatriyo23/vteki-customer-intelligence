@@ -66,6 +66,27 @@ def test_unknown_package_name_is_rejected_before_session_access():
         run(forbidden, isolated_database=True, package_name="other.zip")
 
 
+@pytest.mark.parametrize("kind", ["members", "uncompressed"])
+def test_archive_limits_before_extraction(tmp_path, monkeypatch, kind):
+    import hashlib
+
+    import scripts.run_synthetic_isolated_publish as runner
+
+    archive = tmp_path / "large.zip"
+    with ZipFile(archive, "w") as zipped:
+        if kind == "members":
+            for i in range(65):
+                zipped.writestr(f"file{i}", "x")
+        else:
+            zipped.writestr("large", "x" * (8 * 1024 * 1024 + 1))
+    monkeypatch.setattr(
+        runner, "PACKAGE_SHA256", hashlib.sha256(archive.read_bytes()).hexdigest()
+    )
+    with pytest.raises(ValueError, match="Archive limits"):
+        extract_source_package(archive, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+
+
 def test_traversal_rejected_even_with_matching_checksum(tmp_path, monkeypatch):
     import hashlib
 

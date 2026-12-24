@@ -48,6 +48,10 @@ def extract_source_package(
         "package/generation_manifest.json"
     }
     with ZipFile(archive) as zipped:
+        members = zipped.infolist()
+        # Defense in depth beyond the pin: pinned packages are 20 members, <1 MiB.
+        if len(members) > 64 or sum(m.file_size for m in members) > 8 * 1024 * 1024:
+            raise ValueError("Archive limits exceeded")
         names = zipped.namelist()
         for name in names:
             path = PurePosixPath(name)
@@ -59,6 +63,25 @@ def extract_source_package(
         for name in sorted(expected):
             (destination / PurePosixPath(name).name).write_bytes(zipped.read(name))
     return destination
+
+
+def raw_rows_match(session, source: Path, batch_id: str, filename: str) -> bool:
+    """Persisted raw payloads equal the pinned CSV rows (order-insensitive)."""
+    from sqlalchemy import select
+
+    from api.models import IngestionRawRow
+
+    with (source / filename).open(newline="", encoding="utf-8") as stream:
+        expected = list(csv.DictReader(stream))
+    stored = session.scalars(
+        select(IngestionRawRow).where(
+            IngestionRawRow.batch_id == batch_id,
+            IngestionRawRow.table_name == filename,
+        )
+    ).all()
+    return sorted(json.dumps(r.payload, sort_keys=True) for r in stored) == sorted(
+        json.dumps(r, sort_keys=True) for r in expected
+    )
 
 
 def run(
@@ -87,7 +110,6 @@ def run(
         Base,
         GoldenCustomer,
         IngestionBatch,
-        IngestionRawRow,
         ProfileSnapshot,
         RFMLifecycleSnapshot,
     )
@@ -231,17 +253,7 @@ def run(
                 )
                 if counts[filename] != meta["row_count"]:
                     raise ValueError(f"Typed source count mismatch: {filename}")
-                with (source / filename).open(newline="", encoding="utf-8") as stream:
-                    expected = list(csv.DictReader(stream))
-                stored = session.scalars(
-                    select(IngestionRawRow).where(
-                        IngestionRawRow.batch_id == batch_id,
-                        IngestionRawRow.table_name == filename,
-                    )
-                ).all()
-                if sorted(
-                    json.dumps(r.payload, sort_keys=True) for r in stored
-                ) != sorted(json.dumps(r, sort_keys=True) for r in expected):
+                if not raw_rows_match(session, source, batch_id, filename):
                     raise ValueError(f"Raw source rows mismatch: {filename}")
             profile_rows = session.scalars(select(ProfileSnapshot)).all()
             segment_rows = session.scalars(select(RFMLifecycleSnapshot)).all()
