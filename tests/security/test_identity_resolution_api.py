@@ -1,13 +1,13 @@
 """Item #5 lewat API: antrean review dan approval Golden (RBAC, SoD, audit)."""
 
 import pytest
-from services.data.identity.review_cases import (
-    generate_and_resolve,
-    materialize_review_cases,
-)
 from sqlalchemy import select
 
 from api.models import AuditEvent, GoldenCustomer, ReviewQueueItem
+from tests.identity_review_cases import (
+    generate_and_resolve,
+    materialize_review_cases,
+)
 from tests.security.test_golden_page import page_client  # noqa: F401  (fixture reuse)
 
 

@@ -7,7 +7,7 @@ from sqlalchemy.pool import StaticPool
 
 from api.database import SQLITE_SCHEMA_TRANSLATE_MAP, Base
 from api.models import ReviewQueueItem
-from scripts.identity_review_cases import (
+from tests.identity_review_cases import (
     generate_and_resolve,
     materialize_review_cases,
     select_review_cases,
