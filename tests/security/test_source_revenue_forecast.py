@@ -164,7 +164,10 @@ def test_runtime_grants_match_columns_read():
         assert match, table
         assert set(match[1].replace(",", " ").split()) == set(columns)
         assert not re.search(r"GRANT [A-Z, ]+ ON " + re.escape(table) + r"\b", sql)
-    assert "ingestion_raw_rows TO vteki_api_runtime" not in sql
+    # Ingestion status only counts raw rows per table; the payload stays unreadable.
+    assert re.findall(
+        r"GRANT ([^;]+?)\s+ON stg\.ingestion_raw_rows TO vteki_api_runtime;", sql
+    ) == ["SELECT (batch_id, table_name)"]
 
 
 def test_default_allowlist_is_the_generator_zip_batch(dataset):

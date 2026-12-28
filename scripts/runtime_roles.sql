@@ -207,6 +207,29 @@ GRANT SELECT ON
     identity.source_identity_mapping
 TO vteki_worker_runtime;
 
+-- Worker re-evaluates each customer before sending, through the same loaders as
+-- the API (api/decision_inputs.py SOURCE_COLUMNS_READ). Same exact columns: no
+-- phone, email, address or raw payload.
+GRANT USAGE ON SCHEMA source TO vteki_worker_runtime;
+GRANT SELECT (source_consent_id, source_customer_ref, purpose, channel_code,
+              state, captured_at, expires_at)
+    ON source.consent_events TO vteki_worker_runtime;
+GRANT SELECT (source_case_id, source_customer_ref, category, severity, status,
+              opened_at, closed_at)
+    ON source.service_cases TO vteki_worker_runtime;
+GRANT SELECT (crm_customer_id, full_name, join_date, preferred_branch_code)
+    ON source.crm_customers TO vteki_worker_runtime;
+GRANT SELECT (source_customer_ref, expires_at)
+    ON source.membership_events TO vteki_worker_runtime;
+GRANT SELECT (source_transaction_id, source_customer_ref)
+    ON source.transactions TO vteki_worker_runtime;
+GRANT SELECT (source_transaction_id, item_code)
+    ON source.transaction_items TO vteki_worker_runtime;
+GRANT SELECT (item_code, item_type, category, availability_flag, status)
+    ON source.catalogue_items TO vteki_worker_runtime;
+GRANT SELECT (branch_code, branch_name)
+    ON source.branches TO vteki_worker_runtime;
+
 -- Worker checks contact frequency and persists contacts produced by simulation.
 GRANT SELECT, INSERT ON act.campaign_contact_history TO vteki_worker_runtime;
 

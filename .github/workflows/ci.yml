@@ -562,11 +562,19 @@ jobs:
                           (table, column),
                       ).fetchone()[0]:
                           raise SystemExit(f"FAILED: vteki_api SELECT {table}.{column}")
+                      if not connection.execute(
+                          "SELECT has_column_privilege('vteki_worker', %s, %s, 'SELECT')",
+                          (table, column),
+                      ).fetchone()[0]:
+                          raise SystemExit(
+                              f"FAILED: vteki_worker SELECT {table}.{column}"
+                          )
                   if connection.execute(
-                      "SELECT has_table_privilege('vteki_api', %s, 'SELECT')",
-                      (table,),
+                      "SELECT has_table_privilege('vteki_api', %s, 'SELECT')"
+                      " OR has_table_privilege('vteki_worker', %s, 'SELECT')",
+                      (table, table),
                   ).fetchone()[0]:
-                      raise SystemExit(f"FAILED: vteki_api has table-wide SELECT on {table}")
+                      raise SystemExit(f"FAILED: runtime role has table-wide SELECT on {table}")
                   print(f"PASS: vteki_api column-scoped NBA read on {table}")
               # Customer 360 consent (api/golden_consent.py CONSENT_C360_COLUMNS).
               for column in (
@@ -594,10 +602,11 @@ jobs:
                   ("stg.ingestion_raw_rows", "payload"),
               ):
                   if connection.execute(
-                      "SELECT has_column_privilege('vteki_api', %s, %s, 'SELECT')",
-                      (table, column),
+                      "SELECT has_column_privilege('vteki_api', %s, %s, 'SELECT')"
+                      " OR has_column_privilege('vteki_worker', %s, %s, 'SELECT')",
+                      (table, column, table, column),
                   ).fetchone()[0]:
-                      raise SystemExit(f"FAILED: vteki_api can read {table}.{column}")
+                      raise SystemExit(f"FAILED: runtime role can read {table}.{column}")
               print("PASS: vteki_api cannot read source PII or raw payloads")
 
           for role, password, runtime_role in (
