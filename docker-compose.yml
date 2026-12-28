@@ -24,12 +24,19 @@ services:
       db:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-vteki_intelligence}
-      MIGRATION_DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-vteki_intelligence}
+      DATABASE_URL: ${EXTERNAL_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-vteki_intelligence}}
+      MIGRATION_DATABASE_URL: ${EXTERNAL_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-vteki_intelligence}}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       ACCESS_TOKEN_TTL_MINUTES: ${ACCESS_TOKEN_TTL_MINUTES:-30}
       BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:?Set BOOTSTRAP_ADMIN_EMAIL in .env}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:?Set BOOTSTRAP_ADMIN_PASSWORD in .env}
+      # Synthetic demo only. The upload stays closed (403) while the flag is not "true".
+      VTEKI_DEMO_SYNTHETIC_FEED: ${VTEKI_DEMO_SYNTHETIC_FEED:-false}
+      VTEKI_DEMO_INGEST_DATABASE_URL: ${VTEKI_DEMO_INGEST_DATABASE_URL:-${EXTERNAL_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-vteki_intelligence}}}
+      DEMO_ADMIN_PASSWORD: ${DEMO_ADMIN_PASSWORD:-}
+      DEMO_ANALYST_PASSWORD: ${DEMO_ANALYST_PASSWORD:-}
+      DEMO_OPERATOR_PASSWORD: ${DEMO_OPERATOR_PASSWORD:-}
+      DEMO_CAMPAIGN_MANAGER_PASSWORD: ${DEMO_CAMPAIGN_MANAGER_PASSWORD:-}
     ports:
       - "${API_PORT:-8000}:8000"
     command: ["sh", "-c", "alembic upgrade head && uvicorn api.main:app --host 0.0.0.0 --port 8000"]
@@ -47,9 +54,10 @@ services:
       api:
         condition: service_healthy
     environment:
-      DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-vteki_intelligence}
+      DATABASE_URL: ${EXTERNAL_DATABASE_URL:-postgresql+psycopg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/${POSTGRES_DB:-vteki_intelligence}}
       JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in .env}
       PIPELINE_INTERVAL_MINUTES: ${PIPELINE_INTERVAL_MINUTES:-15}
+      VTEKI_DEMO_SYNTHETIC_FEED: ${VTEKI_DEMO_SYNTHETIC_FEED:-false}
       PREDICTION_IMPORT_ROOT: ${PREDICTION_IMPORT_ROOT:-/var/lib/vteki/prediction-import}
     volumes:
       - type: bind

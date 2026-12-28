@@ -101,12 +101,31 @@ GRANT SELECT, INSERT ON msr.campaign_measurements TO vteki_api_runtime;
 GRANT SELECT, INSERT ON msr.forecast_runs TO vteki_api_runtime;
 GRANT USAGE ON SEQUENCE msr.forecast_runs_id_seq TO vteki_api_runtime;
 
+-- Campaign outcomes (FR-ATR-001, migration 0032) are append-only: no UPDATE/DELETE.
+GRANT SELECT, INSERT ON msr.campaign_outcomes TO vteki_api_runtime;
+GRANT USAGE ON SEQUENCE msr.campaign_outcomes_id_seq TO vteki_api_runtime;
+
 GRANT SELECT ON stg.pipeline_runs TO vteki_api_runtime;
 
 -- Read-only access for identity and customer 360 views.
 GRANT SELECT ON ALL TABLES IN SCHEMA
     identity, customer360, segmentation
 TO vteki_api_runtime;
+
+-- Identity review decisions and Golden approval (api/identity_resolution.py).
+-- History and audit tables are append-only; UPDATE is limited to decision columns.
+GRANT UPDATE (status, reviewer_id, reviewer_note, decided_at)
+    ON identity.review_queue TO vteki_api_runtime;
+GRANT UPDATE (status, updated_at, merged_into_golden_id)
+    ON identity.golden_customers TO vteki_api_runtime;
+GRANT UPDATE (golden_customer_id, assignment_type, assigned_at)
+    ON identity.source_identity_mapping TO vteki_api_runtime;
+GRANT INSERT ON
+    identity.identity_mapping_history,
+    identity.review_decision_history,
+    identity.review_audit_log
+TO vteki_api_runtime;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA identity TO vteki_api_runtime;
 
 -- Minimal read-only name projection for Golden Customer 360 (no phone/email PII).
 GRANT USAGE ON SCHEMA source TO vteki_api_runtime;
@@ -125,6 +144,13 @@ GRANT SELECT (source_customer_ref, source_system, branch_code, channel_code,
 GRANT SELECT (batch_id, schema_version, seed, as_of_date, manifest_payload,
               table_checksums, status, row_counts, published_at)
     ON stg.ingestion_batches TO vteki_api_runtime;
+
+-- Ingestion status (api/ingestion_status.py): the remaining summary columns and
+-- row counts per table. The raw payload column is not granted (may hold PII).
+GRANT SELECT (loaded_at, rejection_reasons)
+    ON stg.ingestion_batches TO vteki_api_runtime;
+GRANT SELECT (batch_id, table_name)
+    ON stg.ingestion_raw_rows TO vteki_api_runtime;
 
 -- NBA / nudge source loaders (api/decision_inputs.py SOURCE_COLUMNS_READ).
 -- Exact columns only: consent/case/membership status and timestamps, join date,
@@ -172,6 +198,37 @@ TO vteki_worker_runtime;
 
 -- Worker sends only the latest APPROVED message version (never a draft).
 GRANT SELECT ON act.campaign_message_versions TO vteki_worker_runtime;
+
+-- Worker resolves approved Golden Customer references for campaign execution
+-- (api.decision_inputs.load_approved_customer_golden_refs). Read-only, two tables.
+GRANT USAGE ON SCHEMA identity TO vteki_worker_runtime;
+GRANT SELECT ON
+    identity.golden_customers,
+    identity.source_identity_mapping
+TO vteki_worker_runtime;
+
+-- Worker re-evaluates each customer before sending, through the same loaders as
+-- the API (api/decision_inputs.py SOURCE_COLUMNS_READ). Same exact columns: no
+-- phone, email, address or raw payload.
+GRANT USAGE ON SCHEMA source TO vteki_worker_runtime;
+GRANT SELECT (source_consent_id, source_customer_ref, purpose, channel_code,
+              state, captured_at, expires_at)
+    ON source.consent_events TO vteki_worker_runtime;
+GRANT SELECT (source_case_id, source_customer_ref, category, severity, status,
+              opened_at, closed_at)
+    ON source.service_cases TO vteki_worker_runtime;
+GRANT SELECT (crm_customer_id, full_name, join_date, preferred_branch_code)
+    ON source.crm_customers TO vteki_worker_runtime;
+GRANT SELECT (source_customer_ref, expires_at)
+    ON source.membership_events TO vteki_worker_runtime;
+GRANT SELECT (source_transaction_id, source_customer_ref)
+    ON source.transactions TO vteki_worker_runtime;
+GRANT SELECT (source_transaction_id, item_code)
+    ON source.transaction_items TO vteki_worker_runtime;
+GRANT SELECT (item_code, item_type, category, availability_flag, status)
+    ON source.catalogue_items TO vteki_worker_runtime;
+GRANT SELECT (branch_code, branch_name)
+    ON source.branches TO vteki_worker_runtime;
 
 -- Worker checks contact frequency and persists contacts produced by simulation.
 GRANT SELECT, INSERT ON act.campaign_contact_history TO vteki_worker_runtime;

@@ -1,4 +1,4 @@
-"""runtime_roles.sql grants vteki_api exactly the source columns the NBA/nudge loaders read."""
+"""runtime_roles.sql grants the API and worker only the source columns the loaders read."""
 
 import re
 from pathlib import Path
@@ -9,7 +9,9 @@ from services.data.ingestion.source_tables import SOURCE_TABLES
 
 SQL_PATH = Path(__file__).resolve().parents[2] / "scripts/runtime_roles.sql"
 SQL = SQL_PATH.read_text(encoding="utf-8")
-GRANT = re.compile(r"GRANT SELECT \(([^)]+)\)\s+ON source\.(\w+) TO vteki_api_runtime;")
+GRANT = re.compile(
+    r"GRANT SELECT \(([^)]+)\)\s+ON source\.(\w+) TO vteki_(api|worker)_runtime;"
+)
 # Contact data and free-text capture metadata must never reach the runtime role.
 FORBIDDEN = {
     ("crm_customers", "phone_raw"),
@@ -23,9 +25,11 @@ FORBIDDEN = {
 }
 
 
-def _granted() -> dict[str, set[str]]:
+def _granted(role: str = "api") -> dict[str, set[str]]:
     granted: dict[str, set[str]] = {}
-    for columns, table in GRANT.findall(SQL):
+    for columns, table, grantee in GRANT.findall(SQL):
+        if grantee != role:
+            continue
         granted.setdefault(table, set()).update(columns.replace(",", " ").split())
     return granted
 
@@ -35,6 +39,12 @@ def test_grants_cover_every_column_the_loaders_read():
     for table, columns in SOURCE_COLUMNS_READ.items():
         assert set(columns) <= granted.get(table, set()), table
         assert set(columns) <= set(SOURCE_TABLES[table].c.keys()), table
+
+
+def test_worker_reads_exactly_the_loader_columns():
+    assert _granted("worker") == {
+        table: set(columns) for table, columns in SOURCE_COLUMNS_READ.items()
+    }
 
 
 def test_no_table_wide_or_pii_source_grants():
@@ -70,4 +80,6 @@ def test_c360_consent_columns_are_granted_and_non_pii():
 
 def _strip_column_grants() -> str:
     sql = GRANT.sub("", SQL)
-    return re.sub(r"GRANT USAGE ON SCHEMA source TO vteki_api_runtime;", "", sql)
+    return re.sub(
+        r"GRANT USAGE ON SCHEMA source TO vteki_(api|worker)_runtime;", "", sql
+    )

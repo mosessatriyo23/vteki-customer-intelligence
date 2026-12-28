@@ -11,6 +11,35 @@ Platform starter untuk arsitektur data pelanggan dengan PostgreSQL, JWT/RBAC, au
 
 Bootstrap ditolak jika tabel user sudah berisi akun. User berikutnya dibuat admin lewat `POST /auth/users`.
 
+Bila port sudah terpakai, ubah `WEB_PORT`, `API_PORT`, atau `POSTGRES_PORT` di `.env`, lalu ulangi langkah 2.
+
+## Memuat data demo
+
+Database baru masih kosong. Langkah ini mengisinya dengan 100 pelanggan sintetis. Jangan lakukan pada database yang berisi pelanggan nyata.
+
+1. Di `.env`, isi `VTEKI_DEMO_SYNTHETIC_FEED=true` dan empat `DEMO_..._PASSWORD` (minimal 12 karakter).
+2. Terapkan dengan `docker compose --env-file .env up -d`.
+3. Buat akun empat peran dengan `docker compose exec api python -m api.demo_accounts`. Emailnya `admin.demo100@example.com`, `analyst.demo100@example.com`, `operator.demo100@example.com`, dan `campaign.demo100@example.com`.
+4. Masuk sebagai admin, buka **Tinjau Hasil Model**, pilih `fixtures/demo_packages/SINTETIS-demo100-20261205.zip` pada **Unggah paket demo**, lalu proses. Keempat tahap harus berstatus `DONE`.
+5. Buka **Customer 360**. 100 pelanggan sudah tampil.
+
+Untuk membuat skor, setujui identitas, dan menjalankan kampanye, ikuti `docs/PANDUAN_PENGGUNA_VTEKI.md`. Skor dari paket ini berlaku sampai 4 Januari 2027; setelah itu rekomendasi tidak memakainya.
+
+## Memasang versi online
+
+Web dan API berjalan di Vercel, database di Neon. Vercel tidak bisa menjalankan worker, jadi worker tetap berjalan lewat Docker.
+
+1. Buat project PostgreSQL 15 di Neon, lalu salin connection string milik owner.
+2. Di `.env`, isi `EXTERNAL_DATABASE_URL` dengan connection string itu. Ikuti **Menjalankan stack** dan, bila perlu, **Memuat data demo**. Perintahnya sama; tabel, akun, dan data langsung masuk ke Neon.
+3. Di Vercel, impor repo ini tanpa mengubah Root Directory, lalu isi Environment Variables:
+   - `DATABASE_URL`: connection string yang sama.
+   - `JWT_SECRET`: teks acak minimal 32 karakter.
+   - Hanya untuk data demo: `VTEKI_DEMO_SYNTHETIC_FEED=true` dan `VTEKI_ALLOW_SYNTHETIC_DEMO_IN_PRODUCTION=true`.
+4. Deploy, lalu buka `https://<domain>/api/health`. Jawabannya harus `ok`. Masuk dengan akun dari langkah 2.
+5. Biarkan stack Docker menyala di satu server supaya worker memproses kampanye.
+
+Bila database lama dipakai lagi, langkah 2 juga memperbarui tabelnya. Backup dulu, dan gunakan akun owner karena akun `vteki_api` tidak boleh mengubah tabel. Jika Vercel tetap memakai `vteki_api`, jalankan ulang `scripts/runtime_roles.sql` setelahnya. Untuk data pelanggan nyata, pakai akun terbatas dari `scripts/runtime_roles.sql`, bukan owner.
+
 ## PostgreSQL dan keamanan
 
 Migration `0005_governance_schemas_and_traceability` dan `0006_governance_workflows` menyatukan tabel ke delapan schema domain:
