@@ -11,6 +11,20 @@ Platform starter untuk arsitektur data pelanggan dengan PostgreSQL, JWT/RBAC, au
 
 Bootstrap ditolak jika tabel user sudah berisi akun. User berikutnya dibuat admin lewat `POST /auth/users`.
 
+Bila port sudah terpakai, ubah `WEB_PORT`, `API_PORT`, atau `POSTGRES_PORT` di `.env`, lalu ulangi langkah 2.
+
+## Memuat data demo
+
+Database baru masih kosong. Langkah ini mengisinya dengan 100 pelanggan sintetis. Jangan lakukan pada database yang berisi pelanggan nyata.
+
+1. Di `.env`, isi `VTEKI_DEMO_SYNTHETIC_FEED=true` dan empat `DEMO_..._PASSWORD` (minimal 12 karakter).
+2. Terapkan dengan `docker compose --env-file .env up -d`.
+3. Buat akun empat peran dengan `docker compose exec api python -m api.demo_accounts`. Emailnya `admin.demo100@example.com`, `analyst.demo100@example.com`, `operator.demo100@example.com`, dan `campaign.demo100@example.com`.
+4. Masuk sebagai admin, buka **Tinjau Hasil Model**, pilih `fixtures/demo_packages/SINTETIS-demo100-20261205.zip` pada **Unggah paket demo**, lalu proses. Keempat tahap harus berstatus `DONE`.
+5. Buka **Customer 360**. 100 pelanggan sudah tampil.
+
+Untuk membuat skor, setujui identitas, dan menjalankan kampanye, ikuti `docs/PANDUAN_PENGGUNA_VTEKI.md`. Skor dari paket ini berlaku sampai 4 Januari 2027; setelah itu rekomendasi tidak memakainya.
+
 ## PostgreSQL dan keamanan
 
 Migration `0005_governance_schemas_and_traceability` dan `0006_governance_workflows` menyatukan tabel ke delapan schema domain:
