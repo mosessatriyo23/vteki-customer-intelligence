@@ -269,6 +269,37 @@ jobs:
                           'vteki_worker', 'core.users', 'SELECT'
                       )
                   """,
+                  "Worker can resolve approved Golden identities": """
+                      SELECT has_schema_privilege(
+                          'vteki_worker', 'identity', 'USAGE'
+                      )
+                      AND has_table_privilege(
+                          'vteki_worker', 'identity.golden_customers', 'SELECT'
+                      )
+                      AND has_table_privilege(
+                          'vteki_worker', 'identity.source_identity_mapping', 'SELECT'
+                      )
+                  """,
+                  "Worker identity access stays read-only and narrow": """
+                      SELECT NOT has_schema_privilege(
+                          'vteki_worker', 'identity', 'CREATE'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_worker', 'identity.registry_versions', 'SELECT'
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM information_schema.role_table_grants
+                          WHERE grantee IN ('vteki_worker', 'vteki_worker_runtime')
+                            AND table_schema = 'identity'
+                            AND (
+                                privilege_type <> 'SELECT'
+                                OR table_name NOT IN (
+                                    'golden_customers',
+                                    'source_identity_mapping'
+                                )
+                            )
+                      )
+                  """,
                   "Worker can read reviewed Moses scores": """
                       SELECT has_table_privilege(
                           'vteki_worker', 'ml.prediction_review_runs', 'SELECT'
@@ -362,6 +393,63 @@ jobs:
                       )
                       AND NOT has_table_privilege(
                           'vteki_api', 'msr.forecast_runs', 'DELETE'
+                      )
+                  """,
+                  "API can append campaign outcomes": """
+                      SELECT has_table_privilege(
+                          'vteki_api', 'msr.campaign_outcomes', 'SELECT'
+                      )
+                      AND has_table_privilege(
+                          'vteki_api', 'msr.campaign_outcomes', 'INSERT'
+                      )
+                      AND has_sequence_privilege(
+                          'vteki_api',
+                          pg_get_serial_sequence('msr.campaign_outcomes', 'id'),
+                          'USAGE'
+                      )
+                  """,
+                  "API cannot rewrite or delete campaign outcomes": """
+                      SELECT NOT has_table_privilege(
+                          'vteki_api', 'msr.campaign_outcomes', 'UPDATE'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_api', 'msr.campaign_outcomes', 'DELETE'
+                      )
+                  """,
+                  "API can decide identity reviews and approve Golden IDs": """
+                      SELECT has_column_privilege(
+                          'vteki_api', 'identity.review_queue', 'status', 'UPDATE'
+                      )
+                      AND has_column_privilege(
+                          'vteki_api', 'identity.golden_customers', 'status', 'UPDATE'
+                      )
+                      AND has_table_privilege(
+                          'vteki_api', 'identity.review_decision_history', 'INSERT'
+                      )
+                      AND has_table_privilege(
+                          'vteki_api', 'identity.review_audit_log', 'INSERT'
+                      )
+                      AND has_table_privilege(
+                          'vteki_api', 'identity.identity_mapping_history', 'INSERT'
+                      )
+                  """,
+                  "API cannot rewrite identity review history": """
+                      SELECT NOT has_table_privilege(
+                          'vteki_api', 'identity.review_audit_log', 'UPDATE'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_api', 'identity.review_decision_history', 'UPDATE'
+                      )
+                      AND NOT has_table_privilege(
+                          'vteki_api', 'identity.golden_customers', 'DELETE'
+                      )
+                  """,
+                  "API can count raw ingestion rows but not read payloads": """
+                      SELECT has_column_privilege(
+                          'vteki_api', 'stg.ingestion_raw_rows', 'table_name', 'SELECT'
+                      )
+                      AND NOT has_column_privilege(
+                          'vteki_api', 'stg.ingestion_raw_rows', 'payload', 'SELECT'
                       )
                   """,
                   "Worker can allocate campaign contact and measurement IDs": """
