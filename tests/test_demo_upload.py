@@ -142,6 +142,17 @@ def test_publish_failure_rolls_back_both_consumers(env, monkeypatch):
         assert db.scalar(select(func.count()).select_from(RFMLifecycleSnapshot)) == 0
 
 
+def test_worker_runs_do_not_block_the_upload(env):
+    """Compose starts the worker first; its run log is not foreign demo data."""
+    from api.models import PipelineRun
+
+    with env[1].begin() as db:
+        db.add(PipelineRun(id="worker-started-first", status="completed"))
+    for stage in ("ingest", "identity", "publish"):
+        response = post(env, stage)
+        assert response.status_code == 200, response.text
+
+
 def test_foreign_state_rejected(env):
     with env[1].begin() as db:
         from api.models import RegistryVersion

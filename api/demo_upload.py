@@ -52,6 +52,8 @@ MAX_UPLOAD_BYTES = 1024 * 1024
 Stage = Literal["validate", "ingest", "identity", "publish"]
 WRITER_ENV = "VTEKI_DEMO_INGEST_DATABASE_URL"
 _engines: dict[str, Engine] = {}
+# The worker logs its own runs here on a timer; they are not imported data.
+WORKER_LOG_TABLE = "stg.pipeline_runs"
 
 
 def _writer_engine() -> Engine:
@@ -98,6 +100,8 @@ def _scope(db: Session, batch_id: str, version: str) -> None:
             "segmentation",
         }:
             continue
+        if table.fullname == WORKER_LOG_TABLE:
+            continue
         probe = select(table).limit(1)
         if table.fullname == "identity.identity_history_coverage":
             if db.get_bind().dialect.name != "postgresql":
@@ -135,11 +139,16 @@ def _state(
     if batch is None:
         # Same-batch orphan rows are not proof of a completed stage.
         for table in Base.metadata.sorted_tables:
-            if (
-                table.schema
-                in {"source", "identity", "customer360", "segmentation", "stg"}
-                and table.fullname != "identity.identity_history_coverage"
-            ):
+            if table.schema in {
+                "source",
+                "identity",
+                "customer360",
+                "segmentation",
+                "stg",
+            } and table.fullname not in {
+                "identity.identity_history_coverage",
+                WORKER_LOG_TABLE,
+            }:
                 if db.scalar(select(table).limit(1)) is not None:
                     _conflict()
         return {"ingest": False, "identity": False, "publish": False}
