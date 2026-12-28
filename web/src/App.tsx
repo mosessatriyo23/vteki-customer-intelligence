@@ -41,6 +41,11 @@ import { GoldenConsentSection } from './GoldenConsentSection'
 import { NudgeVersionsPanel } from './components/NudgeVersionsPanel'
 import { SourceRevenueForecastPanel } from './components/SourceRevenueForecast'
 import { ForecastRunsPanel } from './components/ForecastRunsPanel'
+import { AudiencePreviewPanel } from './components/AudiencePreviewPanel'
+import { CampaignResultsPanel } from './components/CampaignResultsPanel'
+import { GoldenIdentityApproval } from './components/GoldenIdentityApproval'
+import { IdentityReviewQueuePanel } from './components/IdentityReviewQueuePanel'
+import { IngestionBatchStatusPanel } from './components/IngestionBatchStatusPanel'
 import { describeAuditEvent, formatActualTimestamp } from './auditDescriptions'
 import type {
   ApiCampaign,
@@ -1692,6 +1697,7 @@ function App() {
                 onSessionExpired={() => expireSession(token)}
               />
               <GoldenSnapshotsPanel token={token} canReview={canAccessModels} />
+              {canAccessModels && <IngestionBatchStatusPanel token={token} />}
             </>
           )}
           {page === 'campaigns' && (
@@ -1705,6 +1711,8 @@ function App() {
               onVersionsChanged={() => void refreshWorkspace(token, user.roles)}
               campaigns={campaigns}
               canManage={canManageCampaigns}
+              canPreviewAudience={canAccessModels}
+              canReadResults={canReadForecast}
               onNew={() => {
                 setBuilderPresetDecisionId(null)
                 setBuilderOpen(true)
@@ -3710,6 +3718,8 @@ function CampaignPage({
   currentUserId,
   campaigns,
   canManage,
+  canPreviewAudience,
+  canReadResults,
   onNew,
   onTransition,
   onNudgeSaved,
@@ -3719,6 +3729,8 @@ function CampaignPage({
   currentUserId: number
   campaigns: Campaign[]
   canManage: boolean
+  canPreviewAudience: boolean
+  canReadResults: boolean
   onNew: () => void
   onTransition: (campaignId: number, status: Campaign['status']) => void
   onNudgeSaved: () => void
@@ -3968,6 +3980,8 @@ function CampaignPage({
         {visible.length === 0 && <div className="empty-state">Tidak ada kampanye pada kategori ini.</div>}
         <p className="data-note">Menampilkan {visible.length} dari {campaigns.length} kampanye dari API</p>
       </section>
+      {canReadResults && <CampaignResultsPanel token={token} campaigns={campaigns} canRecord={canPreviewAudience} />}
+      {canPreviewAudience && <AudiencePreviewPanel token={token} />}
     </>
   )
 }
@@ -4062,6 +4076,8 @@ function IdentityReviewPage({
         </div>
       ) : (
         <>
+          <IdentityReviewQueuePanel />
+          <GoldenIdentityApproval />
           {createOpen && (
             <form className="panel inline-form-panel" onSubmit={submit}>
               <div className="form-grid-2">

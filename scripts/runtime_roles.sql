@@ -101,12 +101,31 @@ GRANT SELECT, INSERT ON msr.campaign_measurements TO vteki_api_runtime;
 GRANT SELECT, INSERT ON msr.forecast_runs TO vteki_api_runtime;
 GRANT USAGE ON SEQUENCE msr.forecast_runs_id_seq TO vteki_api_runtime;
 
+-- Campaign outcomes (FR-ATR-001, migration 0032) are append-only: no UPDATE/DELETE.
+GRANT SELECT, INSERT ON msr.campaign_outcomes TO vteki_api_runtime;
+GRANT USAGE ON SEQUENCE msr.campaign_outcomes_id_seq TO vteki_api_runtime;
+
 GRANT SELECT ON stg.pipeline_runs TO vteki_api_runtime;
 
 -- Read-only access for identity and customer 360 views.
 GRANT SELECT ON ALL TABLES IN SCHEMA
     identity, customer360, segmentation
 TO vteki_api_runtime;
+
+-- Identity review decisions and Golden approval (api/identity_resolution.py).
+-- History and audit tables are append-only; UPDATE is limited to decision columns.
+GRANT UPDATE (status, reviewer_id, reviewer_note, decided_at)
+    ON identity.review_queue TO vteki_api_runtime;
+GRANT UPDATE (status, updated_at, merged_into_golden_id)
+    ON identity.golden_customers TO vteki_api_runtime;
+GRANT UPDATE (golden_customer_id, assignment_type, assigned_at)
+    ON identity.source_identity_mapping TO vteki_api_runtime;
+GRANT INSERT ON
+    identity.identity_mapping_history,
+    identity.review_decision_history,
+    identity.review_audit_log
+TO vteki_api_runtime;
+GRANT USAGE ON ALL SEQUENCES IN SCHEMA identity TO vteki_api_runtime;
 
 -- Minimal read-only name projection for Golden Customer 360 (no phone/email PII).
 GRANT USAGE ON SCHEMA source TO vteki_api_runtime;
@@ -125,6 +144,13 @@ GRANT SELECT (source_customer_ref, source_system, branch_code, channel_code,
 GRANT SELECT (batch_id, schema_version, seed, as_of_date, manifest_payload,
               table_checksums, status, row_counts, published_at)
     ON stg.ingestion_batches TO vteki_api_runtime;
+
+-- Ingestion status (api/ingestion_status.py): the remaining summary columns and
+-- row counts per table. The raw payload column is not granted (may hold PII).
+GRANT SELECT (loaded_at, rejection_reasons)
+    ON stg.ingestion_batches TO vteki_api_runtime;
+GRANT SELECT (batch_id, table_name)
+    ON stg.ingestion_raw_rows TO vteki_api_runtime;
 
 -- NBA / nudge source loaders (api/decision_inputs.py SOURCE_COLUMNS_READ).
 -- Exact columns only: consent/case/membership status and timestamps, join date,

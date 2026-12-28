@@ -482,6 +482,80 @@ export type ApiForecastRun = {
   }
 }
 
+export type ApiAudienceRow = {
+  golden_customer_id: string
+  lifecycle: string | null
+  rfm_code?: string | null
+  churn_band: string | null
+  churn_score: number | null
+  reason_codes: string[]
+  reason_texts?: string[]
+  model_version?: string | null
+}
+
+export type ApiAudiencePreview = {
+  label: 'PREVIEW_ONLY'
+  filters: { lifecycle: string[]; band: string[] }
+  raw_count: number
+  removed_counts_by_reason: Record<string, number>
+  final_count: number
+  included: ApiAudienceRow[]
+  included_truncated: boolean
+  excluded: Array<{ golden_customer_id: string; lifecycle: string | null; exclusion_reason: string }>
+  excluded_truncated: boolean
+  score_policy: string
+  consent_and_eligibility: string
+}
+
+export type ApiIngestionBatchSummary = {
+  batch_id: string
+  status: string
+  schema_version: string
+  as_of_date: string | null
+  loaded_at: string | null
+  published_at: string | null
+  loaded_rows_total: number
+  table_count: number
+}
+
+export type ApiIngestionBatchDetail = ApiIngestionBatchSummary & {
+  manifest: { generator: string | null; seed: number | null; as_of_date: string | null; observation_from: string | null; observation_to: string | null }
+  rejection_reasons: Record<string, number> | null
+  tables: Array<{ table: string; expected_rows: number | null; loaded_rows: number | null; staged_raw_rows: number; row_count_consistent: boolean; sha256: string | null }>
+  row_counts_consistent_with_manifest: boolean
+  validation_state: 'VALIDATED_AND_LOADED' | 'NEEDS_REVIEW'
+  not_persisted_note: string
+  quality_metrics_note: string
+}
+
+export type ApiCampaignResults = {
+  campaign_id: number
+  campaign_status: string
+  status: 'AWAITING_OUTCOMES' | 'OBSERVED_ONLY'
+  touchpoints_recorded: number
+  reason?: string
+  observed: null | { conversions: number; gross_revenue: number; refund_adjusted_revenue: number; attributed_conversions: number }
+  incremental: { status: 'UNAVAILABLE'; reason: string }
+  reporting_note: string
+}
+
+export type ApiReviewQueueItem = {
+  id: number
+  source_batch_id: string
+  registry_version: string
+  left_source_id: string
+  right_source_id: string
+  left_golden_id: string | null
+  right_golden_id: string | null
+  heuristic_score: number
+  reason: string
+  status: string
+  reviewer_id: number | null
+  reviewer_note: string | null
+  created_at: string
+  decided_at: string | null
+}
+
 export const api = {
   login: (email: string, password: string) => request<{ access_token: string; token_type: string; expires_in: number; user?: ApiUser }>('/auth/login', null, { method: 'POST', body: JSON.stringify({ email, password }) }),
   me: (token: string) => request<ApiUser>('/auth/me', token),
@@ -576,7 +650,20 @@ export const api = {
     const params = new URLSearchParams({ source_batch_id: GENERATOR_BATCH_ID, horizon_months: String(horizonMonths) })
     return request<unknown>(`/forecasts/revenue?${params.toString()}`, token, {}, FORECAST_REQUEST_TIMEOUT_MS)
   },
-  listForecastRuns: (token: string) => request<{ empty: boolean; runs: Array<{ run_id: number; forecast_id: string; created_at: string; has_scenario: boolean }> }>('/forecasts/revenue/runs', token),
+  reviewQueue: (token: string, status = 'PENDING') => request<ApiReviewQueueItem[]>(`/identity/review-queue?status=${encodeURIComponent(status)}`, token),
+  decideReviewQueueItem: (token: string, id: number, action: 'APPROVE_MERGE' | 'REJECT_KEEP_SEPARATE', rationale: string) => request<{ queue_id: number; status: string }>(`/identity/review-queue/${id}/decision`, token, { method: 'POST', body: JSON.stringify({ action, rationale }) }),
+  approveGoldenIdentity: (token: string, goldenId: string, rationale: string) => request<{ golden_customer_id: string; status: string; previous_status: string }>(`/identity/golden/${encodeURIComponent(goldenId)}/approve`, token, { method: 'POST', body: JSON.stringify({ rationale }) }),
+  ingestionBatches: (token: string) => request<{ empty: boolean; empty_message: string | null; not_persisted_note: string; batches: ApiIngestionBatchSummary[] }>('/ingestion/batches', token),
+  ingestionBatch: (token: string, batchId: string) => request<ApiIngestionBatchDetail>(`/ingestion/batches/${encodeURIComponent(batchId)}`, token),
+  campaignResults: (token: string, id: number) => request<ApiCampaignResults>(`/campaigns/${id}/results`, token),
+  recordCampaignOutcomes: (token: string, id: number, outcomes: Array<{ outcome_id: string; customer_ref: string; conversion_type: string; occurred_at: string; gross_revenue: number; refund_amount: number }>) => request<{ campaign_id: number; inserted: number; duplicates_skipped: number }>(`/campaigns/${id}/outcomes`, token, { method: 'POST', body: JSON.stringify({ outcomes }) }),
+  campaignAudiencePreview: (token: string, filters: { lifecycle: string[]; band: string[]; limit?: number }) => {
+    const query = new URLSearchParams()
+    filters.lifecycle.forEach((value) => query.append('lifecycle', value))
+    filters.band.forEach((value) => query.append('band', value))
+    query.set('limit', String(filters.limit ?? 50))
+    return request<ApiAudiencePreview>(`/campaigns/audience-preview?${query.toString()}`, token)
+  },  listForecastRuns: (token: string) => request<{ empty: boolean; runs: Array<{ run_id: number; forecast_id: string; created_at: string; has_scenario: boolean }> }>('/forecasts/revenue/runs', token),
   createForecastRun: (token: string, payload: { source_batch_id: string; horizon_months: number; scenario?: { planned_audience_size: number; assumed_incremental_revenue_per_customer: number } }) => request<ApiForecastRun>('/forecasts/revenue/runs', token, { method: 'POST', body: JSON.stringify(payload) }, FORECAST_REQUEST_TIMEOUT_MS),
   reconstruct: (token: string, correlationId: string) => request<Record<string, unknown>>(`/governance/reconstruct/${encodeURIComponent(correlationId)}`, token),
 }
