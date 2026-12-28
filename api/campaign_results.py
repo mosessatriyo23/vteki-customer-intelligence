@@ -11,7 +11,7 @@ from datetime import datetime
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, field_validator
 from sqlalchemy.orm import Session
 
 from api.audit import record_audit_event
@@ -62,12 +62,6 @@ class OutcomeIn(BaseModel):
             )
         return value
 
-    @model_validator(mode="after")
-    def refund_not_above_gross(self) -> "OutcomeIn":
-        if self.refund_amount > self.gross_revenue:
-            raise ValueError("refund_amount tidak boleh melebihi gross_revenue")
-        return self
-
 
 class OutcomeBatchIn(BaseModel):
     outcomes: list[OutcomeIn] = Field(min_length=1, max_length=MAX_BATCH)
@@ -93,6 +87,12 @@ def record_campaign_outcomes(
         raise HTTPException(
             status_code=409,
             detail="Outcome hanya dapat dicatat setelah kampanye diluncurkan",
+        )
+    # A rule across two fields cannot be expressed in the OpenAPI schema, so this
+    # is a business conflict (409), not a schema error (422).
+    if any(item.refund_amount > item.gross_revenue for item in payload.outcomes):
+        raise HTTPException(
+            status_code=409, detail="refund_amount tidak boleh melebihi gross_revenue"
         )
     incoming_ids = [item.outcome_id for item in payload.outcomes]
     existing = {

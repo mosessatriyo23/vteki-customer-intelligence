@@ -141,13 +141,13 @@ def test_invalid_outcomes_are_rejected(ctx):
     client, headers, ids = ctx
     refund_too_big = _outcome("o-x", CUST_A, gross=100.0, refund=200.0)
     naive = dict(_outcome("o-y", CUST_A), occurred_at="2026-12-01T10:00:00")
-    for bad in (refund_too_big, naive):
+    for bad, status in ((refund_too_big, 409), (naive, 422)):
         response = client.post(
             f"/campaigns/{ids['live']}/outcomes",
             json={"outcomes": [bad]},
             headers=headers["admin"],
         )
-        assert response.status_code == 422
+        assert response.status_code == status
 
 
 def test_campaign_manager_cannot_record_and_operator_cannot_read(ctx):
