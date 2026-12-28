@@ -24,6 +24,13 @@ change the worker role had no `identity` schema USAGE, so a least-privilege work
 would fail with a permission error at that call. No other identity table, no
 INSERT/UPDATE/DELETE, and no CREATE is granted.
 
+**Update 2026-12-28:** these two grants alone were not enough. The same job then
+failed on `source.consent_events`, because it re-checks consent, complaints and
+eligibility before sending. `scripts/runtime_roles.sql` now also grants the worker
+`SELECT` on the exact source columns in `api/decision_inputs.py::SOURCE_COLUMNS_READ`
+(no phone, email or raw payload). With them the job completed on local PostgreSQL 15
+as `vteki_worker`: `sent_count` 1, simulated. Staging has not been run.
+
 This change is **not applied anywhere** by this branch. A database administrator
 authorized for staging must apply `scripts/runtime_roles.sql` (after Alembic
 migrations) before the worker run. Until then, expect the campaign job to fail
