@@ -663,7 +663,8 @@ export const api = {
     filters.band.forEach((value) => query.append('band', value))
     query.set('limit', String(filters.limit ?? 50))
     return request<ApiAudiencePreview>(`/campaigns/audience-preview?${query.toString()}`, token)
-  },  listForecastRuns: (token: string) => request<{ empty: boolean; runs: Array<{ run_id: number; forecast_id: string; created_at: string; has_scenario: boolean }> }>('/forecasts/revenue/runs', token),
+  },
+  listForecastRuns: (token: string) => request<{ empty: boolean; runs: Array<{ run_id: number; forecast_id: string; created_at: string; has_scenario: boolean }> }>('/forecasts/revenue/runs', token),
   createForecastRun: (token: string, payload: { source_batch_id: string; horizon_months: number; scenario?: { planned_audience_size: number; assumed_incremental_revenue_per_customer: number } }) => request<ApiForecastRun>('/forecasts/revenue/runs', token, { method: 'POST', body: JSON.stringify(payload) }, FORECAST_REQUEST_TIMEOUT_MS),
   reconstruct: (token: string, correlationId: string) => request<Record<string, unknown>>(`/governance/reconstruct/${encodeURIComponent(correlationId)}`, token),
 }

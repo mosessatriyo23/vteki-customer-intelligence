@@ -13,7 +13,7 @@ pratinjau ini; hal itu dinyatakan di respons.
 """
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
@@ -26,21 +26,19 @@ from api.security import require_roles
 router = APIRouter(prefix="/campaigns", tags=["campaign audience"])
 
 # Nilai yang dikeluarkan oleh services/data/segmentation/snapshot.py::lifecycle().
-LIFECYCLE_CODES = frozenset(
-    {
-        "ACTIVE",
-        "AT_RISK",
-        "CHURNED",
-        "DORMANT",
-        "LOYAL",
-        "NEVER_TRANSACTED",
-        "NEW",
-        "OCCASIONAL",
-        "REACTIVATED",
-        "UNCLASSIFIED",
-    }
-)
-BAND_CODES = frozenset({"LOW", "MEDIUM", "HIGH", "VERY_HIGH"})
+LifecycleCode = Literal[
+    "ACTIVE",
+    "AT_RISK",
+    "CHURNED",
+    "DORMANT",
+    "LOYAL",
+    "NEVER_TRANSACTED",
+    "NEW",
+    "OCCASIONAL",
+    "REACTIVATED",
+    "UNCLASSIFIED",
+]
+BandCode = Literal["LOW", "MEDIUM", "HIGH", "VERY_HIGH"]
 
 # Urutan pemeriksaan tetap (satu alasan per pelanggan yang dikeluarkan).
 R_IDENTITY = "IDENTITY_NOT_APPROVED"
@@ -164,8 +162,8 @@ def build_audience_preview(
 
 @router.get("/audience-preview")
 def audience_preview(
-    lifecycle: list[str] = Query(default=[], max_length=10),
-    band: list[str] = Query(default=[], max_length=4),
+    lifecycle: list[LifecycleCode] = Query(default=[], max_length=10),
+    band: list[BandCode] = Query(default=[], max_length=4),
     limit: int = Query(default=50, ge=1, le=ROW_LIMIT),
     db: Session = Depends(get_db),
     actor: User = Depends(require_roles("admin", "analyst", "campaign_manager")),
@@ -177,10 +175,6 @@ def audience_preview(
             status_code=403,
             detail="Pratinjau audiens berbasis skor hanya untuk peran pembaca model",
         )
-    lifecycles = {value.strip().upper() for value in lifecycle if value.strip()}
-    bands = {value.strip().upper() for value in band if value.strip()}
-    if not lifecycles <= LIFECYCLE_CODES:
-        raise HTTPException(status_code=422, detail="Nilai lifecycle tidak dikenal")
-    if not bands <= BAND_CODES:
-        raise HTTPException(status_code=422, detail="Nilai band tidak dikenal")
-    return build_audience_preview(db, lifecycles=lifecycles, bands=bands, limit=limit)
+    return build_audience_preview(
+        db, lifecycles=set(lifecycle), bands=set(band), limit=limit
+    )
