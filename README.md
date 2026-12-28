@@ -38,7 +38,7 @@ Web dan API berjalan di Vercel, database di Neon. Vercel tidak bisa menjalankan 
 4. Deploy, lalu buka `https://<domain>/api/health`. Jawabannya harus `ok`. Masuk dengan akun dari langkah 2.
 5. Biarkan stack Docker menyala di satu server supaya worker memproses kampanye.
 
-Bila database lama dipakai lagi, langkah 2 juga memperbarui tabelnya. Backup dulu, dan gunakan akun owner karena akun `vteki_api` tidak boleh mengubah tabel. Untuk data pelanggan nyata, pakai akun terbatas dari `scripts/runtime_roles.sql`, bukan owner.
+Bila database lama dipakai lagi, langkah 2 juga memperbarui tabelnya. Backup dulu, dan gunakan akun owner karena akun `vteki_api` tidak boleh mengubah tabel. Jika Vercel tetap memakai `vteki_api`, jalankan ulang `scripts/runtime_roles.sql` setelahnya. Untuk data pelanggan nyata, pakai akun terbatas dari `scripts/runtime_roles.sql`, bukan owner.
 
 ## PostgreSQL dan keamanan
 
