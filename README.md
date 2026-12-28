@@ -25,6 +25,21 @@ Database baru masih kosong. Langkah ini mengisinya dengan 100 pelanggan sintetis
 
 Untuk membuat skor, setujui identitas, dan menjalankan kampanye, ikuti `docs/PANDUAN_PENGGUNA_VTEKI.md`. Skor dari paket ini berlaku sampai 4 Januari 2027; setelah itu rekomendasi tidak memakainya.
 
+## Memasang versi online
+
+Web dan API berjalan di Vercel, database di Neon. Vercel tidak bisa menjalankan worker, jadi worker tetap berjalan lewat Docker.
+
+1. Buat project PostgreSQL 15 di Neon, lalu salin connection string milik owner.
+2. Di `.env`, isi `EXTERNAL_DATABASE_URL` dengan connection string itu. Ikuti **Menjalankan stack** dan, bila perlu, **Memuat data demo**. Perintahnya sama; tabel, akun, dan data langsung masuk ke Neon.
+3. Di Vercel, impor repo ini tanpa mengubah Root Directory, lalu isi Environment Variables:
+   - `DATABASE_URL`: connection string yang sama.
+   - `JWT_SECRET`: teks acak minimal 32 karakter.
+   - Hanya untuk data demo: `VTEKI_DEMO_SYNTHETIC_FEED=true` dan `VTEKI_ALLOW_SYNTHETIC_DEMO_IN_PRODUCTION=true`.
+4. Deploy, lalu buka `https://<domain>/api/health`. Jawabannya harus `ok`. Masuk dengan akun dari langkah 2.
+5. Biarkan stack Docker menyala di satu server supaya worker memproses kampanye.
+
+Bila database lama dipakai lagi, langkah 2 juga memperbarui tabelnya. Backup dulu, dan gunakan akun owner karena akun `vteki_api` tidak boleh mengubah tabel. Untuk data pelanggan nyata, pakai akun terbatas dari `scripts/runtime_roles.sql`, bukan owner.
+
 ## PostgreSQL dan keamanan
 
 Migration `0005_governance_schemas_and_traceability` dan `0006_governance_workflows` menyatukan tabel ke delapan schema domain:
